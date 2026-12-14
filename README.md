@@ -13,10 +13,11 @@ The React + Vite SPA is embedded into a Pure Go (`CGO_ENABLED=0`) server, delive
 
 ## Quick Start (Docker Compose)
 
-Copy [compose.example.yml](compose.example.yml) to `compose.yml`, configure your comic directory and local data volume, and start the container:
+Copy [compose.example.yml](compose.example.yml) to `compose.yml`, create the local directories, verify `user:` matches your host UID:GID (`id -u` / `id -g`), and start the container:
 
 ```bash
 cp compose.example.yml compose.yml
+mkdir -p content data
 docker compose up -d --build
 ```
 
@@ -25,6 +26,7 @@ To use the prebuilt multi-architecture image (`linux/amd64`, `linux/arm64`) publ
 Then open `http://<host>:8080/` in your browser.
 
 > **Operational Notes**
+> - **Container Permissions**: The container image runs as `nonroot` (`65532:65532`). When using bind mounts (`./data:/data`, `./content:/content`), create the directories beforehand and set `user: "<uid>:<gid>"` in `compose.yml` to match your host user (or `chown -R 65532:65532 ./data`). If you prefer a Docker named volume for `/data` (e.g. `nana_data:/data`), you can omit `user:`.
 > - **SQLite Storage**: `NANA_CONTENT_DIR` (your CBZ/ZIP library) works over NAS / SMB / NFS mounts, but `NANA_DATA_DIR` (`nana.db` and thumbnail cache) **must** be placed on a local disk. On SMB/NFS mounts, setting `NANA_WATCH_FS=false` is recommended.
 > - **Access Control**: `nana` is designed for personal use and does not include built-in authentication. When exposing it outside your local network, protect it with a VPN (e.g., Tailscale) or reverse-proxy authentication.
 

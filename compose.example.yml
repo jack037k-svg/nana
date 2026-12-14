@@ -4,6 +4,9 @@ services:
     # Or use a prebuilt multi-arch image from GitHub Container Registry (GHCR):
     # image: ghcr.io/<owner>/<repo>:latest
     container_name: nana
+    # Run as your host UID:GID (check with `id -u` / `id -g`) so bind-mounted ./data and ./content are writable.
+    # Omit `user:` if you use a Docker named volume for /data (the image defaults to nonroot UID:GID 65532:65532).
+    user: "1000:1000"
     ports:
       - "8080:8080"
     environment:

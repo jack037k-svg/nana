@@ -37,6 +37,7 @@ func main() {
 		case "import-lrr":
 			if err := runImportLRR(os.Args[2:], cfg, logger); err != nil {
 				logger.Error("import-lrr failed", "error", err)
+				logPermissionHint(logger, err, cfg.DataDir, os.Getuid(), os.Getgid())
 				os.Exit(1)
 			}
 			return
@@ -56,8 +57,27 @@ func main() {
 
 	if err := runServe(cfg, logger); err != nil {
 		logger.Error("server exited with error", "error", err)
+		logPermissionHint(logger, err, cfg.DataDir, os.Getuid(), os.Getgid())
 		os.Exit(1)
 	}
+}
+
+func isPermissionErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, fs.ErrPermission) || strings.Contains(strings.ToLower(err.Error()), "permission denied")
+}
+
+func logPermissionHint(logger *slog.Logger, err error, dataDir string, uid, gid int) {
+	if !isPermissionErr(err) || uid < 0 {
+		return
+	}
+	logger.Error("permission hint: ensure the mounted data/content directories are writable by this process (e.g. set `user: \"<uid>:<gid>\"` in compose.yml or adjust directory ownership)",
+		"uid", uid,
+		"gid", gid,
+		"dataDir", dataDir,
+	)
 }
 
 func printUsage() {
