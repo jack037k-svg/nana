@@ -3,16 +3,18 @@ import { useNavigate } from 'react-router';
 import { Image as ImageIcon, LayoutGrid, LoaderCircle, RefreshCw, Rows3, Search, X } from 'lucide-react';
 import type { Archive, TagStat } from '@/api/types';
 import { AppShell } from '@/components/AppShell';
+import { LoadMoreFooter } from '@/components/LoadMoreFooter';
+import { SegmentedControl } from '@/components/SegmentedControl';
 import { TagAllDirectory } from '@/features/tags/TagAllDirectory';
 import { TagCoverCard } from '@/features/tags/TagCoverCard';
 import { TagRowShelf } from '@/features/tags/TagRowShelf';
 import { useTagBrowser, VIEW_MODE_CYCLE } from '@/features/tags/useTagBrowser';
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll';
+import { useOpenArchive } from '@/hooks/useOpenArchive';
 import { useI18n, type MessageKey } from '@/i18n';
 import { formatTagQuery, namespaceLabel } from '@/lib/tags';
 import { recordTagInteraction } from '@/stores/frequentTags';
 import { useOverlays } from '@/stores/overlays';
-import { setReadingQueueFromArchives } from '@/stores/readingQueue';
 import type { TagSortBy, TagViewMode } from '@/stores/settings';
 
 const VIEW_MODE_META: Record<TagViewMode, { labelKey: MessageKey; icon: typeof ImageIcon }> = {
@@ -29,6 +31,7 @@ const SORT_TABS: readonly [TagSortBy, MessageKey][] = [
 
 export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
   const navigate = useNavigate();
+  const openArchive = useOpenArchive();
   const { openDetails } = useOverlays();
   const { locale, t, formatCount } = useI18n();
   const loadMoreRef = useRef<HTMLDivElement>(null);
@@ -70,12 +73,7 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
 
   const openWorkFromRow = (stat: TagStat, works: Archive[], archive: Archive) => {
     recordTagInteraction(stat.namespace, stat.text);
-    if (archive.isTankoubon) {
-      navigate(`/tankoubons/${encodeURIComponent(archive.id)}`);
-      return;
-    }
-    setReadingQueueFromArchives(works, archive.id);
-    navigate(`/read/${encodeURIComponent(archive.id)}`);
+    openArchive(archive, works);
   };
 
   const CurrentViewIcon = VIEW_MODE_META[tagViewMode].icon;
@@ -156,20 +154,13 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
           <div className="flex items-center justify-between gap-2 px-0.5">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
               <span className="text-[var(--fg-muted)]">{t('tags.sortByLabel')}</span>
-              {SORT_TABS.map(([value, labelKey]) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => selectSort(value)}
-                  className={`rounded-full px-2.5 py-1 font-semibold transition ${
-                    sortBy === value
-                      ? 'bg-[var(--accent)] text-white'
-                      : 'bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)]'
-                  }`}
-                >
-                  {t(labelKey)}
-                </button>
-              ))}
+              <SegmentedControl
+                size="xs"
+                options={SORT_TABS.map(([value, labelKey]) => ({ value, label: t(labelKey) }))}
+                value={sortBy}
+                onChange={selectSort}
+                ariaLabel={t('tags.sortByLabel')}
+              />
               {sortBy === 'random' && (
                 <button
                   type="button"
@@ -247,17 +238,16 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
           )}
 
           {hasMoreItems && (
-            <div ref={loadMoreRef} className="flex justify-center pt-2">
-              <button
-                type="button"
-                onClick={loadMore}
-                className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-6 py-2.5 text-xs font-bold text-[var(--fg)] shadow-xs transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
-              >
-                {t('tags.showMoreRemaining', {
-                  count: formatCount('item', activeGroup.items.length - visibleCount),
-                })}
-              </button>
-            </div>
+            <LoadMoreFooter
+              sentinelRef={loadMoreRef}
+              isFetchingNextPage={false}
+              hasNextPage={hasMoreItems}
+              onLoadMore={loadMore}
+              buttonLabel={t('tags.showMoreRemaining', {
+                count: formatCount('item', activeGroup.items.length - visibleCount),
+              })}
+              className="flex justify-center pt-2"
+            />
           )}
         </div>
       ) : null}

@@ -1,3 +1,4 @@
+import { SegmentedControl } from '@/components/SegmentedControl';
 import { useI18n, type MessageKey } from '@/i18n';
 import { updateSettings, useSettings, type ShelfThumbSize } from '@/stores/settings';
 import type { LibraryFilterState } from './useLibrarySearch';
@@ -106,22 +107,13 @@ export function SearchFilterPanel({ state, onChange }: SearchFilterPanelProps) {
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] font-semibold text-[var(--fg-muted)]">{t('filter.shelfThumbSize')}</span>
-            <div className="inline-flex rounded-full border border-[var(--border)] bg-[var(--bg)] p-0.5">
-              {SHELF_SIZES.map(([size, labelKey]) => (
-                <button
-                  key={size}
-                  type="button"
-                  onClick={() => updateSettings({ shelfThumbSize: size })}
-                  className={`rounded-full px-3 py-0.5 text-[11px] font-semibold transition ${
-                    settings.shelfThumbSize === size
-                      ? 'bg-[var(--accent)] text-white'
-                      : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
-                  }`}
-                >
-                  {t(labelKey)}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              size="xs"
+              options={SHELF_SIZES.map(([size, labelKey]) => ({ value: size, label: t(labelKey) }))}
+              value={settings.shelfThumbSize}
+              onChange={(size) => updateSettings({ shelfThumbSize: size })}
+              ariaLabel={t('filter.shelfThumbSize')}
+            />
           </div>
         </div>
       )}

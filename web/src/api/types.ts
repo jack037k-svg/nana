@@ -30,7 +30,6 @@ export interface SearchResponse {
   data: Archive[];
   recordsFiltered: number;
   recordsTotal: number;
-  initializing?: boolean;
 }
 
 export interface RandomResponse {
@@ -93,7 +92,7 @@ export interface TankoubonFull {
 }
 
 export interface TagStat {
-  namespace: string | null;
+  namespace: string;
   text: string;
   weight: number;
 }
@@ -114,8 +113,8 @@ export interface ServerInfo {
   version_name: string;
   total_archives: number;
   total_pages_read: number;
-  server_tracks_progress: boolean | number;
-  nofun_mode: boolean | number;
+  server_tracks_progress: boolean;
+  nofun_mode: boolean;
   archives_per_page: number;
 }
 
@@ -135,11 +134,81 @@ export interface MetadataExtractResponse {
   data?: MetadataExtractPreview;
 }
 
-export interface MinionStatus {
-  task: string;
-  state: 'inactive' | 'active' | 'finished' | 'failed';
-  notes?: Record<string, unknown> | null;
-  error?: string | null;
+export type JobState = 'inactive' | 'active' | 'finished' | 'failed' | 'cancelled';
+
+export type JobTask = 'library_scan' | 'reapply_path_rules' | 'regen_thumbs' | 'page_thumbs';
+
+export interface JobNotes {
+  phase?: 'walking' | 'scanning' | 'processing' | 'finalizing' | string;
+  total_files?: number;
+  skipped?: number;
+  processed?: number;
+  total?: number;
+  missing?: number;
+  errors?: number;
+  failed?: number;
+  updated?: number;
+  force?: boolean;
+  [key: string]: unknown;
+}
+
+export interface JobStatus {
+  id: number;
+  task: JobTask | string;
+  state: JobState;
+  notes?: JobNotes | null;
+  error?: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface JobsListResponse {
+  jobs: JobStatus[];
+  success: number;
+}
+
+export interface SystemStatus {
+  total_archives: number;
+  missing_archives: number;
+  total_pages_read: number;
+  db_bytes: number;
+  covers_count: number;
+  covers_bytes: number;
+  missing_covers_count: number;
+  page_cache_count: number;
+  page_cache_bytes: number;
+  page_cache_limit_bytes: number;
+  orphan_thumbs_count: number;
+  orphan_thumbs_bytes: number;
+  scanner_running: boolean;
+  watch_fs: boolean;
+  scan_interval_sec: number;
+  rules_count: number;
+}
+
+export interface MissingArchive {
+  id: string;
+  title: string;
+  relPath: string;
+  fileSize: number;
+  pageCount: number;
+  missingSince: number;
+  autoPurgeAt: number;
+}
+
+export interface MissingArchivesResponse {
+  items: MissingArchive[];
+  total: number;
+  success: number;
+}
+
+export type CacheClearTarget = 'page_thumbs' | 'orphan_thumbs';
+
+export interface CacheClearResult {
+  target: CacheClearTarget;
+  removed_files: number;
+  freed_bytes: number;
+  success: number;
 }
 
 export interface OperationResponse {
@@ -148,6 +217,9 @@ export interface OperationResponse {
   error?: string;
   successMessage?: string;
   job?: number;
+  already_running?: boolean;
+  cancelling?: boolean;
+  purged?: number;
   id?: string;
   category_id?: string;
   tankoubon_id?: string;

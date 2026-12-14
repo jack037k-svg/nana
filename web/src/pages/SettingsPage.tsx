@@ -1,21 +1,19 @@
-import { useMemo, useState } from 'react';
-import { Database, Download, Image as ImageIcon, RefreshCw, RotateCcw, Sparkles, Upload } from 'lucide-react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { AppShell } from '@/components/AppShell';
 import { ToggleRow } from '@/components/ToggleRow';
 import { ReaderSettingsPanel } from '@/features/reader/ReaderSettingsPanel';
 import { MAX_PREVIEW_PAGES } from '@/features/reader/ReaderSettingsPreviews';
+import { DeviceBackupSection } from '@/features/settings/DeviceBackupSection';
 import { DisplayPreviewSection } from '@/features/settings/DisplayPreviewSection';
+import { LibraryManagementSection } from '@/features/settings/LibraryManagementSection';
 import { useI18n } from '@/i18n';
 import { queryKeys } from '@/queries/keys';
-import { useRescanLibrary } from '@/queries/library';
-import { useJobs } from '@/stores/jobs';
+import { useDisplayPreviewArchives } from '@/queries/library';
+import { useJobActions } from '@/stores/jobs';
 import {
   DEFAULT_SIDEBAR_NAV_ITEMS,
-  exportSettingsJSON,
-  importSettingsJSON,
-  resetSettings,
   updateSettings,
   useSettings,
   type LanguageSetting,
@@ -24,19 +22,10 @@ import {
 
 export function SettingsPage() {
   const settings = useSettings();
-  const { t, translateError } = useI18n();
-  const { notify, trackJob } = useJobs();
-  const queryClient = useQueryClient();
-  const { rescan, rescanning } = useRescanLibrary();
-  const [importText, setImportText] = useState('');
-  const [showImport, setShowImport] = useState(false);
+  const { t } = useI18n();
+  const { notify } = useJobActions();
 
-  const { data: previewSearch } = useQuery({
-    queryKey: queryKeys.displayPreviewArchives(settings.groupByTanks),
-    queryFn: () =>
-      api.search({ start: 0, sortby: 'title', order: 'asc', groupby_tanks: settings.groupByTanks }),
-    staleTime: 5 * 60_000,
-  });
+  const { data: previewSearch } = useDisplayPreviewArchives(settings.groupByTanks);
   const sampleArchiveId = useMemo(
     () => previewSearch?.data.find((archive) => !archive.isTankoubon)?.id ?? '',
     [previewSearch]
@@ -51,55 +40,6 @@ export function SettingsPage() {
     () => (sampleArchiveFiles?.pages ?? []).slice(0, MAX_PREVIEW_PAGES).map((page) => page.url),
     [sampleArchiveFiles]
   );
-
-  const handleExport = () => {
-    const blob = new Blob([exportSettingsJSON()], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'nana-settings.json';
-    a.click();
-    URL.revokeObjectURL(url);
-    notify(t('settings.exported'), 'success');
-  };
-
-  const handleImport = () => {
-    if (importSettingsJSON(importText)) {
-      setShowImport(false);
-      setImportText('');
-      notify(t('settings.imported'), 'success');
-    } else {
-      notify(t('settings.invalidJson'), 'error');
-    }
-  };
-
-  const handleReapplyRules = async () => {
-    try {
-      const res = await api.reapplyPathRules();
-      if (res.job) {
-        trackJob(res.job, 'job.reapplyRules', () => queryClient.invalidateQueries());
-        notify(t('settings.reapplyRulesStarted'), 'info');
-      } else {
-        await queryClient.invalidateQueries();
-        notify(t('settings.reapplyRulesDone'), 'success');
-      }
-    } catch (e) {
-      notify(translateError(e, 'common.failed'), 'error');
-    }
-  };
-
-  const handleRegenThumbs = async (force: boolean) => {
-    try {
-      const res = await api.regenThumbs(force);
-      if (res.job) {
-        trackJob(res.job, 'job.regenThumbs', () => queryClient.invalidateQueries());
-      } else {
-        notify(t('settings.regenThumbsRequested'), 'success');
-      }
-    } catch (e) {
-      notify(translateError(e, 'common.failed'), 'error');
-    }
-  };
 
   return (
     <AppShell title={t('nav.settings')}>
@@ -212,100 +152,11 @@ export function SettingsPage() {
           <ReaderSettingsPanel previewUrls={readerPreviewUrls} />
         </section>
 
-        {/* Library Management */}
-        <section className="space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
-          <h2 className="text-sm font-bold text-[var(--fg-muted)]">{t('settings.libraryMgmtHeading')}</h2>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={rescanning}
-              onClick={() => void rescan('settings.rescanStarted')}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold hover:bg-[var(--surface-3)] disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${rescanning ? 'animate-spin' : ''}`} /> {t('settings.rescanButton')}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleReapplyRules()}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold hover:bg-[var(--surface-3)]"
-            >
-              <Sparkles className="h-3.5 w-3.5" /> {t('settings.reapplyRulesButton')}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleRegenThumbs(false)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold hover:bg-[var(--surface-3)]"
-            >
-              <ImageIcon className="h-3.5 w-3.5" /> {t('settings.genMissingThumbs')}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleRegenThumbs(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold hover:bg-[var(--surface-3)]"
-            >
-              <ImageIcon className="h-3.5 w-3.5" /> {t('settings.regenAllThumbs')}
-            </button>
-            <a
-              href={api.backupDownloadUrl()}
-              download
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold hover:bg-[var(--surface-3)]"
-            >
-              <Database className="h-3.5 w-3.5" /> {t('settings.sqliteBackup')}
-            </a>
-          </div>
-        </section>
+        {/* Library Management Dashboard */}
+        <LibraryManagementSection />
 
         {/* Backup / Restore local settings */}
-        <section className="space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
-          <h2 className="text-sm font-bold text-[var(--fg-muted)]">{t('settings.deviceBackupHeading')}</h2>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={handleExport}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold"
-            >
-              <Download className="h-3.5 w-3.5" /> {t('settings.exportJson')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowImport((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold"
-            >
-              <Upload className="h-3.5 w-3.5" /> {t('settings.importJson')}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (window.confirm(t('settings.resetConfirm'))) {
-                  resetSettings();
-                  notify(t('settings.resetDone'));
-                }
-              }}
-              className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/10 px-4 py-2 text-xs font-semibold text-rose-500"
-            >
-              <RotateCcw className="h-3.5 w-3.5" /> {t('common.reset')}
-            </button>
-          </div>
-
-          {showImport && (
-            <div className="space-y-2 pt-2">
-              <textarea
-                rows={4}
-                value={importText}
-                onChange={(e) => setImportText(e.target.value)}
-                placeholder={t('settings.importPlaceholder')}
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-base sm:text-xs"
-              />
-              <button
-                type="button"
-                onClick={handleImport}
-                className="rounded-full bg-[var(--accent)] px-4 py-1.5 text-xs font-bold text-white"
-              >
-                {t('settings.applyImport')}
-              </button>
-            </div>
-          )}
-        </section>
+        <DeviceBackupSection />
       </div>
     </AppShell>
   );

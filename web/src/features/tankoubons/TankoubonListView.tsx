@@ -1,24 +1,23 @@
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Layers, LoaderCircle, Plus, Trash2 } from 'lucide-react';
-import { useQueryClient } from '@tanstack/react-query';
-import { api } from '@/api/client';
 import { AppShell } from '@/components/AppShell';
 import { ArchiveThumbnail } from '@/components/ArchiveThumbnail';
+import { LoadMoreFooter } from '@/components/LoadMoreFooter';
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll';
 import { useI18n } from '@/i18n';
-import { queryKeys } from '@/queries/keys';
 import { useTankoubonsInfinite } from '@/queries/library';
-import { useJobs } from '@/stores/jobs';
+import { useCreateTankoubonMutation, useDeleteTankoubonMutation } from '@/queries/mutations';
 
 export function TankoubonListView() {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const { notify } = useJobs();
-  const { t, formatNumber, formatCount, translateError } = useI18n();
+  const { t, formatNumber, formatCount } = useI18n();
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const loadMoreRef = useRef<HTMLDivElement>(null);
+
+  const createTankoubon = useCreateTankoubonMutation();
+  const deleteTankoubon = useDeleteTankoubonMutation();
 
   const {
     tanks,
@@ -34,29 +33,20 @@ export function TankoubonListView() {
     onLoadMore: () => void fetchNextPage(),
   });
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim()) return;
-    try {
-      await api.createTankoubon(newName.trim());
-      setNewName('');
-      setCreating(false);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.tankoubons });
-      notify(t('tankoubons.created'), 'success');
-    } catch (err) {
-      notify(translateError(err, 'tankoubons.createFailed'), 'error');
-    }
+    if (!newName.trim() || createTankoubon.isPending) return;
+    createTankoubon.mutate(newName.trim(), {
+      onSuccess: () => {
+        setNewName('');
+        setCreating(false);
+      },
+    });
   };
 
-  const handleDelete = async (id: string, name: string) => {
+  const handleDelete = (id: string, name: string) => {
     if (!window.confirm(t('tankoubons.deleteConfirm', { name }))) return;
-    try {
-      await api.deleteTankoubon(id);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.tankoubons });
-      notify(t('tankoubons.deleted'));
-    } catch (err) {
-      notify(translateError(err, 'tankoubons.deleteFailed'), 'error');
-    }
+    deleteTankoubon.mutate(id);
   };
 
   return (
@@ -88,7 +78,8 @@ export function TankoubonListView() {
           />
           <button
             type="submit"
-            className="rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-white"
+            disabled={createTankoubon.isPending}
+            className="rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
           >
             {t('common.create')}
           </button>
@@ -121,7 +112,7 @@ export function TankoubonListView() {
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    void handleDelete(tank.id, tank.name);
+                    handleDelete(tank.id, tank.name);
                   }}
                   className="absolute right-2 top-2 rounded-full bg-black/55 p-1.5 text-white opacity-0 transition hover:bg-rose-600 group-hover:opacity-100"
                   aria-label={t('common.delete')}
@@ -135,25 +126,16 @@ export function TankoubonListView() {
             ))}
           </div>
 
-          <div ref={loadMoreRef} className="mt-6 flex justify-center py-2">
-            {isFetchingNextPage ? (
-              <div className="inline-flex items-center gap-2 text-xs text-[var(--fg-muted)]">
-                <LoaderCircle className="h-4 w-4 animate-spin text-[var(--accent)]" />
-                <span>{t('common.loadingMore')}</span>
-              </div>
-            ) : hasNextPage ? (
-              <button
-                type="button"
-                onClick={() => void fetchNextPage()}
-                className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-5 py-2 text-xs font-semibold text-[var(--fg)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
-              >
-                {t('tankoubons.loadMoreList', {
-                  shown: formatNumber(tanks.length),
-                  total: formatCount('item', totalCount),
-                })}
-              </button>
-            ) : null}
-          </div>
+          <LoadMoreFooter
+            sentinelRef={loadMoreRef}
+            isFetchingNextPage={isFetchingNextPage}
+            hasNextPage={Boolean(hasNextPage)}
+            onLoadMore={() => void fetchNextPage()}
+            buttonLabel={t('tankoubons.loadMoreList', {
+              shown: formatNumber(tanks.length),
+              total: formatCount('item', totalCount),
+            })}
+          />
         </>
       )}
     </AppShell>

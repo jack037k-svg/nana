@@ -1,5 +1,6 @@
 import type { Tag, TagStat } from '@/api/types';
 import { compareStrings, translate, type Locale, type MessageKey } from '@/i18n';
+import { formatDateTime } from '@/lib/format';
 import { getCurrentLocale } from '@/stores/settings';
 
 export function formatDateTagValue(raw: string, includeTime = false): string {
@@ -9,13 +10,7 @@ export function formatDateTagValue(raw: string, includeTime = false): string {
   const ms = trimmed.length >= 12 ? num : num * 1000;
   const d = new Date(ms);
   if (Number.isNaN(d.getTime())) return raw;
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  if (!includeTime) return `${y}/${m}/${day}`;
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${y}/${m}/${day} ${hh}:${mm}`;
+  return formatDateTime(d, includeTime);
 }
 
 export function findDuplicateDateDays(tags: Pick<TagStat, 'text'>[]): Set<string> {
@@ -53,7 +48,7 @@ export interface TagDraft {
   text: string;
 }
 
-const TAG_NAMESPACE_RE = /^[a-zA-Z_][\w-]*$/;
+export const TAG_NAMESPACE_RE = /^[a-zA-Z_][\w-]*$/;
 
 /** Splits one comma-separated segment into namespace/text (namespace-less when no valid `ns:` prefix). */
 function splitTagSegment(segment: string): TagDraft {
@@ -69,7 +64,7 @@ function splitTagSegment(segment: string): TagDraft {
   return { namespace: '', text: trimmed };
 }
 
-/** Parses a comma-separated tag string (LANraragi `tags` field) preserving order. */
+/** Parses a comma-separated tag string preserving order. */
 export function parseTagsString(raw: string): TagDraft[] {
   return raw
     .split(',')
@@ -77,6 +72,23 @@ export function parseTagsString(raw: string): TagDraft[] {
     .filter(Boolean)
     .map(splitTagSegment)
     .filter((t) => t.text !== '');
+}
+
+/** Merges multiple tag draft lists while deduplicating case-insensitively by (namespace, text). */
+export function mergeUniqueTags(...lists: readonly (readonly TagDraft[])[]): TagDraft[] {
+  const seen = new Set<string>();
+  const out: TagDraft[] = [];
+  for (const list of lists) {
+    for (const tag of list) {
+      const text = tag.text.trim();
+      if (!text) continue;
+      const key = normalizeTagKey(tag.namespace, text);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ namespace: tag.namespace.trim().toLowerCase(), text });
+    }
+  }
+  return out;
 }
 
 /** Serializes draft tags back to the comma-separated string expected by the update API. Order is preserved. */

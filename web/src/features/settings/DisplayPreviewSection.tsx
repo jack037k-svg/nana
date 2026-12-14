@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { BookOpen, Menu } from 'lucide-react';
-import { api } from '@/api/client';
 import type { Archive } from '@/api/types';
 import { ArchiveCard } from '@/components/ArchiveCard';
 import {
   HorizontalArchiveShelf,
   SHELF_THUMB_WIDTH_CLASS_BY_DEVICE,
-  SHELF_THUMB_WIDTH_PX,
 } from '@/components/HorizontalArchiveShelf';
+import { SegmentedControl, type SegmentedOption } from '@/components/SegmentedControl';
 import { translate, useI18n, type Locale } from '@/i18n';
+import { BREAKPOINT_LG, BREAKPOINT_SM } from '@/lib/breakpoints';
 import { getReadStatus } from '@/lib/format';
-import { queryKeys } from '@/queries/keys';
+import { useDisplayPreviewArchives } from '@/queries/library';
 import { getCurrentLocale, updateSettings, useSettings, type ShelfThumbSize } from '@/stores/settings';
 
 export type DeviceKind = 'mobile' | 'tablet' | 'desktop';
@@ -19,8 +18,8 @@ export type PreviewTab = 'mobile' | 'desktop';
 
 /** Mirrors the breakpoints in VirtualArchiveGrid (640px / 1024px). */
 export function getDeviceKind(width: number): DeviceKind {
-  if (width < 640) return 'mobile';
-  if (width < 1024) return 'tablet';
+  if (width < BREAKPOINT_SM) return 'mobile';
+  if (width < BREAKPOINT_LG) return 'tablet';
   return 'desktop';
 }
 
@@ -34,10 +33,6 @@ export function tabBadge(
   locale: Locale = getCurrentLocale()
 ): string | null {
   return getTabForDeviceKind(kind) === tab ? translate(locale, 'displayPreview.currentDevice') : null;
-}
-
-export function resolveShelfWidthPx(size: ShelfThumbSize, tab: PreviewTab): number {
-  return tab === 'mobile' ? SHELF_THUMB_WIDTH_PX[size].mobile : SHELF_THUMB_WIDTH_PX[size].desktop;
 }
 
 /**
@@ -159,48 +154,6 @@ function DesktopGridPreview({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Pill segmented control                                              */
-/* ------------------------------------------------------------------ */
-
-interface PillOption<T extends string | number> {
-  value: T;
-  label: string;
-}
-
-function PillGroup<T extends string | number>({
-  options,
-  value,
-  onSelect,
-  ariaLabel,
-}: {
-  options: readonly PillOption<T>[];
-  value: T;
-  onSelect: (value: T) => void;
-  ariaLabel: string;
-}) {
-  return (
-    <div className="flex shrink-0 gap-1.5" role="group" aria-label={ariaLabel}>
-      {options.map((option) => {
-        const active = option.value === value;
-        return (
-          <button
-            key={String(option.value)}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onSelect(option.value)}
-            className={`rounded-full px-3.5 py-1 text-xs font-bold transition ${
-              active ? 'bg-[var(--accent)] text-white' : 'bg-[var(--surface-2)] hover:bg-[var(--surface-3)]'
-            }`}
-          >
-            {option.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 const MOBILE_COLUMN_VALUES = [2, 3] as const;
 const DESKTOP_COLUMN_VALUES = [4, 5, 6, 7] as const;
 const SHELF_SIZE_VALUES: readonly ShelfThumbSize[] = ['sm', 'md', 'lg'];
@@ -215,15 +168,15 @@ export function DisplayPreviewSection() {
   const deviceKind = useDeviceKind();
   const [tab, setTab] = useState<PreviewTab>(() => getTabForDeviceKind(deviceKind));
 
-  const mobileOptions: PillOption<2 | 3>[] = MOBILE_COLUMN_VALUES.map((n) => ({
+  const mobileOptions: SegmentedOption<2 | 3>[] = MOBILE_COLUMN_VALUES.map((n) => ({
     value: n,
     label: formatCount('column', n),
   }));
-  const desktopOptions: PillOption<4 | 5 | 6 | 7>[] = DESKTOP_COLUMN_VALUES.map((n) => ({
+  const desktopOptions: SegmentedOption<4 | 5 | 6 | 7>[] = DESKTOP_COLUMN_VALUES.map((n) => ({
     value: n,
     label: formatCount('column', n),
   }));
-  const shelfOptions: PillOption<ShelfThumbSize>[] = SHELF_SIZE_VALUES.map((size) => ({
+  const shelfOptions: SegmentedOption<ShelfThumbSize>[] = SHELF_SIZE_VALUES.map((size) => ({
     value: size,
     label: t(`size.${size}`),
   }));
@@ -232,12 +185,7 @@ export function DisplayPreviewSection() {
     { key: 'desktop', label: t('displayPreview.tabDesktop') },
   ];
 
-  const { data, isLoading } = useQuery({
-    queryKey: queryKeys.displayPreviewArchives(settings.groupByTanks),
-    queryFn: () =>
-      api.search({ start: 0, sortby: 'title', order: 'asc', groupby_tanks: settings.groupByTanks }),
-    staleTime: 5 * 60_000,
-  });
+  const { data, isLoading } = useDisplayPreviewArchives(settings.groupByTanks);
   const previewArchives = useMemo(() => pickPreviewArchives(data?.data ?? []), [data]);
   const shelfArchives = previewArchives.slice(0, 8);
   const shelfWidthClass = SHELF_THUMB_WIDTH_CLASS_BY_DEVICE[settings.shelfThumbSize][tab];
@@ -291,10 +239,11 @@ export function DisplayPreviewSection() {
         >
           <div className="flex items-center justify-between gap-4">
             <div className="text-sm font-semibold">{t('displayPreview.gridColumns')}</div>
-            <PillGroup
+            <SegmentedControl
+              size="xs"
               options={mobileOptions}
               value={settings.gridColumnsMobile}
-              onSelect={(n) => updateSettings({ gridColumnsMobile: n })}
+              onChange={(n) => updateSettings({ gridColumnsMobile: n })}
               ariaLabel={t('displayPreview.mobileColumnsAria')}
             />
           </div>
@@ -311,10 +260,11 @@ export function DisplayPreviewSection() {
         >
           <div className="flex items-center justify-between gap-4">
             <div className="text-sm font-semibold">{t('displayPreview.gridColumns')}</div>
-            <PillGroup
+            <SegmentedControl
+              size="xs"
               options={desktopOptions}
               value={settings.gridColumnsDesktop}
-              onSelect={(n) => updateSettings({ gridColumnsDesktop: n })}
+              onChange={(n) => updateSettings({ gridColumnsDesktop: n })}
               ariaLabel={t('displayPreview.desktopColumnsAria')}
             />
           </div>
@@ -333,10 +283,11 @@ export function DisplayPreviewSection() {
             <div className="text-sm font-semibold">{t('displayPreview.shelfThumbSize')}</div>
             <div className="text-xs text-[var(--fg-muted)]">{t('displayPreview.shelfThumbSizeDesc')}</div>
           </div>
-          <PillGroup
+          <SegmentedControl
+            size="xs"
             options={shelfOptions}
             value={settings.shelfThumbSize}
-            onSelect={(size) => updateSettings({ shelfThumbSize: size })}
+            onChange={(size) => updateSettings({ shelfThumbSize: size })}
             ariaLabel={t('displayPreview.shelfThumbSize')}
           />
         </div>

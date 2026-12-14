@@ -127,7 +127,7 @@ func ImportLRRBackup(ctx context.Context, backupPath string, st *store.Store, sc
 	legacyToRecs := make(map[string][]store.ArchiveRecord, len(recs))
 	stemToRecs := make(map[string][]store.ArchiveRecord, len(recs))
 	for _, rec := range recs {
-		abs, err := sc.AbsPath(rec.RelPath)
+		abs, err := sc.Root().AbsPath(rec.RelPath)
 		if err != nil {
 			continue
 		}

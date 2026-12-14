@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"nana/internal/archive"
+	"nana/internal/library"
 	"nana/internal/model"
 	"nana/internal/store"
 	"nana/internal/thumb"
@@ -71,20 +72,10 @@ func (s *Server) handleArchiveUpdate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleArchiveDelete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	relPath, err := s.store.DeleteArchive(r.Context(), id)
-	if err != nil {
+	if err := s.lib.DeleteArchive(r.Context(), id); err != nil {
 		writeStoreError(w, err)
 		return
 	}
-	if abs, err := s.scanner.AbsPath(relPath); err == nil {
-		s.pool.Invalidate(abs)
-		if st, statErr := os.Stat(abs); statErr == nil && st.IsDir() {
-			_ = archive.DeleteFolderImages(abs)
-		} else {
-			_ = os.Remove(abs)
-		}
-	}
-	s.thumbs.RemoveArchiveThumbs(id)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"operation": "delete_archive",
 		"success":   1,
@@ -99,7 +90,7 @@ func (s *Server) handleArchiveFiles(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	abs, err := s.scanner.AbsPath(rec.RelPath)
+	abs, err := s.lib.Root().AbsPath(rec.RelPath)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -108,6 +99,10 @@ func (s *Server) handleArchiveFiles(w http.ResponseWriter, r *http.Request) {
 		s.pool.Invalidate(abs)
 	}
 	pageMetas, err := s.pool.ListPages(abs)
+	if errors.Is(err, os.ErrNotExist) {
+		http.NotFound(w, r)
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read archive pages: "+err.Error())
 		return
@@ -156,20 +151,20 @@ func (s *Server) handleArchivePage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	etag := fmt.Sprintf(`"%s-%s"`, hex.EncodeToString(rec.Fingerprint), url.QueryEscape(pagePath))
-	if r.Header.Get("If-None-Match") == etag {
+	if matchesETag(r.Header.Get("If-None-Match"), etag) {
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", cacheControlPage)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 
-	abs, err := s.scanner.AbsPath(rec.RelPath)
+	abs, err := s.lib.Root().AbsPath(rec.RelPath)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	stream, err := s.pool.OpenPage(abs, pagePath)
-	if errors.Is(err, archive.ErrPageNotFound) {
+	if errors.Is(err, archive.ErrPageNotFound) || errors.Is(err, os.ErrNotExist) {
 		http.NotFound(w, r)
 		return
 	}
@@ -196,7 +191,7 @@ func (s *Server) handleArchiveThumbnail(w http.ResponseWriter, r *http.Request) 
 		writeStoreError(w, err)
 		return
 	}
-	abs, err := s.scanner.AbsPath(rec.RelPath)
+	abs, err := s.lib.Root().AbsPath(rec.RelPath)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -218,6 +213,10 @@ func (s *Server) handleArchiveThumbnail(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	s.serveCoverThumb(w, r, rec, abs)
+}
+
+func (s *Server) serveCoverThumb(w http.ResponseWriter, r *http.Request, rec store.ArchiveRecord, abs string) {
 	coverPage := rec.ThumbPage
 	if coverPage < 1 {
 		coverPage = 1
@@ -225,14 +224,14 @@ func (s *Server) handleArchiveThumbnail(w http.ResponseWriter, r *http.Request) 
 	// Fast zero-I/O 304 when DB thumb_hash already matches client's ETag.
 	if rec.ThumbHash != "" {
 		quoted := `"` + rec.ThumbHash + `"`
-		if r.Header.Get("If-None-Match") == quoted {
+		if matchesETag(r.Header.Get("If-None-Match"), quoted) {
 			w.Header().Set("ETag", quoted)
 			w.Header().Set("Cache-Control", cacheControlThumbnail)
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
 	}
-	thumbPath, hash, err := s.thumbs.EnsureCover(r.Context(), rec.PublicID, abs, coverPage, false, false)
+	thumbPath, hash, err := s.thumbs.EnsureCover(r.Context(), rec.PublicID, abs, coverPage, false)
 	if errors.Is(err, thumb.ErrUnsupportedFormat) {
 		s.serveRawPageFallback(w, abs, coverPage)
 		return
@@ -291,12 +290,12 @@ func (s *Server) handleArchiveUpdateThumbnail(w http.ResponseWriter, r *http.Req
 		writeStoreError(w, err)
 		return
 	}
-	abs, err := s.scanner.AbsPath(rec.RelPath)
+	abs, err := s.lib.Root().AbsPath(rec.RelPath)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_, hash, err := s.thumbs.EnsureCover(r.Context(), rec.PublicID, abs, page, true, false)
+	_, hash, err := s.thumbs.EnsureCover(r.Context(), rec.PublicID, abs, page, true)
 	if err != nil && !errors.Is(err, thumb.ErrUnsupportedFormat) {
 		writeError(w, http.StatusInternalServerError, "failed to generate thumbnail: "+err.Error())
 		return
@@ -319,7 +318,7 @@ func (s *Server) handleArchiveDownload(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	abs, err := s.scanner.AbsPath(rec.RelPath)
+	abs, err := s.lib.Root().AbsPath(rec.RelPath)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -340,7 +339,7 @@ func (s *Server) handleArchiveDownload(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, sanitizeHeaderFilename(dlName), url.PathEscape(dlName)))
 		w.Header().Set("Cache-Control", cacheControlNoStore)
 		w.WriteHeader(http.StatusOK)
-		_ = archive.WriteFolderAsCBZ(w, abs)
+		_ = archive.WriteFolderPagesAsCBZ(w, pages)
 		return
 	}
 
@@ -459,7 +458,11 @@ func (s *Server) handleArchiveTocDelete(w http.ResponseWriter, r *http.Request) 
 		var body struct {
 			Page int `json:"page"`
 		}
-		if err := decodeJSONBody(r, &body); err == nil && body.Page > 0 {
+		if err := decodeJSONBody(r, &body); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if body.Page > 0 {
 			page = body.Page
 		}
 	}
@@ -480,41 +483,20 @@ func (s *Server) handleArchiveTocDelete(w http.ResponseWriter, r *http.Request) 
 // handleArchiveExtractMetadata re-evaluates path metadata rules for one archive and returns a preview.
 func (s *Server) handleArchiveExtractMetadata(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	rec, err := s.store.GetArchiveRecord(r.Context(), id)
+	preview, err := s.lib.ExtractArchiveMetadata(r.Context(), id, queryBool(r, "apply", false))
 	if err != nil {
 		writeStoreError(w, err)
 		return
 	}
-	extRes := s.scanner.Extractor().Extract(rec.RelPath)
-	rawTags := model.FormatTagsRaw(extRes.Tags)
-
-	if queryBool(r, "apply", false) {
-		if err := s.store.ApplyAutoTagsBatch(r.Context(), []store.AutoRuleUpdate{{
-			InternalID: rec.InternalID,
-			Title:      extRes.Title,
-			AutoTags:   extRes.Tags,
-		}}); err != nil {
-			writeStoreError(w, err)
-			return
-		}
-	}
-
 	writeJSON(w, http.StatusOK, map[string]any{
 		"operation": "extract_metadata",
 		"success":   1,
-		"data": model.MetadataExtractPreview{
-			Title:   extRes.Title,
-			TagsRaw: rawTags,
-			Tags:    extRes.Tags,
-			RelPath: rec.RelPath,
-			NewTags: rawTags,
-			Matched: extRes.Matched,
-		},
+		"data":      preview,
 	})
 }
 
 // handleArchiveUpload streams multipart CBZ upload directly to disk without buffering in RAM,
-// then indexes it immediately and applies optional metadata/category.
+// then delegates validation, commit, indexing, and optional metadata/category assignment to library.Service.
 func (s *Server) handleArchiveUpload(w http.ResponseWriter, r *http.Request) {
 	mr, err := r.MultipartReader()
 	if err != nil {
@@ -522,18 +504,10 @@ func (s *Server) handleArchiveUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := os.MkdirAll(s.scanner.ContentDir(), 0o755); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to prepare content dir")
-		return
-	}
-
 	var (
 		tmpFilePath string
 		origName    string
-		title       string
-		tags        string
-		summary     string
-		categoryID  string
+		meta        library.UploadMetadata
 	)
 	defer func() {
 		if tmpFilePath != "" {
@@ -561,7 +535,11 @@ func (s *Server) handleArchiveUpload(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, "unsupported file type (only .cbz and .zip are supported)")
 				return
 			}
-			tmp, err := os.CreateTemp(s.scanner.ContentDir(), ".upload-*.tmp")
+			if tmpFilePath != "" {
+				_ = os.Remove(tmpFilePath)
+				tmpFilePath = ""
+			}
+			tmp, err := s.lib.CreateUploadTempFile()
 			if err != nil {
 				_ = part.Close()
 				writeError(w, http.StatusInternalServerError, "failed to create temp file")
@@ -588,13 +566,13 @@ func (s *Server) handleArchiveUpload(w http.ResponseWriter, r *http.Request) {
 		val := strings.TrimSpace(string(valBytes))
 		switch fieldName {
 		case "title":
-			title = val
+			meta.Title = val
 		case "tags":
-			tags = val
+			meta.Tags = val
 		case "summary":
-			summary = val
+			meta.Summary = val
 		case "category_id":
-			categoryID = val
+			meta.CategoryID = val
 		}
 	}
 
@@ -603,46 +581,13 @@ func (s *Server) handleArchiveUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate readable ZIP archive before committing into content dir.
-	if _, err := archive.CountPages(tmpFilePath); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid CBZ/ZIP archive: "+err.Error())
-		return
+	pubID, committed, err := s.lib.CommitUploadedFile(r.Context(), tmpFilePath, origName, meta)
+	if committed {
+		tmpFilePath = ""
 	}
-
-	s.uploadMu.Lock()
-	dstPath := uniqueTargetPath(s.scanner.ContentDir(), sanitizeUploadFilename(origName))
-	renameErr := os.Rename(tmpFilePath, dstPath)
-	s.uploadMu.Unlock()
-	if renameErr != nil {
-		writeError(w, http.StatusInternalServerError, "failed to save archive: "+renameErr.Error())
-		return
-	}
-	tmpFilePath = "" // Committed; prevent deferred cleanup.
-
-	pubID, err := s.scanner.ScanSingleFile(r.Context(), dstPath)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to index uploaded archive: "+err.Error())
+		writeStoreError(w, err)
 		return
-	}
-
-	var titlePtr, tagsPtr, summaryPtr *string
-	if title != "" {
-		titlePtr = &title
-	}
-	if tags != "" {
-		tagsPtr = &tags
-	}
-	if summary != "" {
-		summaryPtr = &summary
-	}
-	if titlePtr != nil || tagsPtr != nil || summaryPtr != nil {
-		if err := s.store.UpdateArchiveMetadata(r.Context(), pubID, titlePtr, tagsPtr, summaryPtr); err != nil && !errors.Is(err, store.ErrNotFound) {
-			writeStoreError(w, err)
-			return
-		}
-	}
-	if categoryID != "" {
-		_ = s.store.AddArchiveToCategory(r.Context(), categoryID, pubID)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -653,32 +598,6 @@ func (s *Server) handleArchiveUpload(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func sanitizeUploadFilename(name string) string {
-	base := filepath.Base(name)
-	replacer := strings.NewReplacer("/", "_", `\`, "_", "\x00", "")
-	clean := strings.TrimSpace(replacer.Replace(base))
-	if clean == "" || clean == "." || clean == ".." {
-		return "upload.cbz"
-	}
-	return clean
-}
-
 func sanitizeHeaderFilename(name string) string {
 	return strings.NewReplacer(`"`, `'`, "\r", "", "\n", "").Replace(name)
-}
-
-func uniqueTargetPath(dir, filename string) string {
-	candidate := filepath.Join(dir, filename)
-	if _, err := os.Stat(candidate); errors.Is(err, os.ErrNotExist) {
-		return candidate
-	}
-	ext := filepath.Ext(filename)
-	stem := strings.TrimSuffix(filename, ext)
-	for i := 1; i < 10000; i++ {
-		c := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
-		if _, err := os.Stat(c); errors.Is(err, os.ErrNotExist) {
-			return c
-		}
-	}
-	return candidate
 }

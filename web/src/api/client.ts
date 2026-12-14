@@ -2,14 +2,18 @@ import { t } from '@/i18n';
 import type {
   Archive,
   BookmarkLinkResponse,
+  CacheClearResult,
+  CacheClearTarget,
   Category,
   FilesResponse,
+  JobsListResponse,
   MetadataExtractResponse,
-  MinionStatus,
+  MissingArchivesResponse,
   OperationResponse,
   RandomResponse,
   SearchResponse,
   ServerInfo,
+  SystemStatus,
   TagPreviewsResponse,
   TagStat,
   TankoubonFull,
@@ -52,6 +56,9 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
         ? (json as { error: string }).error
         : t('api.errorStatus', { status: res.status });
     throw new ApiError(res.status, errMsg, json);
+  }
+  if (json === undefined) {
+    throw new ApiError(res.status, t('api.errorStatus', { status: res.status }));
   }
   return json as T;
 }
@@ -117,8 +124,6 @@ export const api = {
       })}`
     ),
 
-  clearSearchCache: () => request<OperationResponse>('/api/search/cache', { method: 'DELETE' }),
-
   // Archives
   getArchive: (id: string) => request<Archive>(`/api/archives/${encodeURIComponent(id)}`),
 
@@ -151,20 +156,6 @@ export const api = {
   setIsNew: (id: string, isNew: boolean) =>
     request<OperationResponse>(`/api/archives/${encodeURIComponent(id)}/isnew`, {
       method: isNew ? 'PUT' : 'DELETE',
-    }),
-
-  getArchiveCategories: (id: string) =>
-    request<{ categories: Category[]; success: number }>(`/api/archives/${encodeURIComponent(id)}/categories`),
-
-  addToc: (id: string, page: number, title: string) =>
-    request<OperationResponse>(`/api/archives/${encodeURIComponent(id)}/toc`, {
-      method: 'PUT',
-      body: JSON.stringify({ page, title }),
-    }),
-
-  deleteToc: (id: string, page: number) =>
-    request<OperationResponse>(`/api/archives/${encodeURIComponent(id)}/toc?page=${page}`, {
-      method: 'DELETE',
     }),
 
   thumbnailUrl: (id: string, opts?: { page?: number; noFallback?: boolean; isTankoubon?: boolean; bust?: number }) => {
@@ -221,12 +212,6 @@ export const api = {
 
   createCategory: (body: { name: string; search?: string; pinned?: boolean }) =>
     request<OperationResponse>('/api/categories', { method: 'PUT', body: JSON.stringify(body) }),
-
-  updateCategory: (id: string, body: { name?: string; search?: string; pinned?: boolean }) =>
-    request<OperationResponse>(`/api/categories/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: JSON.stringify(body),
-    }),
 
   deleteCategory: (id: string) =>
     request<OperationResponse>(`/api/categories/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -289,9 +274,31 @@ export const api = {
   reapplyPathRules: () => request<OperationResponse>('/api/library/reapply-rules', { method: 'POST' }),
 
   regenThumbs: (force = false) =>
-    request<OperationResponse>(`/api/regen_thumbs${force ? '?force=1' : ''}`, { method: 'POST' }),
+    request<OperationResponse>(`/api/library/regen-thumbs${force ? '?force=1' : ''}`, { method: 'POST' }),
 
-  getMinionJob: (jobId: number) => request<MinionStatus>(`/api/jobs/${jobId}`),
+  listJobs: (limit = 20) => request<JobsListResponse>(`/api/jobs?limit=${limit}`),
+
+  cancelJob: (jobId: number) =>
+    request<OperationResponse>(`/api/jobs/${jobId}/cancel`, { method: 'POST' }),
+
+  getSystemStatus: () => request<SystemStatus>('/api/system/status'),
+
+  clearSystemCache: (target: CacheClearTarget) =>
+    request<CacheClearResult>('/api/system/cache/clear', {
+      method: 'POST',
+      body: JSON.stringify({ target }),
+    }),
+
+  getMissingArchives: () => request<MissingArchivesResponse>('/api/library/missing'),
+
+  deleteMissingArchive: (id: string) =>
+    request<OperationResponse>(`/api/library/missing/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  purgeMissingArchives: (opts: { all?: boolean; ids?: string[] }) =>
+    request<OperationResponse>('/api/library/missing/purge', {
+      method: 'POST',
+      body: JSON.stringify(opts),
+    }),
 
   backupDownloadUrl: () => '/api/system/backup',
 };

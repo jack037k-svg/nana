@@ -79,7 +79,7 @@ func TestThumbnailGenerationJPEGAndWebPScale(t *testing.T) {
 	ctx := context.Background()
 
 	// Cover from Page 1 (JPEG -> WebP 400px)
-	coverPath, hash, err := mgr.EnsureCover(ctx, "abcdef0123456789", cbzPath, 1, false, false)
+	coverPath, hash, err := mgr.EnsureCover(ctx, "abcdef0123456789", cbzPath, 1, false)
 	if err != nil {
 		t.Fatalf("EnsureCover JPEG: %v", err)
 	}
@@ -322,7 +322,7 @@ func TestSingleflightCallerCancelDoesNotPoisonWaiters(t *testing.T) {
 	// Already-canceled context must fail fast without doing work.
 	preCanceled, preCancel := context.WithCancel(context.Background())
 	preCancel()
-	if _, _, err := mgr.EnsureCover(preCanceled, "deadbeef00000001", cbzPath, 1, false, false); !errors.Is(err, context.Canceled) {
+	if _, _, err := mgr.EnsureCover(preCanceled, "deadbeef00000001", cbzPath, 1, false); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled for pre-canceled ctx, got %v", err)
 	}
 
@@ -340,12 +340,12 @@ func TestSingleflightCallerCancelDoesNotPoisonWaiters(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, _, err1 = mgr.EnsureCover(ctx1, "abcdef0000000001", cbzPath, 1, false, false)
+		_, _, err1 = mgr.EnsureCover(ctx1, "abcdef0000000001", cbzPath, 1, false)
 	}()
 	time.Sleep(20 * time.Millisecond)
 	go func() {
 		defer wg.Done()
-		path2, _, err2 = mgr.EnsureCover(ctx2, "abcdef0000000001", cbzPath, 1, false, false)
+		path2, _, err2 = mgr.EnsureCover(ctx2, "abcdef0000000001", cbzPath, 1, false)
 	}()
 	time.Sleep(20 * time.Millisecond)
 
@@ -392,7 +392,7 @@ func TestConcurrentThumbnailsReleaseAndClose(t *testing.T) {
 			defer wg.Done()
 			pubID := fmt.Sprintf("pub%013d", id%len(cbzPaths))
 			cbz := cbzPaths[id%len(cbzPaths)]
-			if _, _, err := mgr.EnsureCover(ctx, pubID, cbz, 1, false, false); err != nil {
+			if _, _, err := mgr.EnsureCover(ctx, pubID, cbz, 1, false); err != nil {
 				t.Errorf("EnsureCover: %v", err)
 			}
 			if _, err := mgr.EnsurePageThumb(ctx, pubID, cbz, (id%2)+1, false); err != nil {
@@ -405,6 +405,84 @@ func TestConcurrentThumbnailsReleaseAndClose(t *testing.T) {
 	}
 	wg.Wait()
 	mgr.Close()
+}
+
+func TestStorageStatsClearPageCacheAndPruneOrphans(t *testing.T) {
+	dir := t.TempDir()
+	cbzPath := filepath.Join(dir, "sample.cbz")
+	createTestImageCBZ(t, cbzPath)
+
+	pool := archive.NewPool(8, time.Minute)
+	defer pool.Close()
+
+	mgr, err := NewManager(filepath.Join(dir, "thumbs"), 2, 64, pool)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close()
+
+	ctx := context.Background()
+	activeID := "aaaa000000000001"
+	missingCoverID := "bbbb000000000002"
+	orphanID := "cccc000000000003"
+
+	if _, _, err := mgr.EnsureCover(ctx, activeID, cbzPath, 1, false); err != nil {
+		t.Fatalf("EnsureCover active: %v", err)
+	}
+	if _, err := mgr.EnsurePageThumb(ctx, activeID, cbzPath, 1, false); err != nil {
+		t.Fatalf("EnsurePageThumb active: %v", err)
+	}
+	if _, _, err := mgr.EnsureCover(ctx, orphanID, cbzPath, 1, false); err != nil {
+		t.Fatalf("EnsureCover orphan: %v", err)
+	}
+	if _, err := mgr.EnsurePageThumb(ctx, orphanID, cbzPath, 2, false); err != nil {
+		t.Fatalf("EnsurePageThumb orphan: %v", err)
+	}
+
+	activeSet := map[string]struct{}{
+		activeID:       {},
+		missingCoverID: {},
+	}
+	knownSet := map[string]struct{}{
+		activeID:       {},
+		missingCoverID: {},
+	}
+
+	st := mgr.StorageStats(activeSet, knownSet)
+	if st.CoversCount != 2 || st.MissingCoversCount != 1 || st.PageCacheCount != 2 || st.OrphanCount != 2 {
+		t.Fatalf("unexpected initial StorageStats: %+v", st)
+	}
+	if st.CoversBytes <= 0 || st.PageCacheBytes <= 0 || st.OrphanBytes <= 0 {
+		t.Fatalf("expected positive byte counts: %+v", st)
+	}
+
+	// Prune orphans: removes orphan cover + orphan page thumb, preserves active thumbs.
+	removed, freed, err := mgr.PruneOrphanThumbs(knownSet)
+	if err != nil {
+		t.Fatalf("PruneOrphanThumbs: %v", err)
+	}
+	if removed != 2 || freed <= 0 {
+		t.Fatalf("PruneOrphanThumbs removed=%d freed=%d", removed, freed)
+	}
+	if !mgr.CoverExists(activeID) {
+		t.Fatalf("active cover should remain after orphan prune")
+	}
+	if mgr.CoverExists(orphanID) {
+		t.Fatalf("orphan cover should be removed")
+	}
+
+	// Clear page cache: removes remaining active page thumb while preserving cover.
+	removedPages, freedPages, err := mgr.ClearPageCache()
+	if err != nil {
+		t.Fatalf("ClearPageCache: %v", err)
+	}
+	if removedPages != 1 || freedPages <= 0 {
+		t.Fatalf("ClearPageCache removed=%d freed=%d", removedPages, freedPages)
+	}
+	stAfter := mgr.StorageStats(activeSet, knownSet)
+	if stAfter.CoversCount != 1 || stAfter.PageCacheCount != 0 || stAfter.OrphanCount != 0 {
+		t.Fatalf("unexpected StorageStats after cleanup: %+v", stAfter)
+	}
 }
 
 func BenchmarkDownscaleAndEncodeWebP(b *testing.B) {

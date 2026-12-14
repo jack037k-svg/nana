@@ -1,17 +1,17 @@
 import { Check, Layers } from 'lucide-react';
-import { api } from '@/api/client';
 import { useI18n } from '@/i18n';
 import { useCategories, useTankoubonsInfinite } from '@/queries/library';
-import { useJobs } from '@/stores/jobs';
+import {
+  useToggleCategoryArchiveMutation,
+  useToggleTankoubonArchiveMutation,
+} from '@/queries/mutations';
 
 interface ArchiveCollectionsPanelProps {
   archiveId: string;
-  onMutated: () => Promise<void>;
 }
 
-export function ArchiveCollectionsPanel({ archiveId, onMutated }: ArchiveCollectionsPanelProps) {
-  const { notify } = useJobs();
-  const { t, translateError } = useI18n();
+export function ArchiveCollectionsPanel({ archiveId }: ArchiveCollectionsPanelProps) {
+  const { t } = useI18n();
   const { data: allCategories = [] } = useCategories();
   const {
     tanks: tankList,
@@ -20,34 +20,10 @@ export function ArchiveCollectionsPanel({ archiveId, onMutated }: ArchiveCollect
     fetchNextPage: fetchMoreTanks,
   } = useTankoubonsInfinite(true);
 
+  const toggleCategory = useToggleCategoryArchiveMutation();
+  const toggleTankoubon = useToggleTankoubonArchiveMutation();
+
   const staticCategories = allCategories.filter((c) => !c.dynamic);
-
-  const handleToggleCategory = async (catId: string, included: boolean) => {
-    try {
-      if (included) {
-        await api.removeArchiveFromCategory(catId, archiveId);
-      } else {
-        await api.addArchiveToCategory(catId, archiveId);
-      }
-      await onMutated();
-    } catch (err) {
-      notify(translateError(err, 'collectionsPanel.categoryUpdateFailed'), 'error');
-    }
-  };
-
-  const handleToggleTankoubon = async (tankId: string, included: boolean) => {
-    try {
-      if (included) {
-        await api.removeArchiveFromTankoubon(tankId, archiveId);
-      } else {
-        await api.addArchiveToTankoubon(tankId, archiveId);
-      }
-      await onMutated();
-      notify(t(included ? 'collectionsPanel.seriesRemoved' : 'collectionsPanel.seriesAdded'));
-    } catch (err) {
-      notify(translateError(err, 'collectionsPanel.seriesUpdateFailed'), 'error');
-    }
-  };
 
   return (
     <div className="space-y-3 rounded-2xl bg-[var(--surface)] p-4">
@@ -63,7 +39,8 @@ export function ArchiveCollectionsPanel({ archiveId, onMutated }: ArchiveCollect
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => void handleToggleCategory(c.id, included)}
+                  disabled={toggleCategory.isPending}
+                  onClick={() => toggleCategory.mutate({ catId: c.id, archiveId, included })}
                   className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition ${
                     included
                       ? 'bg-[var(--accent)] text-white'
@@ -87,13 +64,14 @@ export function ArchiveCollectionsPanel({ archiveId, onMutated }: ArchiveCollect
           <p className="text-xs text-[var(--fg-muted)]">{t('collectionsPanel.noSeries')}</p>
         ) : (
           <div className="flex flex-wrap items-center gap-1.5">
-            {tankList.map((t) => {
-              const included = t.archives.includes(archiveId);
+            {tankList.map((tank) => {
+              const included = tank.archives.includes(archiveId);
               return (
                 <button
-                  key={t.id}
+                  key={tank.id}
                   type="button"
-                  onClick={() => void handleToggleTankoubon(t.id, included)}
+                  disabled={toggleTankoubon.isPending}
+                  onClick={() => toggleTankoubon.mutate({ tankId: tank.id, archiveId, included })}
                   className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition ${
                     included
                       ? 'bg-indigo-600 text-white'
@@ -101,7 +79,7 @@ export function ArchiveCollectionsPanel({ archiveId, onMutated }: ArchiveCollect
                   }`}
                 >
                   {included && <Check className="h-3 w-3" />}
-                  {t.name}
+                  {tank.name}
                 </button>
               );
             })}

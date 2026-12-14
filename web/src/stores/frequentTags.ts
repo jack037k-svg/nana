@@ -1,8 +1,8 @@
-import { useSyncExternalStore } from 'react';
 import type { Archive, TagStat } from '@/api/types';
 import { compareStrings, type Locale } from '@/i18n';
-import { formatTagQuery } from '@/lib/tags';
+import { formatTagQuery, normalizeTagKey } from '@/lib/tags';
 import { getCurrentLocale } from '@/stores/settings';
+import { createStorageStore } from './storageStore';
 
 export interface TagClickRecord {
   namespace: string;
@@ -31,43 +31,40 @@ const IGNORED_NAMESPACES = new Set([
   'uploaded',
 ]);
 
-let clickMap: Record<string, TagClickRecord> = loadClicks();
-const listeners = new Set<() => void>();
-
-function normalizeNamespace(ns: string | null | undefined): string {
-  return (ns ?? '').trim().toLowerCase();
-}
-
-function makeKey(namespace: string, text: string): string {
-  const ns = normalizeNamespace(namespace);
-  const t = text.trim().toLowerCase();
-  return ns ? `${ns}:${t}` : t;
-}
-
-function loadClicks(): Record<string, TagClickRecord> {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, TagClickRecord>;
-    if (!parsed || typeof parsed !== 'object') return {};
-    return parsed;
-  } catch {
-    return {};
+function deserializeClicks(raw: unknown): Record<string, TagClickRecord> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, TagClickRecord> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+    const entry = v as Record<string, unknown>;
+    if (
+      typeof entry.namespace === 'string' &&
+      typeof entry.text === 'string' &&
+      entry.text.trim() !== '' &&
+      typeof entry.count === 'number' &&
+      Number.isFinite(entry.count) &&
+      entry.count > 0 &&
+      typeof entry.lastUsedAt === 'number' &&
+      Number.isFinite(entry.lastUsedAt)
+    ) {
+      result[k] = {
+        namespace: entry.namespace,
+        text: entry.text,
+        count: entry.count,
+        lastUsedAt: entry.lastUsedAt,
+      };
+    }
   }
+  return result;
 }
 
-function persistClicks(next: Record<string, TagClickRecord>) {
-  clickMap = next;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage quota errors
-  }
-  listeners.forEach((l) => l());
-}
+const clicksStore = createStorageStore<Record<string, TagClickRecord>>({
+  key: STORAGE_KEY,
+  deserialize: deserializeClicks,
+});
 
 export function isIgnoredTagNamespace(namespace: string | null | undefined): boolean {
-  const ns = normalizeNamespace(namespace);
+  const ns = (namespace ?? '').trim().toLowerCase();
   return ns !== '' && IGNORED_NAMESPACES.has(ns);
 }
 
@@ -77,10 +74,11 @@ export function recordTagInteraction(namespace: string | null | undefined, text:
   const cleanNs = (namespace ?? '').trim();
   if (isIgnoredTagNamespace(cleanNs)) return;
 
-  const key = makeKey(cleanNs, cleanText);
-  const prev = clickMap[key];
+  const key = normalizeTagKey(cleanNs, cleanText);
+  const current = clicksStore.get();
+  const prev = current[key];
   const next: Record<string, TagClickRecord> = {
-    ...clickMap,
+    ...current,
     [key]: {
       namespace: cleanNs,
       text: cleanText,
@@ -92,29 +90,23 @@ export function recordTagInteraction(namespace: string | null | undefined, text:
   const keys = Object.keys(next);
   if (keys.length > MAX_RECORDS) {
     keys
-      .sort((a, b) => (next[b].count - next[a].count) || (next[b].lastUsedAt - next[a].lastUsedAt))
+      .sort((a, b) => next[b].count - next[a].count || next[b].lastUsedAt - next[a].lastUsedAt)
       .slice(MAX_RECORDS)
       .forEach((k) => {
         delete next[k];
       });
   }
 
-  persistClicks(next);
+  clicksStore.set(next);
 }
 
 export function useTagClicks(): Record<string, TagClickRecord> {
-  return useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
-    () => clickMap
-  );
+  return clicksStore.useStore();
 }
 
 /**
  * Computes "frequently viewed tags" by combining:
- * 1) Tags on recently read archives from LANraragi (lastread desc, cross-device)
+ * 1) Tags on recently read archives (lastread desc, cross-device)
  * 2) Local tag click/search interactions on this device
  * 3) Fallback to top library tag stats when reading/click history is sparse
  */
@@ -132,7 +124,7 @@ export function computeFrequentTags(params: {
     const cleanText = text.trim();
     const cleanNs = ns.trim();
     if (!cleanText || isIgnoredTagNamespace(cleanNs)) return;
-    const key = makeKey(cleanNs, cleanText);
+    const key = normalizeTagKey(cleanNs, cleanText);
     const existing = scores.get(key);
     if (existing) {
       existing.score += delta;
@@ -147,7 +139,7 @@ export function computeFrequentTags(params: {
     }
   };
 
-  // 1. Tags from recently read archives (LANraragi reading history)
+  // 1. Tags from recently read archives
   const readArchives = recentArchives.filter((a) => !a.isTankoubon && a.lastReadTime > 0).slice(0, 25);
   readArchives.forEach((arc, idx) => {
     const recencyWeight = 1 + (25 - idx) / 25;
@@ -176,9 +168,9 @@ export function computeFrequentTags(params: {
 
     for (const stat of popular) {
       if (ranked.length >= limit) break;
-      const ns = (stat.namespace ?? '').trim();
+      const ns = stat.namespace.trim();
       const text = stat.text.trim();
-      const key = makeKey(ns, text);
+      const key = normalizeTagKey(ns, text);
       if (seen.has(key)) continue;
       seen.add(key);
       ranked.push({

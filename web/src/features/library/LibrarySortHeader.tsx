@@ -54,7 +54,7 @@ export function LibrarySortHeader({
           <div className="relative flex items-center">
             <select
               value={filterState.sortby}
-              onChange={(e) => onChangeFilter({ sortby: e.target.value })}
+              onChange={(e) => onChangeFilter({ sortby: e.target.value as LibrarySortBy })}
               aria-label={t('sort.criteriaLabel')}
               className="cursor-pointer appearance-none bg-transparent py-1 pl-2.5 pr-6 text-xs font-semibold text-[var(--fg)] focus:outline-none sm:py-1.5 sm:pl-3 sm:pr-7"
             >

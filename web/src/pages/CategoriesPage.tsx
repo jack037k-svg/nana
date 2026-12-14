@@ -1,19 +1,18 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { FolderPlus, Search, Star, Trash2 } from 'lucide-react';
-import { useQueryClient } from '@tanstack/react-query';
-import { api } from '@/api/client';
+import { FolderPlus, LoaderCircle, Search, Star, Trash2 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useI18n } from '@/i18n';
-import { queryKeys } from '@/queries/keys';
 import { useBookmarkLink, useCategories } from '@/queries/library';
-import { useJobs } from '@/stores/jobs';
+import {
+  useCreateCategoryMutation,
+  useDeleteCategoryMutation,
+  useSetBookmarkLinkMutation,
+} from '@/queries/mutations';
 
 export function CategoriesPage() {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const { notify } = useJobs();
-  const { t, formatCount, translateError } = useI18n();
+  const { t, formatCount } = useI18n();
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -22,40 +21,28 @@ export function CategoriesPage() {
   const { data: bookmarkLink } = useBookmarkLink();
   const bookmarkId = bookmarkLink?.category_id || '';
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const createCategory = useCreateCategoryMutation();
+  const deleteCategory = useDeleteCategoryMutation();
+  const setBookmark = useSetBookmarkLinkMutation();
+
+  const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
-    try {
-      await api.createCategory({ name: name.trim(), search: searchQuery.trim() || undefined });
-      setName('');
-      setSearchQuery('');
-      setCreating(false);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.categories });
-      notify(t('categories.created'), 'success');
-    } catch (err) {
-      notify(translateError(err, 'categories.createFailed'), 'error');
-    }
+    if (!name.trim() || createCategory.isPending) return;
+    createCategory.mutate(
+      { name: name.trim(), search: searchQuery.trim() || undefined },
+      {
+        onSuccess: () => {
+          setName('');
+          setSearchQuery('');
+          setCreating(false);
+        },
+      }
+    );
   };
 
-  const handleDelete = async (id: string, catName: string) => {
+  const handleDelete = (id: string, catName: string) => {
     if (!window.confirm(t('categories.deleteConfirm', { name: catName }))) return;
-    try {
-      await api.deleteCategory(id);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.categories });
-      notify(t('categories.deleted'));
-    } catch (err) {
-      notify(translateError(err, 'categories.deleteFailed'), 'error');
-    }
-  };
-
-  const handleSetBookmark = async (id: string) => {
-    try {
-      await api.setBookmarkLink(id);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.bookmarkLink });
-      notify(t('categories.bookmarkSet'), 'success');
-    } catch (err) {
-      notify(translateError(err, 'categories.bookmarkSetFailed'), 'error');
-    }
+    deleteCategory.mutate(id);
   };
 
   return (
@@ -103,7 +90,8 @@ export function CategoriesPage() {
             </button>
             <button
               type="submit"
-              className="rounded-full bg-[var(--accent)] px-4 py-1.5 text-xs font-semibold text-white"
+              disabled={createCategory.isPending}
+              className="rounded-full bg-[var(--accent)] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
             >
               {t('common.create')}
             </button>
@@ -112,7 +100,10 @@ export function CategoriesPage() {
       )}
 
       {isLoading ? (
-        <p className="py-12 text-center text-sm text-[var(--fg-muted)]">{t('common.loading')}</p>
+        <div className="flex items-center justify-center gap-2 py-12 text-sm text-[var(--fg-muted)]">
+          <LoaderCircle className="h-5 w-5 animate-spin text-[var(--accent)]" />
+          <span>{t('common.loading')}</span>
+        </div>
       ) : categories.length === 0 ? (
         <div className="rounded-3xl border border-dashed border-[var(--border)] py-16 text-center text-sm text-[var(--fg-muted)]">
           {t('categories.empty')}
@@ -150,7 +141,7 @@ export function CategoriesPage() {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        void handleSetBookmark(cat.id);
+                        setBookmark.mutate(cat.id);
                       }}
                       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${
                         isBookmark
@@ -169,7 +160,7 @@ export function CategoriesPage() {
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      void handleDelete(cat.id, cat.name);
+                      handleDelete(cat.id, cat.name);
                     }}
                     className="rounded-full p-1.5 text-[var(--fg-muted)] hover:bg-rose-500/15 hover:text-rose-500"
                     aria-label={t('common.delete')}

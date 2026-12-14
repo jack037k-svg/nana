@@ -1,0 +1,438 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+
+	"nana/internal/model"
+)
+
+const sqlInChunkSize = 500
+
+// TagStats returns tag frequencies for GET /api/database/stats.
+// Results are cached in memory and only invalidated on archive/tag structural changes
+// (not on reading progress, TOC, or job updates). Concurrent misses are coalesced via singleflight.
+func (s *Store) TagStats(ctx context.Context, minWeight int) ([]model.TagStat, error) {
+	if minWeight < 1 {
+		minWeight = 1
+	}
+
+	curGen := s.tagStatsGen.Load()
+	s.tagStatsMu.RLock()
+	if s.tagStatsCached != nil && s.tagStatsCachedGen == curGen {
+		all := s.tagStatsCached
+		s.tagStatsMu.RUnlock()
+		return filterTagStatsMinWeight(all, minWeight), nil
+	}
+	s.tagStatsMu.RUnlock()
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	all, err := s.tagStatsSF.Do(curGen, func() ([]model.TagStat, error) {
+		s.tagStatsMu.RLock()
+		if s.tagStatsCached != nil && s.tagStatsCachedGen == curGen {
+			cached := s.tagStatsCached
+			s.tagStatsMu.RUnlock()
+			return cached, nil
+		}
+		s.tagStatsMu.RUnlock()
+
+		// Decouple shared singleflight query from any single caller's cancellation.
+		qCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+
+		// Fast check via partial index idx_archives_missing_only: when no archives are missing
+		// (the common steady state), FK ON DELETE CASCADE guarantees every archive_tags row
+		// belongs to an active archive, so we can aggregate purely from tags + covering index.
+		var hasMissing int
+		_ = s.reader.QueryRowContext(qCtx, `SELECT EXISTS(SELECT 1 FROM archives WHERE missing_since > 0)`).Scan(&hasMissing)
+
+		query := `
+			SELECT t.namespace, t.name, COUNT(at.archive_id) AS weight
+			FROM tags t
+			JOIN archive_tags at ON at.tag_id = t.id AND at.source != 'suppressed'
+			GROUP BY t.id
+			ORDER BY weight DESC, t.namespace ASC, t.name ASC
+		`
+		if hasMissing != 0 {
+			query = `
+				SELECT t.namespace, t.name, COUNT(at.archive_id) AS weight
+				FROM tags t
+				JOIN archive_tags at ON at.tag_id = t.id AND at.source != 'suppressed'
+				WHERE at.archive_id NOT IN (SELECT id FROM archives WHERE missing_since > 0)
+				GROUP BY t.id
+				ORDER BY weight DESC, t.namespace ASC, t.name ASC
+			`
+		}
+		rows, err := s.reader.QueryContext(qCtx, query)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+
+		computed := make([]model.TagStat, 0, 128)
+		for rows.Next() {
+			var st model.TagStat
+			if err := rows.Scan(&st.Namespace, &st.Text, &st.Weight); err != nil {
+				return nil, err
+			}
+			computed = append(computed, st)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+
+		s.tagStatsMu.Lock()
+		if s.tagStatsGen.Load() == curGen {
+			s.tagStatsCached = computed
+			s.tagStatsCachedGen = curGen
+		}
+		s.tagStatsMu.Unlock()
+		return computed, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return filterTagStatsMinWeight(all, minWeight), nil
+}
+
+func filterTagStatsMinWeight(all []model.TagStat, minWeight int) []model.TagStat {
+	if minWeight <= 1 {
+		out := make([]model.TagStat, len(all))
+		copy(out, all)
+		return out
+	}
+	out := make([]model.TagStat, 0, len(all))
+	for _, st := range all {
+		if st.Weight >= minWeight {
+			out = append(out, st)
+		} else {
+			break // sorted by weight DESC
+		}
+	}
+	return out
+}
+
+func ensureTagIDTx(ctx context.Context, tx *sql.Tx, tag model.Tag, tagCache map[string]int64) (int64, error) {
+	ns := strings.ToLower(strings.TrimSpace(tag.Namespace))
+	name := strings.TrimSpace(tag.Text)
+	if name == "" {
+		return 0, errors.New("empty tag name")
+	}
+	nameLower := strings.ToLower(name)
+	cacheKey := ns + "\x00" + nameLower
+	if tagCache != nil {
+		if id, ok := tagCache[cacheKey]; ok {
+			return id, nil
+		}
+	}
+	var id int64
+	err := tx.QueryRowContext(ctx, `SELECT id FROM tags WHERE namespace = ? AND name_lower = ?`, ns, nameLower).Scan(&id)
+	if err == nil {
+		if tagCache != nil {
+			tagCache[cacheKey] = id
+		}
+		return id, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO tags (namespace, name, name_lower) VALUES (?, ?, ?)`, ns, name, nameLower)
+	if err != nil {
+		// Handle concurrent/duplicate insert gracefully.
+		if err2 := tx.QueryRowContext(ctx, `SELECT id FROM tags WHERE namespace = ? AND name_lower = ?`, ns, nameLower).Scan(&id); err2 == nil {
+			if tagCache != nil {
+				tagCache[cacheKey] = id
+			}
+			return id, nil
+		}
+		return 0, err
+	}
+	id, err = res.LastInsertId()
+	if err == nil && tagCache != nil {
+		tagCache[cacheKey] = id
+	}
+	return id, err
+}
+
+func loadDesiredAndExistingTagsTx(ctx context.Context, tx *sql.Tx, archiveID int64, tags []model.Tag, tagCache map[string]int64) (map[int64]struct{}, map[int64]string, error) {
+	desired := make(map[int64]struct{}, len(tags))
+	for _, t := range tags {
+		if strings.TrimSpace(t.Text) == "" {
+			continue
+		}
+		tid, err := ensureTagIDTx(ctx, tx, t, tagCache)
+		if err != nil {
+			return nil, nil, err
+		}
+		desired[tid] = struct{}{}
+	}
+
+	existing := make(map[int64]string)
+	rows, err := tx.QueryContext(ctx, `SELECT tag_id, source FROM archive_tags WHERE archive_id = ?`, archiveID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for rows.Next() {
+		var tid int64
+		var src string
+		if err := rows.Scan(&tid, &src); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		existing[tid] = src
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, nil, err
+	}
+	rows.Close()
+	return desired, existing, nil
+}
+
+// applyAutoTagsTx reconciles 'auto' tags without overriding 'manual' or 'suppressed' entries.
+// Returns changed=true if any archive_tags row was inserted or deleted.
+func applyAutoTagsTx(ctx context.Context, tx *sql.Tx, archiveID int64, autoTags []model.Tag, tagCache map[string]int64) (bool, error) {
+	desired, existing, err := loadDesiredAndExistingTagsTx(ctx, tx, archiveID, autoTags, tagCache)
+	if err != nil {
+		return false, err
+	}
+
+	changed := false
+	// Remove stale auto tags no longer produced by path rules.
+	for tid, src := range existing {
+		if src == "auto" {
+			if _, ok := desired[tid]; !ok {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM archive_tags WHERE archive_id = ? AND tag_id = ?`, archiveID, tid); err != nil {
+					return false, err
+				}
+				changed = true
+			}
+		}
+	}
+
+	// Insert new auto tags unless already manual or suppressed.
+	for tid := range desired {
+		if _, exists := existing[tid]; exists {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO archive_tags (archive_id, tag_id, source) VALUES (?, ?, 'auto')`, archiveID, tid); err != nil {
+			return false, err
+		}
+		changed = true
+	}
+	return changed, nil
+}
+
+// replaceUserTagsTx applies user-submitted tags while marking removed auto tags as 'suppressed'.
+func replaceUserTagsTx(ctx context.Context, tx *sql.Tx, archiveID int64, wantTags []model.Tag, tagCache map[string]int64) error {
+	desired, existing, err := loadDesiredAndExistingTagsTx(ctx, tx, archiveID, wantTags, tagCache)
+	if err != nil {
+		return err
+	}
+
+	for tid, src := range existing {
+		if _, keep := desired[tid]; !keep {
+			switch src {
+			case "auto":
+				if _, err := tx.ExecContext(ctx, `UPDATE archive_tags SET source = 'suppressed' WHERE archive_id = ? AND tag_id = ?`, archiveID, tid); err != nil {
+					return err
+				}
+			case "manual":
+				if _, err := tx.ExecContext(ctx, `DELETE FROM archive_tags WHERE archive_id = ? AND tag_id = ?`, archiveID, tid); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	for tid := range desired {
+		src, exists := existing[tid]
+		if !exists {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO archive_tags (archive_id, tag_id, source) VALUES (?, ?, 'manual')`, archiveID, tid); err != nil {
+				return err
+			}
+		} else if src == "suppressed" {
+			if _, err := tx.ExecContext(ctx, `UPDATE archive_tags SET source = 'manual' WHERE archive_id = ? AND tag_id = ?`, archiveID, tid); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func syncArchiveFTSTx(ctx context.Context, tx *sql.Tx, archiveID int64) error {
+	var title, summary string
+	if err := tx.QueryRowContext(ctx, `SELECT title, summary FROM archives WHERE id = ?`, archiveID).Scan(&title, &summary); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT t.namespace, t.name
+		FROM archive_tags at
+		JOIN tags t ON t.id = at.tag_id
+		WHERE at.archive_id = ? AND at.source != 'suppressed'
+	`, archiveID)
+	if err != nil {
+		return err
+	}
+	var tagParts []string
+	for rows.Next() {
+		var ns, name string
+		if err := rows.Scan(&ns, &name); err != nil {
+			rows.Close()
+			return err
+		}
+		if ns != "" {
+			tagParts = append(tagParts, model.FormatTag(ns, name), name)
+		} else {
+			tagParts = append(tagParts, name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM archives_fts WHERE rowid = ?`, archiveID); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO archives_fts(rowid, title, summary, tags_text) VALUES (?, ?, ?, ?)
+	`, archiveID, title, summary, strings.Join(tagParts, " "))
+	return err
+}
+
+func loadArchivesByIDs(ctx context.Context, q queryer, ids []int64) (map[int64]ArchiveRecord, error) {
+	recByID := make(map[int64]ArchiveRecord, len(ids))
+	if len(ids) == 0 {
+		return recByID, nil
+	}
+	for start := 0; start < len(ids); start += sqlInChunkSize {
+		chunk := ids[start:min(start+sqlInChunkSize, len(ids))]
+		ph, phArgs := int64InClause(chunk)
+		rows, err := q.QueryContext(ctx, `
+			SELECT `+archiveSelectCols+`
+			FROM archives WHERE id IN (`+ph+`)
+		`, phArgs...)
+		if err != nil {
+			return nil, err
+		}
+		recs, err := scanArchiveRecords(rows, len(chunk))
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range recs {
+			recByID[rec.InternalID] = rec
+		}
+	}
+	return recByID, nil
+}
+
+func loadTagsForArchives(ctx context.Context, q queryer, ids []int64) (map[int64][]model.Tag, error) {
+	result := make(map[int64][]model.Tag, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	for start := 0; start < len(ids); start += sqlInChunkSize {
+		chunk := ids[start:min(start+sqlInChunkSize, len(ids))]
+		placeholders, args := int64InClause(chunk)
+		rows, err := q.QueryContext(ctx, `
+			SELECT at.archive_id, t.namespace, t.name
+			FROM archive_tags at
+			JOIN tags t ON t.id = at.tag_id
+			WHERE at.archive_id IN (`+placeholders+`) AND at.source != 'suppressed'
+			ORDER BY t.namespace ASC, t.name ASC
+		`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var aid int64
+			var ns, name string
+			if err := rows.Scan(&aid, &ns, &name); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			result[aid] = append(result[aid], model.Tag{
+				Raw:       model.FormatTag(ns, name),
+				Namespace: ns,
+				Text:      name,
+			})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return result, nil
+}
+
+func loadTocForArchives(ctx context.Context, q queryer, ids []int64) (map[int64][]model.TocEntry, error) {
+	result := make(map[int64][]model.TocEntry, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	for start := 0; start < len(ids); start += sqlInChunkSize {
+		chunk := ids[start:min(start+sqlInChunkSize, len(ids))]
+		placeholders, args := int64InClause(chunk)
+		rows, err := q.QueryContext(ctx, `
+			SELECT archive_id, page, name
+			FROM archive_toc
+			WHERE archive_id IN (`+placeholders+`)
+			ORDER BY page ASC
+		`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var aid int64
+			var entry model.TocEntry
+			if err := rows.Scan(&aid, &entry.Page, &entry.Name); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			result[aid] = append(result[aid], entry)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return result, nil
+}
+
+func int64InClause(ids []int64) (string, []any) {
+	var b strings.Builder
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('?')
+		args[i] = id
+	}
+	return b.String(), args
+}
+
+func stringInClause(vals []string) (string, []any) {
+	var b strings.Builder
+	args := make([]any, len(vals))
+	for i, v := range vals {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('?')
+		args[i] = v
+	}
+	return b.String(), args
+}

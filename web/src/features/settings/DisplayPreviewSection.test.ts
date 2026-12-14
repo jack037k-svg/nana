@@ -4,7 +4,6 @@ import {
   getDeviceKind,
   getTabForDeviceKind,
   pickPreviewArchives,
-  resolveShelfWidthPx,
   tabBadge,
 } from './DisplayPreviewSection';
 
@@ -80,19 +79,5 @@ describe('pickPreviewArchives', () => {
     const archives = [arc({ id: 'a' }), arc({ id: 'a' }), arc({ id: 'b', isTankoubon: true }), arc({ id: 'c' })];
     expect(pickPreviewArchives(archives, 2).map((a) => a.id)).toEqual(['b', 'a']);
     expect(pickPreviewArchives([], 14)).toEqual([]);
-  });
-});
-
-describe('resolveShelfWidthPx', () => {
-  it('returns the mobile widths for the mobile tab', () => {
-    expect(resolveShelfWidthPx('sm', 'mobile')).toBe(108);
-    expect(resolveShelfWidthPx('md', 'mobile')).toBe(138);
-    expect(resolveShelfWidthPx('lg', 'mobile')).toBe(172);
-  });
-
-  it('returns the desktop widths for the desktop tab', () => {
-    expect(resolveShelfWidthPx('sm', 'desktop')).toBe(160);
-    expect(resolveShelfWidthPx('md', 'desktop')).toBe(196);
-    expect(resolveShelfWidthPx('lg', 'desktop')).toBe(232);
   });
 });

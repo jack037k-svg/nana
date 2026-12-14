@@ -1,42 +1,5 @@
 import type { MessageKey } from '@/i18n';
-import type { FitMode, ReadingMode, VerticalAutoScrollMode, VerticalTapDirection } from '@/stores/settings';
-
-export const READING_MODE_OPTIONS: readonly {
-  value: ReadingMode;
-  shortLabelKey: MessageKey;
-  longLabelKey: MessageKey;
-}[] = [
-  {
-    value: 'single-rtl',
-    shortLabelKey: 'readerSettings.modeSingleRtlShort',
-    longLabelKey: 'readerSettings.modeSingleRtlLong',
-  },
-  {
-    value: 'single-ltr',
-    shortLabelKey: 'readerSettings.modeSingleLtrShort',
-    longLabelKey: 'readerSettings.modeSingleLtrLong',
-  },
-  {
-    value: 'spread-rtl',
-    shortLabelKey: 'readerSettings.modeSpreadRtlShort',
-    longLabelKey: 'readerSettings.modeSpreadRtlLong',
-  },
-  {
-    value: 'spread-ltr',
-    shortLabelKey: 'readerSettings.modeSpreadLtrShort',
-    longLabelKey: 'readerSettings.modeSpreadLtrLong',
-  },
-  {
-    value: 'vertical',
-    shortLabelKey: 'readerSettings.modeVerticalShort',
-    longLabelKey: 'readerSettings.modeVerticalLong',
-  },
-  {
-    value: 'vertical-gapless',
-    shortLabelKey: 'readerSettings.modeVerticalGaplessShort',
-    longLabelKey: 'readerSettings.modeVerticalGaplessLong',
-  },
-];
+import type { FitMode, VerticalAutoScrollMode, VerticalTapDirection } from '@/stores/settings';
 
 export const VERTICAL_AUTO_SCROLL_MODE_OPTIONS: readonly {
   value: VerticalAutoScrollMode;

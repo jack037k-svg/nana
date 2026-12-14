@@ -286,7 +286,7 @@ describe('frequentTags', () => {
       },
       tagStats: [
         { namespace: 'source', text: 'http://example.com', weight: 99 },
-        { namespace: null, text: 'popular', weight: 20 },
+        { namespace: '', text: 'popular', weight: 20 },
       ],
       limit: 5,
     });

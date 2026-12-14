@@ -3,6 +3,7 @@ import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import type { Archive } from '@/api/types';
 import { ArchiveCard } from '@/components/ArchiveCard';
 import { useI18n } from '@/i18n';
+import { BREAKPOINT_LG, BREAKPOINT_SM } from '@/lib/breakpoints';
 import { useSettings } from '@/stores/settings';
 
 interface VirtualArchiveGridProps {
@@ -70,17 +71,17 @@ export function VirtualArchiveGrid({
 
   const isList = settings.viewMode === 'list';
   const columns = isList
-    ? width >= 1024
+    ? width >= BREAKPOINT_LG
       ? 2
       : 1
-    : width < 640
+    : width < BREAKPOINT_SM
       ? settings.gridColumnsMobile
-      : width < 1024
+      : width < BREAKPOINT_LG
         ? 4
         : settings.gridColumnsDesktop;
 
   const rowCount = Math.ceil(archives.length / columns);
-  const gap = isList ? 10 : width < 640 ? 8 : 14;
+  const gap = isList ? 10 : width < BREAKPOINT_SM ? 8 : 14;
   const estItemWidth = Math.max(100, (width - gap * (columns - 1)) / columns);
   const estRowHeight = isList ? 124 : Math.round(estItemWidth * 1.5) + gap;
 

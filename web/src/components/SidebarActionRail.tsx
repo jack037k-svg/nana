@@ -2,7 +2,7 @@ import { useNavigate } from 'react-router';
 import { Monitor, Moon, RefreshCw, Settings, Sun, Upload } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { useRescanLibrary } from '@/queries/library';
-import { useJobs } from '@/stores/jobs';
+import { useJobActions } from '@/stores/jobs';
 import { useOverlays } from '@/stores/overlays';
 import { updateSettings, useSettings } from '@/stores/settings';
 
@@ -14,7 +14,7 @@ export function SidebarActionRail({ onCloseDrawer }: SidebarActionRailProps) {
   const navigate = useNavigate();
   const settings = useSettings();
   const { t } = useI18n();
-  const { notify } = useJobs();
+  const { notify } = useJobActions();
   const { openUpload } = useOverlays();
   const { rescan, rescanning } = useRescanLibrary();
 

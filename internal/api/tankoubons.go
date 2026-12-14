@@ -1,13 +1,8 @@
 package api
 
 import (
-	"encoding/hex"
-	"errors"
-	"fmt"
 	"net/http"
 	"strings"
-
-	"nana/internal/thumb"
 )
 
 func (s *Server) handleTankoubonsList(w http.ResponseWriter, r *http.Request) {
@@ -50,7 +45,7 @@ func (s *Server) handleTankoubonCreate(w http.ResponseWriter, r *http.Request) {
 
 	createdID, err := s.store.CreateTankoubon(r.Context(), strings.TrimSpace(tankID), name, summary, tags)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeStoreError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -172,30 +167,10 @@ func (s *Server) handleTankoubonThumbnail(w http.ResponseWriter, r *http.Request
 		http.NotFound(w, r)
 		return
 	}
-	abs, err := s.scanner.AbsPath(rec.RelPath)
+	abs, err := s.lib.Root().AbsPath(rec.RelPath)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	coverPage := rec.ThumbPage
-	if coverPage < 1 {
-		coverPage = 1
-	}
-	thumbPath, hash, err := s.thumbs.EnsureCover(r.Context(), rec.PublicID, abs, coverPage, false, false)
-	if errors.Is(err, thumb.ErrUnsupportedFormat) {
-		s.serveRawPageFallback(w, abs, coverPage)
-		return
-	}
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	etag := hash
-	if etag == "" {
-		etag = rec.ThumbHash
-	}
-	if etag == "" {
-		etag = fmt.Sprintf("%s-c%d", hex.EncodeToString(rec.Fingerprint), coverPage)
-	}
-	serveThumbFile(w, r, thumbPath, etag, cacheControlThumbnail)
+	s.serveCoverThumb(w, r, rec, abs)
 }

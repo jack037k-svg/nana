@@ -42,14 +42,14 @@ export function EndPageOverlay({
     edge === 'start' ? t('reader.endOverlayStartTip') : t('reader.endOverlayEndTip');
 
   const handleBackdropPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button')) return;
+    if (e.target instanceof Element && e.target.closest('button')) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
   };
 
   const handleBackdropPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const start = dragStartRef.current;
     dragStartRef.current = null;
-    if (!start || (e.target as HTMLElement).closest('button')) return;
+    if (!start || (e.target instanceof Element && e.target.closest('button'))) return;
 
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;

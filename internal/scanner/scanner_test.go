@@ -169,7 +169,7 @@ func TestPurgeMissingRemovesOrphanThumbnailsAndClose(t *testing.T) {
 	pubID := recs[0].PublicID
 
 	// Generate cover thumbnail, then simulate long-missing archive (>24h ago).
-	if _, _, err := tm.EnsureCover(ctx, pubID, cbzPath, 1, false, false); err != nil {
+	if _, _, err := tm.EnsureCover(ctx, pubID, cbzPath, 1, false); err != nil {
 		t.Fatalf("EnsureCover: %v", err)
 	}
 	if !tm.CoverExists(pubID) {
@@ -234,34 +234,21 @@ func TestConcurrentScansQueuedJobsAndWatcherClose(t *testing.T) {
 	defer bgCancel()
 	sc.StartBackground(bgCtx)
 
-	// Trigger fsnotify events while queueing jobs concurrently with shutdown.
+	// Trigger fsnotify events while scanning concurrently with shutdown.
 	createTinyCBZ(t, filepath.Join(contentDir, "[Author] LiveAdded.cbz"), color.RGBA{255, 255, 0, 255})
 
 	var wg sync.WaitGroup
-	for i := 0; i < 6; i++ {
+	for i := 0; i < 4; i++ {
 		wg.Add(1)
-		go func(idx int) {
+		go func() {
 			defer wg.Done()
-			ctx := context.Background()
-			switch idx % 3 {
-			case 0:
-				_, _ = sc.QueueScan(ctx)
-			case 1:
-				_, _ = sc.QueueRegenThumbs(ctx, false)
-			case 2:
-				_, _ = sc.QueueReapplyRules(ctx)
-			}
-		}(i)
+			_, _ = sc.ScanOnce(context.Background())
+		}()
 	}
 
 	time.Sleep(30 * time.Millisecond)
 	sc.Close()
 	wg.Wait()
-
-	// After Close, queueing new jobs must cleanly reject with context.Canceled without racing bgWG.
-	if _, err := sc.QueueScan(context.Background()); err != context.Canceled {
-		t.Fatalf("expected context.Canceled from QueueScan after Close, got %v", err)
-	}
 }
 
 func writeTinyJPEG(t *testing.T, p string, c color.RGBA) {

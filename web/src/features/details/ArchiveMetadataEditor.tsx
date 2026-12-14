@@ -1,57 +1,49 @@
 import { useState } from 'react';
 import { Check, LoaderCircle } from 'lucide-react';
-import { api } from '@/api/client';
 import type { Archive } from '@/api/types';
+import { SegmentedControl } from '@/components/SegmentedControl';
 import { useI18n } from '@/i18n';
 import { parseTagsString, serializeTags, toTagDrafts, type TagDraft } from '@/lib/tags';
-import { useJobs } from '@/stores/jobs';
+import { useUpdateArchiveMutation } from '@/queries/mutations';
 import { TagChipEditor } from './TagChipEditor';
 
 interface ArchiveMetadataEditorProps {
   archive: Archive;
-  onSaved: () => Promise<void>;
-  onTagCountChange?: (count: number) => void;
+  onSaved: () => void;
 }
 
-export function ArchiveMetadataEditor({ archive, onSaved, onTagCountChange }: ArchiveMetadataEditorProps) {
-  const { notify } = useJobs();
-  const { t, formatCount, translateError } = useI18n();
+export function ArchiveMetadataEditor({ archive, onSaved }: ArchiveMetadataEditorProps) {
+  const { t, formatCount } = useI18n();
+  const updateArchive = useUpdateArchiveMutation();
+
   const [titleInput, setTitleInput] = useState(archive.title);
   const [tagsInput, setTagsInput] = useState(archive.tagsRaw);
   const [summaryInput, setSummaryInput] = useState(archive.summary);
   const [tagEditMode, setTagEditMode] = useState<'chip' | 'text'>('chip');
   const [draftTags, setDraftTags] = useState<TagDraft[]>(() => toTagDrafts(archive.tags));
-  const [saving, setSaving] = useState(false);
 
   const handleSwitchTagEditMode = (next: 'chip' | 'text') => {
     if (next === tagEditMode) return;
     if (next === 'text') {
-      const serialized = serializeTags(draftTags);
-      setTagsInput(serialized);
-      onTagCountChange?.(parseTagsString(serialized).length);
+      setTagsInput(serializeTags(draftTags));
     } else {
-      const parsed = parseTagsString(tagsInput);
-      setDraftTags(parsed);
-      onTagCountChange?.(parsed.length);
+      setDraftTags(parseTagsString(tagsInput));
     }
     setTagEditMode(next);
   };
 
-  const handleSaveMeta = async () => {
-    setSaving(true);
-    try {
-      await api.updateArchive(archive.id, {
-        title: titleInput,
-        tags: tagEditMode === 'chip' ? serializeTags(draftTags) : tagsInput,
-        summary: summaryInput,
-      });
-      await onSaved();
-      notify(t('meta.updated'), 'success');
-    } catch (err) {
-      notify(translateError(err, 'meta.updateFailed'), 'error');
-    } finally {
-      setSaving(false);
-    }
+  const handleSaveMeta = () => {
+    updateArchive.mutate(
+      {
+        id: archive.id,
+        body: {
+          title: titleInput,
+          tags: tagEditMode === 'chip' ? serializeTags(draftTags) : tagsInput,
+          summary: summaryInput,
+        },
+      },
+      { onSuccess: onSaved }
+    );
   };
 
   return (
@@ -68,52 +60,25 @@ export function ArchiveMetadataEditor({ archive, onSaved, onTagCountChange }: Ar
       <div>
         <div className="mb-1 flex items-center justify-between gap-2">
           <label className="text-xs font-medium text-[var(--fg-muted)]">{t('meta.tags')}</label>
-          <span
-            className="inline-flex rounded-full bg-[var(--surface-2)] p-0.5"
-            role="tablist"
-            aria-label={t('meta.tagEditModeAria')}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tagEditMode === 'chip'}
-              onClick={() => handleSwitchTagEditMode('chip')}
-              className={`rounded-full px-2.5 py-1 text-xs font-semibold transition ${
-                tagEditMode === 'chip' ? 'bg-[var(--accent)] text-white' : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
-              }`}
-            >
-              {t('meta.editByChips')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tagEditMode === 'text'}
-              onClick={() => handleSwitchTagEditMode('text')}
-              className={`rounded-full px-2.5 py-1 text-xs font-semibold transition ${
-                tagEditMode === 'text' ? 'bg-[var(--accent)] text-white' : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
-              }`}
-            >
-              {t('meta.editByText')}
-            </button>
-          </span>
+          <SegmentedControl
+            size="xs"
+            ariaLabel={t('meta.tagEditModeAria')}
+            value={tagEditMode}
+            onChange={handleSwitchTagEditMode}
+            options={[
+              { value: 'chip', label: t('meta.editByChips') },
+              { value: 'text', label: t('meta.editByText') },
+            ]}
+          />
         </div>
         {tagEditMode === 'chip' ? (
-          <TagChipEditor
-            value={draftTags}
-            onChange={(next) => {
-              setDraftTags(next);
-              onTagCountChange?.(next.length);
-            }}
-          />
+          <TagChipEditor value={draftTags} onChange={setDraftTags} />
         ) : (
           <>
             <textarea
               rows={3}
               value={tagsInput}
-              onChange={(e) => {
-                setTagsInput(e.target.value);
-                onTagCountChange?.(parseTagsString(e.target.value).length);
-              }}
+              onChange={(e) => setTagsInput(e.target.value)}
               className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-base focus:border-[var(--accent)] focus:outline-none sm:text-sm"
               aria-label={t('meta.tagsCsvAria')}
             />
@@ -135,11 +100,15 @@ export function ArchiveMetadataEditor({ archive, onSaved, onTagCountChange }: Ar
       <div className="flex justify-end">
         <button
           type="button"
-          disabled={saving}
-          onClick={() => void handleSaveMeta()}
+          disabled={updateArchive.isPending}
+          onClick={handleSaveMeta}
           className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
         >
-          {saving ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+          {updateArchive.isPending ? (
+            <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Check className="h-3.5 w-3.5" />
+          )}
           {t('common.save')}
         </button>
       </div>

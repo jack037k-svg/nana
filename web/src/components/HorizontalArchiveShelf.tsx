@@ -11,14 +11,7 @@ export const SHELF_THUMB_WIDTH_CLASS: Record<ShelfThumbSize, string> = {
   lg: 'w-[172px] sm:w-[232px]',
 };
 
-/** Pixel widths mirroring SHELF_THUMB_WIDTH_CLASS (mobile <640px / desktop >=640px). */
-export const SHELF_THUMB_WIDTH_PX: Record<ShelfThumbSize, { mobile: number; desktop: number }> = {
-  sm: { mobile: 108, desktop: 160 },
-  md: { mobile: 138, desktop: 196 },
-  lg: { mobile: 172, desktop: 232 },
-};
-
-/** Per-device width classes mirroring SHELF_THUMB_WIDTH_PX (for previews that follow a tab, not the viewport). */
+/** Per-device width classes for previews that follow a tab rather than the viewport. */
 export const SHELF_THUMB_WIDTH_CLASS_BY_DEVICE: Record<ShelfThumbSize, { mobile: string; desktop: string }> = {
   sm: { mobile: 'w-[108px]', desktop: 'w-[160px]' },
   md: { mobile: 'w-[138px]', desktop: 'w-[196px]' },

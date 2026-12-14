@@ -171,9 +171,9 @@ export interface AdjacentArchiveResult {
 
 /**
  * Resolves the prev/next archive according to:
- * 1) Current LANraragi list ordering (if currentId is present and has a neighbor in dir)
+ * 1) Current library list ordering (if currentId is present and has a neighbor in dir)
  * 2) When moving next at the end of loaded pages and continuation metadata indicates more pages,
- *    lazily fetch the next page from LANraragi and extend the queue seamlessly
+ *    lazily fetch the next page from the server and extend the queue seamlessly
  * 3) Random archive fallback whenever at the true list boundary, queue is absent, or currentId is missing
  */
 export async function resolveAdjacentArchive(

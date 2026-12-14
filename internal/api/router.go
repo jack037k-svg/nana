@@ -2,30 +2,28 @@ package api
 
 import (
 	"net/http"
-	"sync"
 
 	"nana/internal/archive"
-	"nana/internal/scanner"
+	"nana/internal/library"
 	"nana/internal/store"
 	"nana/internal/thumb"
 )
 
 // Server wires HTTP routes for nana's standalone Go + SQLite backend.
 type Server struct {
-	store    *store.Store
-	pool     *archive.Pool
-	thumbs   *thumb.Manager
-	scanner  *scanner.Scanner
-	uploadMu sync.Mutex
+	store  *store.Store
+	pool   *archive.Pool
+	thumbs *thumb.Manager
+	lib    *library.Service
 }
 
 // NewServer creates a new standalone API server.
-func NewServer(st *store.Store, pool *archive.Pool, thumbs *thumb.Manager, sc *scanner.Scanner) *Server {
+func NewServer(st *store.Store, pool *archive.Pool, thumbs *thumb.Manager, lib *library.Service) *Server {
 	return &Server{
-		store:   st,
-		pool:    pool,
-		thumbs:  thumbs,
-		scanner: sc,
+		store:  st,
+		pool:   pool,
+		thumbs: thumbs,
+		lib:    lib,
 	}
 }
 
@@ -37,7 +35,6 @@ func (s *Server) Register(mux *http.ServeMux) {
 	// Search
 	mux.HandleFunc("GET /api/search", s.handleSearch)
 	mux.HandleFunc("GET /api/search/random", s.handleSearchRandom)
-	mux.HandleFunc("DELETE /api/search/cache", s.handleClearSearchCache)
 
 	// Archives
 	mux.HandleFunc("PUT /api/archives/upload", s.handleArchiveUpload)
@@ -86,18 +83,19 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/database/stats", s.handleDatabaseStats)
 	mux.HandleFunc("POST /api/tags/previews", s.handleTagPreviews)
 
-	// Library Operations, Jobs & Backup (including legacy route aliases)
+	// Library Operations, Jobs, System Status & Backup
 	mux.HandleFunc("POST /api/library/scan", s.handleLibraryScan)
 	mux.HandleFunc("POST /api/library/reapply-rules", s.handleLibraryReapplyRules)
+	mux.HandleFunc("POST /api/library/regen-thumbs", s.handleRegenThumbs)
+	mux.HandleFunc("GET /api/library/missing", s.handleLibraryMissingList)
+	mux.HandleFunc("DELETE /api/library/missing/{id}", s.handleLibraryMissingDelete)
+	mux.HandleFunc("POST /api/library/missing/purge", s.handleLibraryMissingPurge)
+	mux.HandleFunc("GET /api/system/status", s.handleSystemStatus)
+	mux.HandleFunc("POST /api/system/cache/clear", s.handleSystemCacheClear)
 	mux.HandleFunc("GET /api/system/backup", s.handleSystemBackup)
+	mux.HandleFunc("GET /api/jobs", s.handleJobsList)
 	mux.HandleFunc("GET /api/jobs/{jobid}", s.handleJobStatus)
-
-	mux.HandleFunc("GET /api/shinobu", s.handleScannerStatus)
-	mux.HandleFunc("POST /api/shinobu/rescan", s.handleLibraryScan)
-	mux.HandleFunc("POST /api/shinobu/restart", s.handleLibraryScan)
-	mux.HandleFunc("POST /api/regen_thumbs", s.handleRegenThumbs)
-	mux.HandleFunc("GET /api/minion/{jobid}", s.handleJobStatus)
-	mux.HandleFunc("GET /api/minion/{jobid}/detail", s.handleJobStatus)
+	mux.HandleFunc("POST /api/jobs/{jobid}/cancel", s.handleJobCancel)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {

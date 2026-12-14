@@ -31,6 +31,9 @@ func init() {
 // ErrNotFound is returned when a requested record does not exist.
 var ErrNotFound = errors.New("not found")
 
+// ErrInvalidInput is returned when caller-supplied parameters fail validation.
+var ErrInvalidInput = errors.New("invalid input")
+
 // Options configures SQLite store initialization.
 type Options struct {
 	DBPath          string
@@ -48,7 +51,6 @@ type Store struct {
 	archivesPerPage int
 	writeMu         sync.Mutex
 
-	writeGen          atomic.Int64
 	tagStatsGen       atomic.Int64
 	tagStatsSF        singleflight.Group[int64, []model.TagStat]
 	tagStatsMu        sync.RWMutex
@@ -299,9 +301,18 @@ func (s *Store) BackupTo(ctx context.Context, dstPath string) error {
 	return err
 }
 
-// DBPath returns the path to the SQLite database file.
-func (s *Store) DBPath() string {
-	return s.dbPath
+// DBSizeBytes returns the total on-disk bytes used by the SQLite database and its WAL/SHM sidecars.
+func (s *Store) DBSizeBytes() int64 {
+	if s.dbPath == "" || s.dbPath == ":memory:" || strings.HasPrefix(s.dbPath, "file::memory:") {
+		return 0
+	}
+	var total int64
+	for _, p := range []string{s.dbPath, s.dbPath + "-wal", s.dbPath + "-shm"} {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			total += st.Size()
+		}
+	}
+	return total
 }
 
 // ArchivesPerPage returns the configured default search page size.
@@ -327,6 +338,26 @@ func newPrefixedID(prefix string) string {
 	return fmt.Sprintf("%s%d_%s", prefix, time.Now().Unix(), hex.EncodeToString(b[:]))
 }
 
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func (s *Store) withReadTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	// In-memory DBs share a single writer connection; read-only tx options fail on writable memory DBs if busy,
+	// so keep BeginTx read-only only when reader is isolated from writer.
+	var opts *sql.TxOptions
+	if s.reader != s.writer {
+		opts = &sql.TxOptions{ReadOnly: true}
+	}
+	tx, err := s.reader.BeginTx(ctx, opts)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return fn(tx)
+}
+
 func (s *Store) withWriteTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	return s.execWriteTx(ctx, false, fn)
 }
@@ -350,7 +381,6 @@ func (s *Store) execWriteTx(ctx context.Context, invalidatesTagStats bool, fn fu
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	s.writeGen.Add(1)
 	if invalidatesTagStats {
 		s.tagStatsGen.Add(1)
 	}

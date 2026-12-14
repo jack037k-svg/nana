@@ -107,7 +107,7 @@ describe('tag draft parsing/serialization', () => {
 describe('filterTagStatCandidates', () => {
   const stats = [
     { namespace: 'series', text: '週末グルメ紀行', weight: 73 },
-    { namespace: null, text: 'グルメ', weight: 301 },
+    { namespace: '', text: 'グルメ', weight: 301 },
     { namespace: 'artist', text: '黒田ケンジ', weight: 128 },
     { namespace: 'series', text: '週末グルメ紀行 京都編', weight: 12 },
   ];

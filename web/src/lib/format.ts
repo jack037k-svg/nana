@@ -14,15 +14,19 @@ export function formatBytes(bytes: number): string {
   return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
+export function formatDateTime(date: Date, includeTime = true): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  if (!includeTime) return `${y}/${m}/${day}`;
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${y}/${m}/${day} ${hh}:${mm}`;
+}
+
 export function formatTimestamp(unixSec: number, locale: Locale = getCurrentLocale()): string {
   if (!unixSec || unixSec <= 0) return translate(locale, 'common.unread');
-  const d = new Date(unixSec * 1000);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${y}/${m}/${day} ${hh}:${mm}`;
+  return formatDateTime(new Date(unixSec * 1000), true);
 }
 
 export function getProgressPercent(archive: Pick<Archive, 'progress' | 'pageCount'>): number {

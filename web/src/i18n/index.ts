@@ -157,6 +157,9 @@ const EXACT_API_ERROR_KEYS: Record<string, MessageKey> = {
   'unsupported file type (only .cbz and .zip are supported)': 'api.err.unsupportedFileType',
   'category name is required': 'api.err.categoryNameRequired',
   'tankoubon name is required': 'api.err.tankoubonNameRequired',
+  'job is not running': 'api.err.jobNotRunning',
+  'invalid cache target': 'api.err.invalidCacheTarget',
+  'interrupted by server restart': 'api.err.serverRestartInterrupted',
 };
 
 const PREFIX_API_ERROR_KEYS: readonly [string, MessageKey][] = [

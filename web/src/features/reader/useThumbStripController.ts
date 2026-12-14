@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getThumbWindow, shouldShiftThumbWindow, thumbCenterPage, type ThumbWindow } from './engine';
 
 const CLOSE_DRAG_THRESHOLD_PX = 56;
@@ -29,7 +29,7 @@ export function useThumbStripController({
   const sheetRef = useRef<HTMLDivElement>(null);
   const suppressWinRef = useRef(false);
   const suppressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scrollRafRef = useRef(false);
+  const scrollRafRef = useRef<number | null>(null);
   const lastManualScrollAtRef = useRef(0);
   const mouseDragRef = useRef<{ x: number; sl: number } | null>(null);
   const mouseDragMovedRef = useRef(false);
@@ -40,7 +40,10 @@ export function useThumbStripController({
   const [previewPage, setPreviewPage] = useState<number | null>(null);
   const [thumbWin, setThumbWin] = useState<ThumbWindow>(() => getThumbWindow(currentPage, totalPages));
 
-  const centerStrip = (page: number, mode: 'instant' | 'smooth') => {
+  const latestRef = useRef({ currentPage, totalPages, previewPage, thumbWin });
+  latestRef.current = { currentPage, totalPages, previewPage, thumbWin };
+
+  const centerStrip = useCallback((page: number, mode: 'instant' | 'smooth') => {
     suppressWinRef.current = true;
     if (suppressTimerRef.current) clearTimeout(suppressTimerRef.current);
     suppressTimerRef.current = setTimeout(
@@ -60,7 +63,7 @@ export function useThumbStripController({
       if (mode === 'instant') sc.scrollLeft = target;
       else sc.scrollTo({ left: target, behavior: 'smooth' });
     });
-  };
+  }, []);
 
   useEffect(() => {
     setFallbackPages({});
@@ -69,6 +72,10 @@ export function useThumbStripController({
   useEffect(() => {
     return () => {
       if (suppressTimerRef.current) clearTimeout(suppressTimerRef.current);
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
       mouseDragCleanupRef.current?.();
       mouseDragCleanupRef.current = null;
     };
@@ -79,20 +86,21 @@ export function useThumbStripController({
       setPreviewPage(null);
       return;
     }
-    setThumbWin(getThumbWindow(currentPage, totalPages));
+    const { currentPage: page, totalPages: total } = latestRef.current;
+    setThumbWin(getThumbWindow(page, total));
     setPreviewPage(null);
-    centerStrip(currentPage, 'instant');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, archiveId]);
+    centerStrip(page, 'instant');
+  }, [open, archiveId, centerStrip]);
 
   useEffect(() => {
     if (!open) return;
-    setThumbWin((prev) => (prev.end === 0 ? getThumbWindow(currentPage, totalPages) : prev));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setThumbWin((prev) =>
+      prev.end === 0 ? getThumbWindow(latestRef.current.currentPage, totalPages) : prev
+    );
   }, [open, totalPages]);
 
   useEffect(() => {
-    if (!open || previewPage != null) return;
+    if (!open || latestRef.current.previewPage != null) return;
     if (Date.now() - lastManualScrollAtRef.current < 1200) return;
     const sc = scrollerRef.current;
     if (!sc) return;
@@ -104,24 +112,23 @@ export function useThumbStripController({
       setThumbWin(getThumbWindow(currentPage, totalPages));
       centerStrip(currentPage, 'smooth');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentPage, open, totalPages]);
+  }, [currentPage, open, totalPages, centerStrip]);
 
   const handleStripScroll = () => {
-    if (suppressWinRef.current || scrollRafRef.current) return;
+    if (suppressWinRef.current || scrollRafRef.current !== null) return;
     lastManualScrollAtRef.current = Date.now();
-    scrollRafRef.current = true;
-    requestAnimationFrame(() => {
-      scrollRafRef.current = false;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
       const sc = scrollerRef.current;
       if (!sc || suppressWinRef.current) return;
       const first = sc.firstElementChild as HTMLElement | null;
       if (!first) return;
       const gap = parseFloat(getComputedStyle(sc).columnGap) || 9;
       const pitch = first.offsetWidth + gap;
-      const centerPage = thumbCenterPage(sc.scrollLeft, sc.clientWidth, pitch, totalPages);
-      if (shouldShiftThumbWindow(centerPage, thumbWin)) {
-        setThumbWin(getThumbWindow(centerPage, totalPages));
+      const { totalPages: total, thumbWin: currentWin } = latestRef.current;
+      const centerPage = thumbCenterPage(sc.scrollLeft, sc.clientWidth, pitch, total);
+      if (shouldShiftThumbWindow(centerPage, currentWin)) {
+        setThumbWin(getThumbWindow(centerPage, total));
       }
     });
   };

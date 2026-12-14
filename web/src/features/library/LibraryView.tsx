@@ -3,11 +3,12 @@ import { useNavigate } from 'react-router';
 import { LoaderCircle, Star } from 'lucide-react';
 import type { Archive } from '@/api/types';
 import { AppShell } from '@/components/AppShell';
-import { useI18n } from '@/i18n';
+import { LoadMoreFooter } from '@/components/LoadMoreFooter';
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll';
+import { useOpenArchive } from '@/hooks/useOpenArchive';
+import { useI18n } from '@/i18n';
 import { useBookmarkToggle, useContinueReading } from '@/queries/library';
 import { useOverlays } from '@/stores/overlays';
-import { setReadingQueueFromArchives } from '@/stores/readingQueue';
 import { useSettings } from '@/stores/settings';
 import { HomeShelves } from './HomeShelves';
 import { LibrarySortHeader } from './LibrarySortHeader';
@@ -23,6 +24,7 @@ export function LibraryView({ mode }: LibraryViewProps) {
   const settings = useSettings();
   const { t, formatNumber, formatCount, translateError } = useI18n();
   const navigate = useNavigate();
+  const openArchive = useOpenArchive();
   const { openDetails } = useOverlays();
   const loadMoreRef = useRef<HTMLDivElement>(null);
 
@@ -71,13 +73,8 @@ export function LibraryView({ mode }: LibraryViewProps) {
   const { data: recentRes } = useContinueReading(showHomeShelves && settings.showHomeContinue);
 
   const handleOpen = (arc: Archive, sourceList?: Archive[]) => {
-    if (arc.isTankoubon) {
-      navigate(`/tankoubons/${encodeURIComponent(arc.id)}`);
-      return;
-    }
     const continuation = sourceList ? undefined : buildContinuation();
-    setReadingQueueFromArchives(sourceList ?? archives, arc.id, continuation);
-    navigate(`/read/${encodeURIComponent(arc.id)}`);
+    openArchive(arc, sourceList ?? archives, continuation);
   };
 
   const pageTitle =
@@ -177,12 +174,10 @@ export function LibraryView({ mode }: LibraryViewProps) {
             </div>
           )}
 
-          {isLoading || firstPage?.initializing ? (
+          {isLoading ? (
             <div className="flex flex-col items-center justify-center gap-3 py-20 text-sm text-[var(--fg-muted)]">
               <LoaderCircle className="h-7 w-7 animate-spin text-[var(--accent)]" />
-              <span>
-                {firstPage?.initializing ? t('library.preparingIndex') : t('library.loadingLibrary')}
-              </span>
+              <span>{t('library.loadingLibrary')}</span>
             </div>
           ) : (
             <>
@@ -194,33 +189,29 @@ export function LibraryView({ mode }: LibraryViewProps) {
                 onToggleBookmark={(arc) => void toggleBookmark(arc.id)}
               />
 
-              {archives.length > 0 && (
-                <div ref={loadMoreRef} className="mt-6 flex flex-col items-center justify-center gap-2.5 py-3">
-                  {isFetchingNextPage ? (
-                    <div className="inline-flex items-center gap-2 text-xs font-medium text-[var(--fg-muted)]">
-                      <LoaderCircle className="h-4 w-4 animate-spin text-[var(--accent)]" />
-                      <span>{t('common.loadingMore')}</span>
-                    </div>
-                  ) : hasNextPage ? (
-                    <button
-                      type="button"
-                      onClick={() => void fetchNextPage()}
-                      className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-5 py-2 text-xs font-semibold text-[var(--fg)] shadow-xs transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                    >
-                      {knownFilteredTotal !== undefined
+              {archives.length > 0 &&
+                (hasNextPage || isFetchingNextPage ? (
+                  <LoadMoreFooter
+                    sentinelRef={loadMoreRef}
+                    isFetchingNextPage={isFetchingNextPage}
+                    hasNextPage={Boolean(hasNextPage)}
+                    onLoadMore={() => void fetchNextPage()}
+                    buttonLabel={
+                      knownFilteredTotal !== undefined
                         ? t('library.loadMoreFraction', {
                             shown: formatNumber(archives.length),
                             total: formatCount('book', knownFilteredTotal),
                           })
-                        : t('library.loadMoreShowing', { shown: formatCount('book', archives.length) })}
-                    </button>
-                  ) : (
+                        : t('library.loadMoreShowing', { shown: formatCount('book', archives.length) })
+                    }
+                  />
+                ) : (
+                  <div className="mt-6 flex justify-center py-3">
                     <p className="text-[11px] text-[var(--fg-muted)]">
                       {t('library.allShown', { count: formatCount('book', archives.length) })}
                     </p>
-                  )}
-                </div>
-              )}
+                  </div>
+                ))}
             </>
           )}
         </>

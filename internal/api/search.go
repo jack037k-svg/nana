@@ -65,14 +65,3 @@ func (s *Server) handleSearchRandom(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, res)
 }
-
-func (s *Server) handleClearSearchCache(w http.ResponseWriter, r *http.Request) {
-	s.store.ReleaseMemory(r.Context())
-	if s.thumbs != nil {
-		s.thumbs.ReleaseMemory()
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"operation": "clear_cache",
-		"success":   1,
-	})
-}

@@ -1,19 +1,22 @@
 import { useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import { ArrowLeft, LoaderCircle } from 'lucide-react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
-import type { Archive, TankoubonFull } from '@/api/types';
 import { AppShell } from '@/components/AppShell';
 import { ArchiveCard } from '@/components/ArchiveCard';
+import { LoadMoreFooter } from '@/components/LoadMoreFooter';
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll';
+import { useOpenArchive } from '@/hooks/useOpenArchive';
 import { useI18n } from '@/i18n';
+import { flattenUniqueById } from '@/lib/pagination';
 import { queryKeys } from '@/queries/keys';
 import { useOverlays } from '@/stores/overlays';
-import { setReadingQueueFromArchives } from '@/stores/readingQueue';
 
-export function TankoubonDetailView({ tankId }: { tankId: string }) {
+export function TankoubonDetailView() {
+  const { tankId = '' } = useParams();
   const navigate = useNavigate();
+  const openArchive = useOpenArchive();
   const { openDetails } = useOverlays();
   const { t, formatNumber, formatCount } = useI18n();
   const loadMoreRef = useRef<HTMLDivElement>(null);
@@ -24,13 +27,7 @@ export function TankoubonDetailView({ tankId }: { tankId: string }) {
     isFetchingNextPage,
     hasNextPage,
     fetchNextPage,
-  } = useInfiniteQuery<
-    TankoubonFull,
-    Error,
-    { pages: TankoubonFull[]; pageParams: number[] },
-    readonly unknown[],
-    number
-  >({
+  } = useInfiniteQuery({
     queryKey: queryKeys.tankoubonFull(tankId),
     initialPageParam: 0,
     queryFn: ({ pageParam }) => api.getTankoubonFull(tankId, pageParam),
@@ -41,6 +38,7 @@ export function TankoubonDetailView({ tankId }: { tankId: string }) {
       if (total === 0 || loaded >= total) return undefined;
       return allPages.length;
     },
+    enabled: Boolean(tankId),
   });
 
   useInfiniteScroll(loadMoreRef, {
@@ -49,18 +47,10 @@ export function TankoubonDetailView({ tankId }: { tankId: string }) {
   });
 
   const firstPage = fullPages?.pages[0];
-  const archives = useMemo(() => {
-    const seen = new Set<string>();
-    const merged: Archive[] = [];
-    for (const p of fullPages?.pages ?? []) {
-      for (const arc of p.archives) {
-        if (seen.has(arc.id)) continue;
-        seen.add(arc.id);
-        merged.push(arc);
-      }
-    }
-    return merged;
-  }, [fullPages]);
+  const archives = useMemo(
+    () => flattenUniqueById(fullPages?.pages, (p) => p.archives),
+    [fullPages]
+  );
 
   const totalInTank = firstPage?.total || archives.length;
 
@@ -102,34 +92,22 @@ export function TankoubonDetailView({ tankId }: { tankId: string }) {
                     key={arc.id}
                     archive={arc}
                     viewMode="grid"
-                    onOpen={(a) => {
-                      setReadingQueueFromArchives(archives, a.id);
-                      navigate(`/read/${encodeURIComponent(a.id)}`);
-                    }}
+                    onOpen={(a) => openArchive(a, archives)}
                     onDetails={openDetails}
                   />
                 ))}
               </div>
 
-              <div ref={loadMoreRef} className="mt-6 flex justify-center py-2">
-                {isFetchingNextPage ? (
-                  <div className="inline-flex items-center gap-2 text-xs text-[var(--fg-muted)]">
-                    <LoaderCircle className="h-4 w-4 animate-spin text-[var(--accent)]" />
-                    <span>{t('common.loadingMore')}</span>
-                  </div>
-                ) : hasNextPage ? (
-                  <button
-                    type="button"
-                    onClick={() => void fetchNextPage()}
-                    className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-5 py-2 text-xs font-semibold text-[var(--fg)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                  >
-                    {t('tankoubons.loadMoreVolumes', {
-                      shown: formatNumber(archives.length),
-                      total: formatCount('volume', totalInTank),
-                    })}
-                  </button>
-                ) : null}
-              </div>
+              <LoadMoreFooter
+                sentinelRef={loadMoreRef}
+                isFetchingNextPage={isFetchingNextPage}
+                hasNextPage={Boolean(hasNextPage)}
+                onLoadMore={() => void fetchNextPage()}
+                buttonLabel={t('tankoubons.loadMoreVolumes', {
+                  shown: formatNumber(archives.length),
+                  total: formatCount('volume', totalInTank),
+                })}
+              />
             </>
           )}
         </div>

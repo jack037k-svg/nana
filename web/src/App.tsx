@@ -5,10 +5,11 @@ import { ArchiveDetailSheet } from '@/features/details/ArchiveDetailSheet';
 import { LibraryView } from '@/features/library/LibraryView';
 import { UploadModal } from '@/features/operations/UploadModal';
 import { ReaderPage } from '@/features/reader/ReaderPage';
+import { TankoubonDetailView } from '@/features/tankoubons/TankoubonDetailView';
+import { TankoubonListView } from '@/features/tankoubons/TankoubonListView';
 import { CategoriesPage } from '@/pages/CategoriesPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { TagsPage } from '@/pages/TagsPage';
-import { TankoubonsPage } from '@/pages/TankoubonsPage';
 import { JobsProvider } from '@/stores/jobs';
 import { OverlayProvider, useOverlays } from '@/stores/overlays';
 
@@ -31,8 +32,8 @@ function AppShellRoot() {
         <Route path="/favorites" element={<LibraryView mode="favorites" />} />
         <Route path="/history" element={<LibraryView mode="history" />} />
         <Route path="/categories" element={<CategoriesPage />} />
-        <Route path="/tankoubons" element={<TankoubonsPage />} />
-        <Route path="/tankoubons/:tankId" element={<TankoubonsPage />} />
+        <Route path="/tankoubons" element={<TankoubonListView />} />
+        <Route path="/tankoubons/:tankId" element={<TankoubonDetailView />} />
         <Route path="/artists" element={<TagsPage mode="artists" />} />
         <Route path="/tags" element={<TagsPage mode="tags" />} />
         <Route path="/settings" element={<SettingsPage />} />

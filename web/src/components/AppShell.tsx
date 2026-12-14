@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Menu, SlidersHorizontal, X } from 'lucide-react';
 import { useI18n } from '@/i18n';
+import { useIsDesktop } from '@/lib/breakpoints';
 import { useContinueReading, useServerInfo, useTagStats } from '@/queries/library';
 import { computeFrequentTags, useTagClicks } from '@/stores/frequentTags';
 import { SidebarActionRail } from './SidebarActionRail';
@@ -15,13 +16,15 @@ interface AppShellProps {
 
 export function AppShell({ title, onTitleClick, headerRight, children }: AppShellProps) {
   const { locale, t, formatCount } = useI18n();
+  const isDesktop = useIsDesktop();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingNav, setEditingNav] = useState(false);
   const tagClicks = useTagClicks();
 
+  const sidebarVisible = isDesktop || drawerOpen;
   const { data: info } = useServerInfo();
-  const { data: recentForTags } = useContinueReading();
-  const { data: sidebarTagStats } = useTagStats();
+  const { data: recentForTags } = useContinueReading(sidebarVisible);
+  const { data: sidebarTagStats } = useTagStats(sidebarVisible);
 
   const frequentTags = useMemo(
     () =>
@@ -103,14 +106,16 @@ export function AppShell({ title, onTitleClick, headerRight, children }: AppShel
 
   return (
     <div className="flex min-h-dvh bg-[var(--bg)] text-[var(--fg)]">
-      {/* Desktop persistent sidebar */}
-      <aside className="sticky top-0 hidden h-dvh w-76 shrink-0 border-r border-[var(--border)] lg:block">
-        {sidebarContent}
-      </aside>
+      {/* Desktop persistent sidebar (mounted only on desktop viewports) */}
+      {isDesktop && (
+        <aside className="sticky top-0 h-dvh w-76 shrink-0 border-r border-[var(--border)]">
+          {sidebarContent}
+        </aside>
+      )}
 
-      {/* Mobile slide-over drawer */}
-      {drawerOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
+      {/* Mobile slide-over drawer (mounted only on mobile viewports when open) */}
+      {!isDesktop && drawerOpen && (
+        <div className="fixed inset-0 z-40 flex">
           <div className="fixed inset-0 bg-[var(--overlay)] backdrop-blur-xs" onClick={closeDrawer} />
           <div className="relative z-10 h-full w-[86vw] max-w-xs overflow-hidden rounded-r-3xl shadow-2xl">
             {sidebarContent}

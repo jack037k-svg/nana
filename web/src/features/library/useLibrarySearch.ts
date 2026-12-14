@@ -1,19 +1,19 @@
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
-import type { Archive, SearchResponse } from '@/api/types';
+import { flattenUniqueById } from '@/lib/pagination';
 import { normalizeSearchFilter } from '@/lib/searchQuery';
 import { queryKeys } from '@/queries/keys';
 import type { ReadingQueueContinuation } from '@/stores/readingQueue';
-import { updateSettings, useSettings, type LibrarySortBy } from '@/stores/settings';
+import { updateSettings, useSettings, type LibrarySortBy, type SortOrder } from '@/stores/settings';
 
 export const RANDOM_PAGE_SIZE = 60;
 
 export interface LibraryFilterState {
   filter: string;
-  sortby: string;
-  order: 'asc' | 'desc';
+  sortby: LibrarySortBy;
+  order: SortOrder;
   newonly: boolean;
   untaggedonly: boolean;
   hidecompleted: boolean;
@@ -25,30 +25,24 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
 
   const categoryParam = searchParams.get('category') ?? undefined;
   const categoryNameParam = searchParams.get('categoryName') ?? undefined;
+  const urlQuery = searchParams.get('q') ?? '';
 
   const [randomRoll, setRandomRoll] = useState(0);
-  const [filterState, setFilterState] = useState<LibraryFilterState>(() => ({
-    filter: searchParams.get('q') ?? '',
-    sortby: mode === 'history' ? 'lastread' : settings.librarySortBy,
-    order: mode === 'history' ? 'desc' : settings.librarySortOrder,
+  const [flags, setFlags] = useState({
     newonly: false,
     untaggedonly: false,
     hidecompleted: false,
-  }));
+  });
 
-  useEffect(() => {
-    setFilterState((prev) => {
-      const nextSort = mode === 'history' ? 'lastread' : settings.librarySortBy;
-      const nextOrder = mode === 'history' ? 'desc' : settings.librarySortOrder;
-      if (prev.sortby === nextSort && prev.order === nextOrder) return prev;
-      return { ...prev, sortby: nextSort, order: nextOrder };
-    });
-  }, [mode, settings.librarySortBy, settings.librarySortOrder]);
-
-  const urlQuery = searchParams.get('q') ?? '';
-  useEffect(() => {
-    setFilterState((prev) => (prev.filter === urlQuery ? prev : { ...prev, filter: urlQuery }));
-  }, [urlQuery]);
+  const filterState: LibraryFilterState = useMemo(
+    () => ({
+      filter: urlQuery,
+      sortby: mode === 'history' ? 'lastread' : settings.librarySortBy,
+      order: mode === 'history' ? 'desc' : settings.librarySortOrder,
+      ...flags,
+    }),
+    [urlQuery, mode, settings.librarySortBy, settings.librarySortOrder, flags]
+  );
 
   const deferredFilter = useDeferredValue(filterState.filter);
   const normalizedFilter = useMemo(() => normalizeSearchFilter(deferredFilter), [deferredFilter]);
@@ -56,13 +50,7 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
   const effectiveCategory = mode === 'favorites' ? bookmarkCategoryId : categoryParam;
   const isRandomSort = filterState.sortby === 'random';
 
-  const query = useInfiniteQuery<
-    SearchResponse,
-    Error,
-    { pages: SearchResponse[]; pageParams: number[] },
-    readonly unknown[],
-    number
-  >({
+  const query = useInfiniteQuery({
     queryKey: queryKeys.librarySearch({
       mode,
       category: effectiveCategory ?? '',
@@ -105,8 +93,6 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
       });
     },
     getNextPageParam: (lastPage, allPages) => {
-      if (lastPage.initializing) return undefined;
-
       if (isRandomSort) {
         if (lastPage.data.length < RANDOM_PAGE_SIZE) return undefined;
         if (allPages.length > 1) {
@@ -130,7 +116,6 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
     },
     enabled: mode !== 'favorites' || Boolean(bookmarkCategoryId),
     staleTime: isRandomSort ? 5 * 60_000 : 30_000,
-    refetchInterval: (q) => (q.state.data?.pages[0]?.initializing ? 2000 : false),
   });
 
   const firstPage = query.data?.pages[0];
@@ -139,19 +124,15 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
     [query.data]
   );
 
-  const archives = useMemo(() => {
-    const seen = new Set<string>();
-    const merged: Archive[] = [];
-    for (const page of query.data?.pages ?? []) {
-      for (const item of page.data) {
-        if (mode === 'history' && item.lastReadTime <= 0) continue;
-        if (seen.has(item.id)) continue;
-        seen.add(item.id);
-        merged.push(item);
-      }
-    }
-    return merged;
-  }, [query.data, mode]);
+  const archives = useMemo(
+    () =>
+      flattenUniqueById(
+        query.data?.pages,
+        (page) => page.data,
+        mode === 'history' ? (item) => item.lastReadTime > 0 : undefined
+      ),
+    [query.data, mode]
+  );
 
   const hasActiveSearchOrFilter =
     Boolean(filterState.filter.trim()) ||
@@ -164,42 +145,40 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
       ? firstPage.recordsFiltered
       : undefined;
 
-  const handleFilterChange = (patch: Partial<LibraryFilterState>) => {
-    setFilterState((prev) => {
-      const next = { ...prev, ...patch };
+  const handleFilterChange = useCallback(
+    (patch: Partial<LibraryFilterState>) => {
       if ('filter' in patch) {
         const nextParams = new URLSearchParams(searchParams);
-        if (next.filter) nextParams.set('q', next.filter);
+        if (patch.filter) nextParams.set('q', patch.filter);
         else nextParams.delete('q');
         setSearchParams(nextParams, { replace: true });
       }
       if (mode !== 'history' && ('sortby' in patch || 'order' in patch)) {
         updateSettings({
-          librarySortBy: next.sortby as LibrarySortBy,
-          librarySortOrder: next.order,
+          librarySortBy: patch.sortby ?? filterState.sortby,
+          librarySortOrder: patch.order ?? filterState.order,
         });
       }
-      return next;
-    });
-  };
+      if ('newonly' in patch || 'untaggedonly' in patch || 'hidecompleted' in patch) {
+        setFlags((prev) => ({
+          newonly: patch.newonly ?? prev.newonly,
+          untaggedonly: patch.untaggedonly ?? prev.untaggedonly,
+          hidecompleted: patch.hidecompleted ?? prev.hidecompleted,
+        }));
+      }
+    },
+    [filterState.order, filterState.sortby, mode, searchParams, setSearchParams]
+  );
 
-  const handleResetView = () => {
-    setFilterState((prev) => ({
-      ...prev,
-      filter: '',
-      newonly: false,
-      untaggedonly: false,
-      hidecompleted: false,
-    }));
+  const handleResetView = useCallback(() => {
+    setFlags({ newonly: false, untaggedonly: false, hidecompleted: false });
     if (searchParams.toString()) {
       setSearchParams(new URLSearchParams(), { replace: true });
     }
-  };
+  }, [searchParams, setSearchParams]);
 
   const buildContinuation = (): ReadingQueueContinuation | undefined => {
-    if (isRandomSort || !query.hasNextPage || !firstPage || firstPage.recordsFiltered <= rawLoadedCount) {
-      return undefined;
-    }
+    if (isRandomSort || !query.hasNextPage) return undefined;
     return {
       category: effectiveCategory || undefined,
       filter: normalizedFilter || undefined,
@@ -210,13 +189,13 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
       hidecompleted: filterState.hidecompleted,
       groupby_tanks: settings.groupByTanks,
       nextStart: rawLoadedCount,
-      recordsFiltered: firstPage.recordsFiltered,
+      recordsFiltered: firstPage?.recordsFiltered ?? rawLoadedCount,
       historyOnly: mode === 'history',
     };
   };
 
   return {
-    ...query,
+    categoryParam,
     categoryNameParam,
     effectiveCategory,
     filterState,
@@ -225,9 +204,21 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
     archives,
     hasActiveSearchOrFilter,
     knownFilteredTotal,
+    isLoading: query.isLoading,
+    isFetching: query.isFetching,
+    isFetchingNextPage: query.isFetchingNextPage,
+    hasNextPage: query.hasNextPage,
+    fetchNextPage: query.fetchNextPage,
+    error: query.error,
     rerollRandom: () => setRandomRoll((r) => r + 1),
     handleFilterChange,
     handleResetView,
+    clearCategoryFilter: () => {
+      const next = new URLSearchParams(searchParams);
+      next.delete('category');
+      next.delete('categoryName');
+      setSearchParams(next, { replace: true });
+    },
     buildContinuation,
   };
 }

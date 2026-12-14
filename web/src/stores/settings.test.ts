@@ -146,4 +146,32 @@ describe('settings normalization and persistence', () => {
       expect(parsed.language).toBe(lang);
     }
   });
+
+  it('rejects invalid enum/boolean/numeric values and clamps ranges on import', () => {
+    const malformed = JSON.stringify({
+      theme: 'neon',
+      viewMode: 'table',
+      readingMode: '3d',
+      gridColumnsMobile: 99,
+      gridColumnsDesktop: 1,
+      groupByTanks: 'yes',
+      autoScrollIntervalSec: 999,
+      autoScrollVerticalSpeed: 5,
+      preloadAhead: -10,
+      unknownExtraField: 'drop-me',
+    });
+
+    expect(importSettingsJSON(malformed)).toBe(true);
+    const parsed = JSON.parse(exportSettingsJSON());
+    expect(parsed.theme).toBe(DEFAULT_SETTINGS.theme);
+    expect(parsed.viewMode).toBe(DEFAULT_SETTINGS.viewMode);
+    expect(parsed.readingMode).toBe(DEFAULT_SETTINGS.readingMode);
+    expect(parsed.gridColumnsMobile).toBe(DEFAULT_SETTINGS.gridColumnsMobile);
+    expect(parsed.gridColumnsDesktop).toBe(DEFAULT_SETTINGS.gridColumnsDesktop);
+    expect(parsed.groupByTanks).toBe(DEFAULT_SETTINGS.groupByTanks);
+    expect(parsed.autoScrollIntervalSec).toBe(30);
+    expect(parsed.autoScrollVerticalSpeed).toBe(20);
+    expect(parsed.preloadAhead).toBe(0);
+    expect(parsed.unknownExtraField).toBeUndefined();
+  });
 });

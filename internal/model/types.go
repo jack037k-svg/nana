@@ -1,7 +1,6 @@
 package model
 
 import (
-	"fmt"
 	"strings"
 	"unicode"
 )
@@ -48,7 +47,7 @@ func ParseSingleTag(raw string) (Tag, bool) {
 	if idx := strings.Index(trimmed, ":"); idx > 0 {
 		candNS := strings.TrimSpace(trimmed[:idx])
 		candText := strings.TrimSpace(trimmed[idx+1:])
-		if isValidTagNamespace(candNS) && candText != "" {
+		if IsValidTagNamespace(candNS) && candText != "" {
 			ns = strings.ToLower(candNS)
 			text = candText
 			trimmed = ns + ":" + text
@@ -61,7 +60,8 @@ func ParseSingleTag(raw string) (Tag, bool) {
 	}, true
 }
 
-func isValidTagNamespace(s string) bool {
+// IsValidTagNamespace reports whether s matches ^[a-zA-Z_][\w-]*$.
+func IsValidTagNamespace(s string) bool {
 	if s == "" {
 		return false
 	}
@@ -85,6 +85,14 @@ func TagKey(namespace, text string) string {
 	return strings.ToLower(strings.TrimSpace(namespace)) + "\x00" + strings.ToLower(strings.TrimSpace(text))
 }
 
+// FormatTag joins an optional namespace and text into "namespace:text" or "text".
+func FormatTag(namespace, text string) string {
+	if namespace != "" {
+		return namespace + ":" + text
+	}
+	return text
+}
+
 // FormatTagsRaw joins structured tags into a comma-separated string.
 func FormatTagsRaw(tags []Tag) string {
 	if len(tags) == 0 {
@@ -94,17 +102,25 @@ func FormatTagsRaw(tags []Tag) string {
 	for _, t := range tags {
 		if t.Raw != "" {
 			out = append(out, t.Raw)
-		} else if t.Namespace != "" {
-			out = append(out, t.Namespace+":"+t.Text)
 		} else {
-			out = append(out, t.Text)
+			out = append(out, FormatTag(t.Namespace, t.Text))
 		}
 	}
 	return strings.Join(out, ", ")
 }
 
+func asciiDigit(r rune) (byte, bool) {
+	if r >= '0' && r <= '9' {
+		return byte(r), true
+	}
+	if r >= '０' && r <= '９' {
+		return byte('0' + (r - '０')), true
+	}
+	return 0, false
+}
+
 // NaturalSortKey normalizes strings for B-Tree natural ordering (e.g. "Vol 2" < "Vol 10").
-// Digit runs are zero-padded to 12 digits and ASCII/Unicode letters are lowercased.
+// Digit runs (ASCII and fullwidth) are zero-padded to 12 digits and letters are lowercased.
 func NaturalSortKey(s string) string {
 	if s == "" {
 		return ""
@@ -113,14 +129,19 @@ func NaturalSortKey(s string) string {
 	b.Grow(len(s) + 16)
 	runes := []rune(s)
 	for i := 0; i < len(runes); {
-		r := runes[i]
-		if r >= '0' && r <= '9' {
-			j := i
-			for j < len(runes) && runes[j] >= '0' && runes[j] <= '9' {
+		if d, ok := asciiDigit(runes[i]); ok {
+			var digits strings.Builder
+			digits.WriteByte(d)
+			j := i + 1
+			for j < len(runes) {
+				nd, nok := asciiDigit(runes[j])
+				if !nok {
+					break
+				}
+				digits.WriteByte(nd)
 				j++
 			}
-			digits := string(runes[i:j])
-			trimmed := strings.TrimLeft(digits, "0")
+			trimmed := strings.TrimLeft(digits.String(), "0")
 			if trimmed == "" {
 				trimmed = "0"
 			}
@@ -131,34 +152,10 @@ func NaturalSortKey(s string) string {
 			i = j
 			continue
 		}
-		// Fullwidth ASCII digits (０-９) normalized as natural numbers too.
-		if r >= '０' && r <= '９' {
-			j := i
-			var d strings.Builder
-			for j < len(runes) && runes[j] >= '０' && runes[j] <= '９' {
-				d.WriteByte(byte('0' + (runes[j] - '０')))
-				j++
-			}
-			trimmed := strings.TrimLeft(d.String(), "0")
-			if trimmed == "" {
-				trimmed = "0"
-			}
-			if len(trimmed) < 12 {
-				b.WriteString(strings.Repeat("0", 12-len(trimmed)))
-			}
-			b.WriteString(trimmed)
-			i = j
-			continue
-		}
-		b.WriteRune(unicode.ToLower(r))
+		b.WriteRune(unicode.ToLower(runes[i]))
 		i++
 	}
 	return b.String()
-}
-
-// FormatPageURL builds a clean page image endpoint URL.
-func FormatPageURL(archiveID, pagePath string) string {
-	return fmt.Sprintf("/api/archives/%s/page?path=%s", archiveID, pagePath)
 }
 
 // TocEntry represents a chapter/bookmark entry in an archive's table of contents.
@@ -190,7 +187,6 @@ type SearchResponse struct {
 	Data            []Archive `json:"data"`
 	RecordsFiltered int       `json:"recordsFiltered"`
 	RecordsTotal    int       `json:"recordsTotal"`
-	Initializing    bool      `json:"initializing,omitempty"`
 }
 
 // RandomResponse is nana's random archive payload.
@@ -273,12 +269,54 @@ type ServerInfo struct {
 	ArchivesPerPage      int    `json:"archives_per_page"`
 }
 
-// JobStatus mirrors GET /api/minion/{jobid}.
+// JobStatus mirrors GET /api/jobs/{jobid}.
 type JobStatus struct {
-	Task  string         `json:"task"`
-	State string         `json:"state"`
-	Notes map[string]any `json:"notes,omitempty"`
-	Error string         `json:"error,omitempty"`
+	ID        int64          `json:"id"`
+	Task      string         `json:"task"`
+	State     string         `json:"state"`
+	Notes     map[string]any `json:"notes,omitempty"`
+	Error     string         `json:"error,omitempty"`
+	CreatedAt int64          `json:"created_at"`
+	UpdatedAt int64          `json:"updated_at"`
+}
+
+// SystemStatus summarizes library health, storage usage, and scanner configuration for the management dashboard.
+type SystemStatus struct {
+	TotalArchives       int64 `json:"total_archives"`
+	MissingArchives     int64 `json:"missing_archives"`
+	TotalPagesRead      int64 `json:"total_pages_read"`
+	DBBytes             int64 `json:"db_bytes"`
+	CoversCount         int   `json:"covers_count"`
+	CoversBytes         int64 `json:"covers_bytes"`
+	MissingCoversCount  int   `json:"missing_covers_count"`
+	PageCacheCount      int   `json:"page_cache_count"`
+	PageCacheBytes      int64 `json:"page_cache_bytes"`
+	PageCacheLimitBytes int64 `json:"page_cache_limit_bytes"`
+	OrphanThumbsCount   int   `json:"orphan_thumbs_count"`
+	OrphanThumbsBytes   int64 `json:"orphan_thumbs_bytes"`
+	ScannerRunning      bool  `json:"scanner_running"`
+	WatchFS             bool  `json:"watch_fs"`
+	ScanIntervalSec     int64 `json:"scan_interval_sec"`
+	RulesCount          int   `json:"rules_count"`
+}
+
+// MissingArchive describes an archive currently marked missing on disk (awaiting 24h auto-purge).
+type MissingArchive struct {
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	RelPath      string `json:"relPath"`
+	FileSize     int64  `json:"fileSize"`
+	PageCount    int64  `json:"pageCount"`
+	MissingSince int64  `json:"missingSince"`
+	AutoPurgeAt  int64  `json:"autoPurgeAt"`
+}
+
+// CacheClearResult reports how many cache files and bytes were freed.
+type CacheClearResult struct {
+	Target       string `json:"target"`
+	RemovedFiles int    `json:"removed_files"`
+	FreedBytes   int64  `json:"freed_bytes"`
+	Success      int    `json:"success"`
 }
 
 // MetadataExtractPreview represents the result of re-evaluating path metadata rules on an archive.

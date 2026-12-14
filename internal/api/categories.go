@@ -2,7 +2,6 @@ package api
 
 import (
 	"net/http"
-	"strings"
 )
 
 type categoryUpsertRequest struct {
@@ -31,8 +30,7 @@ func parseCategoryUpsert(r *http.Request) (categoryUpsertRequest, error) {
 		req.Search = &v
 	}
 	if r.Form.Has("pinned") {
-		v := strings.ToLower(strings.TrimSpace(r.Form.Get("pinned")))
-		b := v == "1" || v == "true"
+		b := parseBoolString(r.Form.Get("pinned"), false)
 		req.Pinned = &b
 	}
 	return req, nil
@@ -67,7 +65,7 @@ func (s *Server) handleCategoryCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	catID, err := s.store.CreateCategory(r.Context(), "", name, search, pinned)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeStoreError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

@@ -3,7 +3,6 @@ package scanner
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,9 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
-
 	"nana/internal/archive"
+	"nana/internal/jobs"
 	"nana/internal/metadata"
 	"nana/internal/store"
 	"nana/internal/thumb"
@@ -22,7 +20,7 @@ import (
 
 const (
 	scanBatchSize        = 200
-	missingPurgeAge      = 24 * time.Hour
+	MissingPurgeAge      = 24 * time.Hour
 	fsNotifyDebounce     = 2 * time.Second
 	mountGuardMinRecords = 10
 )
@@ -36,18 +34,17 @@ type ScanStats struct {
 	Errors     int `json:"errors"`
 }
 
-// Scanner coordinates differential directory scans, fsnotify watching, and background jobs.
+// Scanner coordinates differential directory scans, single-file indexing, and optional fsnotify watching.
 type Scanner struct {
-	contentDir    string
-	absContentDir string
-	store         *store.Store
-	pool          *archive.Pool
-	thumbs        *thumb.Manager
-	extractor     *metadata.Extractor
-	logger        *slog.Logger
-	watchFS       bool
-	scanInterval  time.Duration
-	workers       int
+	root         archive.ContentRoot
+	store        *store.Store
+	pool         *archive.Pool
+	thumbs       *thumb.Manager
+	extractor    *metadata.Extractor
+	logger       *slog.Logger
+	watchFS      bool
+	scanInterval time.Duration
+	workers      int
 
 	scanMu   sync.Mutex
 	running  atomic.Bool
@@ -81,28 +78,28 @@ func New(opts Options) *Scanner {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	absRoot, err := filepath.Abs(opts.ContentDir)
-	if err != nil {
-		absRoot = filepath.Clean(opts.ContentDir)
-	}
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	return &Scanner{
-		contentDir:    opts.ContentDir,
-		absContentDir: absRoot,
-		store:         opts.Store,
-		pool:          opts.Pool,
-		thumbs:        opts.Thumbs,
-		extractor:     opts.Extractor,
-		logger:        logger,
-		watchFS:       opts.WatchFS,
-		scanInterval:  opts.ScanInterval,
-		workers:       workers,
-		bgCtx:         bgCtx,
-		bgCancel:      bgCancel,
+		root:         archive.NewContentRoot(opts.ContentDir),
+		store:        opts.Store,
+		pool:         opts.Pool,
+		thumbs:       opts.Thumbs,
+		extractor:    opts.Extractor,
+		logger:       logger,
+		watchFS:      opts.WatchFS,
+		scanInterval: opts.ScanInterval,
+		workers:      workers,
+		bgCtx:        bgCtx,
+		bgCancel:     bgCancel,
 	}
 }
 
-// Close cancels all background scans, watchers, and queued jobs and waits for them to exit cleanly.
+// Root returns the configured content directory path resolver.
+func (s *Scanner) Root() archive.ContentRoot {
+	return s.root
+}
+
+// Close cancels all background scans and watchers and waits for them to exit cleanly.
 func (s *Scanner) Close() {
 	s.bgMu.Lock()
 	s.bgClosed = true
@@ -131,40 +128,50 @@ func (s *Scanner) IsRunning() bool {
 	return s.running.Load()
 }
 
-// Extractor returns the active path metadata extractor.
-func (s *Scanner) Extractor() *metadata.Extractor {
-	return s.extractor
+// WatchFS reports whether realtime fsnotify watching is enabled.
+func (s *Scanner) WatchFS() bool {
+	return s.watchFS
 }
 
-// ContentDir returns the root manga content directory.
-func (s *Scanner) ContentDir() string {
-	return s.contentDir
+// ScanInterval returns the configured periodic differential scan interval.
+func (s *Scanner) ScanInterval() time.Duration {
+	return s.scanInterval
 }
 
-// AbsPath resolves a stored relative slash path to an absolute OS path inside ContentDir.
-func (s *Scanner) AbsPath(relPath string) (string, error) {
-	cleaned := filepath.Clean(filepath.FromSlash(relPath))
-	if cleaned == "." || strings.HasPrefix(cleaned, "..") || filepath.IsAbs(cleaned) {
-		return "", fmt.Errorf("invalid relative archive path: %q", relPath)
-	}
-	full := filepath.Join(s.absContentDir, cleaned)
-	relCheck, err := filepath.Rel(s.absContentDir, full)
-	if err != nil || strings.HasPrefix(relCheck, "..") {
-		return "", fmt.Errorf("archive path escapes content dir: %q", relPath)
-	}
-	return full, nil
-}
-
-// ScanOnce runs a differential scan over ContentDir.
+// ScanOnce runs a differential scan over the content root.
 func (s *Scanner) ScanOnce(ctx context.Context) (ScanStats, error) {
+	return s.ScanWithProgress(ctx, nil)
+}
+
+func scanProgressNotes(phase string, totalFiles, skipped, processed, total, missing, errs int) map[string]any {
+	return map[string]any{
+		"phase":       phase,
+		"total_files": totalFiles,
+		"skipped":     skipped,
+		"processed":   processed,
+		"total":       total,
+		"missing":     missing,
+		"errors":      errs,
+	}
+}
+
+// ScanWithProgress runs a differential scan and emits progress reports when report is non-nil.
+func (s *Scanner) ScanWithProgress(ctx context.Context, report jobs.ReportFunc) (ScanStats, error) {
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 	s.running.Store(true)
 	defer s.running.Store(false)
 
 	var stats ScanStats
+	if ctx.Err() != nil {
+		return stats, ctx.Err()
+	}
 
-	if err := os.MkdirAll(s.contentDir, 0o755); err != nil {
+	if report != nil {
+		report(scanProgressNotes("walking", 0, 0, 0, 0, 0, 0), true)
+	}
+
+	if err := os.MkdirAll(s.root.Dir(), 0o755); err != nil {
 		return stats, fmt.Errorf("ensure content dir: %w", err)
 	}
 
@@ -192,7 +199,7 @@ func (s *Scanner) ScanOnce(ctx context.Context) (ScanStats, error) {
 	seenPaths := make(map[string]struct{}, len(snapshots))
 	var toProcess []candidate
 
-	walkErr := archive.WalkContentDir(ctx, s.contentDir, func(item archive.DiscoveredItem) error {
+	walkErr := archive.WalkContentDir(ctx, s.root.Dir(), func(item archive.DiscoveredItem) error {
 		stats.TotalFiles++
 		seenPaths[item.RelPath] = struct{}{}
 
@@ -201,17 +208,20 @@ func (s *Scanner) ScanOnce(ctx context.Context) (ScanStats, error) {
 			snap.FileSize == item.Size &&
 			snap.FileMtimeNs == item.MtimeNs {
 			stats.Skipped++
-			return nil
+		} else {
+			toProcess = append(toProcess, candidate{
+				absPath: item.AbsPath,
+				relPath: item.RelPath,
+				size:    item.Size,
+				mtimeNs: item.MtimeNs,
+				ext:     item.Ext,
+				isDir:   item.IsDir,
+			})
 		}
 
-		toProcess = append(toProcess, candidate{
-			absPath: item.AbsPath,
-			relPath: item.RelPath,
-			size:    item.Size,
-			mtimeNs: item.MtimeNs,
-			ext:     item.Ext,
-			isDir:   item.IsDir,
-		})
+		if report != nil && stats.TotalFiles%100 == 0 {
+			report(scanProgressNotes("walking", stats.TotalFiles, stats.Skipped, 0, len(toProcess), 0, stats.Errors), false)
+		}
 		return nil
 	}, func(p string, err error) {
 		s.logger.Warn("scan walk error", "path", p, "error", err)
@@ -229,7 +239,7 @@ func (s *Scanner) ScanOnce(ctx context.Context) (ScanStats, error) {
 			if snap.MissingAt == 0 {
 				if _, ok := seenPaths[snap.RelPath]; !ok {
 					missingIDs = append(missingIDs, snap.InternalID)
-					if abs, err := s.AbsPath(snap.RelPath); err == nil {
+					if abs, err := s.root.AbsPath(snap.RelPath); err == nil {
 						s.pool.Invalidate(abs)
 					}
 				}
@@ -242,11 +252,16 @@ func (s *Scanner) ScanOnce(ctx context.Context) (ScanStats, error) {
 		}
 	} else {
 		s.logger.Warn("content directory appears empty while DB has archives; skipping missing check (possible unmounted volume)",
-			"activeArchives", activeCount, "contentDir", s.contentDir)
+			"activeArchives", activeCount, "contentDir", s.root.Dir())
 	}
 
-	// Process new/changed CBZ files in parallel with bounded channels to limit peak memory.
+	// Process new/changed archives in parallel with bounded channels to limit peak memory.
 	if len(toProcess) > 0 {
+		totalToProcess := len(toProcess)
+		if report != nil {
+			report(scanProgressNotes("processing", stats.TotalFiles, stats.Skipped, 0, totalToProcess, stats.Missing, stats.Errors), true)
+		}
+
 		workerCtx, workerCancel := context.WithCancel(ctx)
 		defer workerCancel()
 
@@ -264,6 +279,7 @@ func (s *Scanner) ScanOnce(ctx context.Context) (ScanStats, error) {
 
 		resultsCh := make(chan store.UpsertScanInput, scanBatchSize)
 		var errCount atomic.Int64
+		var doneCount atomic.Int64
 		var wg sync.WaitGroup
 		numWorkers := min(s.workers, len(toProcess))
 		for i := 0; i < numWorkers; i++ {
@@ -286,6 +302,9 @@ func (s *Scanner) ScanOnce(ctx context.Context) (ScanStats, error) {
 					if err != nil {
 						s.logger.Warn("inspect archive failed", "relpath", c.relPath, "isDir", c.isDir, "error", err)
 						errCount.Add(1)
+						if report != nil {
+							report(scanProgressNotes("processing", stats.TotalFiles, stats.Skipped, int(doneCount.Load()), totalToProcess, stats.Missing, stats.Errors+int(errCount.Load())), false)
+						}
 						continue
 					}
 					s.pool.Invalidate(c.absPath)
@@ -303,6 +322,10 @@ func (s *Scanner) ScanOnce(ctx context.Context) (ScanStats, error) {
 					}
 					select {
 					case resultsCh <- item:
+						cur := doneCount.Add(1)
+						if report != nil {
+							report(scanProgressNotes("processing", stats.TotalFiles, stats.Skipped, int(cur), totalToProcess, stats.Missing, stats.Errors+int(errCount.Load())), false)
+						}
 					case <-workerCtx.Done():
 						return
 					}
@@ -320,24 +343,33 @@ func (s *Scanner) ScanOnce(ctx context.Context) (ScanStats, error) {
 			if len(batch) >= scanBatchSize {
 				if _, err := s.store.UpsertScannedBatch(ctx, batch); err != nil {
 					workerCancel()
+					stats.Errors += int(errCount.Load())
 					return stats, err
 				}
 				stats.Processed += len(batch)
 				batch = batch[:0]
 			}
 		}
-		if len(batch) > 0 {
+		if len(batch) > 0 && ctx.Err() == nil {
 			if _, err := s.store.UpsertScannedBatch(ctx, batch); err != nil {
 				workerCancel()
+				stats.Errors += int(errCount.Load())
 				return stats, err
 			}
 			stats.Processed += len(batch)
 		}
 		stats.Errors += int(errCount.Load())
+		if ctx.Err() != nil {
+			return stats, ctx.Err()
+		}
+	}
+
+	if report != nil {
+		report(scanProgressNotes("finalizing", stats.TotalFiles, stats.Skipped, stats.Processed, len(toProcess), stats.Missing, stats.Errors), true)
 	}
 
 	// Purge long-missing entries (older than 24h) and clean up orphaned thumbnails.
-	cutoff := now - int64(missingPurgeAge.Seconds())
+	cutoff := now - int64(MissingPurgeAge.Seconds())
 	if purgedIDs, err := s.store.PurgeMissingOlderThan(ctx, cutoff); err == nil && len(purgedIDs) > 0 {
 		for _, pubID := range purgedIDs {
 			s.thumbs.RemoveArchiveThumbs(pubID)
@@ -354,16 +386,19 @@ func (s *Scanner) ScanOnce(ctx context.Context) (ScanStats, error) {
 
 // ScanSingleFile registers or updates one newly uploaded/created CBZ immediately.
 func (s *Scanner) ScanSingleFile(ctx context.Context, absPath string) (string, error) {
-	relOS, err := filepath.Rel(s.contentDir, absPath)
+	rel, err := s.root.RelPath(absPath)
 	if err != nil {
 		return "", err
 	}
-	rel := filepath.ToSlash(relOS)
-	info, err := archive.InspectCBZ(absPath)
+	resolved, err := s.root.AbsPath(rel)
 	if err != nil {
 		return "", err
 	}
-	s.pool.Invalidate(absPath)
+	info, err := archive.InspectCBZ(resolved)
+	if err != nil {
+		return "", err
+	}
+	s.pool.Invalidate(resolved)
 	extRes := s.extractor.Extract(rel)
 	ids, err := s.store.UpsertScannedBatch(ctx, []store.UpsertScanInput{{
 		RelPath:     rel,
@@ -371,7 +406,7 @@ func (s *Scanner) ScanSingleFile(ctx context.Context, absPath string) (string, e
 		FileSize:    info.FileSize,
 		FileMtimeNs: info.FileMtimeNs,
 		Title:       extRes.Title,
-		Extension:   strings.TrimPrefix(strings.ToLower(filepath.Ext(absPath)), "."),
+		Extension:   strings.TrimPrefix(strings.ToLower(filepath.Ext(resolved)), "."),
 		PageCount:   int64(info.PageCount),
 		AddedAt:     time.Now().Unix(),
 		AutoTags:    extRes.Tags,
@@ -382,213 +417,8 @@ func (s *Scanner) ScanSingleFile(ctx context.Context, absPath string) (string, e
 	return ids[0], nil
 }
 
-// ReapplyRules re-evaluates path metadata rules on all active archives without touching manual titles or manual/suppressed tags.
-func (s *Scanner) ReapplyRules(ctx context.Context) (int, error) {
-	recs, err := s.store.ListAllActiveRecords(ctx)
-	if err != nil {
-		return 0, err
-	}
-	batch := make([]store.AutoRuleUpdate, 0, scanBatchSize)
-	updated := 0
-	for _, rec := range recs {
-		if ctx.Err() != nil {
-			return updated, ctx.Err()
-		}
-		extRes := s.extractor.Extract(rec.RelPath)
-		batch = append(batch, store.AutoRuleUpdate{
-			InternalID: rec.InternalID,
-			Title:      extRes.Title,
-			AutoTags:   extRes.Tags,
-		})
-		if len(batch) >= scanBatchSize {
-			if err := s.store.ApplyAutoTagsBatch(ctx, batch); err != nil {
-				return updated, err
-			}
-			updated += len(batch)
-			batch = batch[:0]
-		}
-	}
-	if len(batch) > 0 {
-		if err := s.store.ApplyAutoTagsBatch(ctx, batch); err != nil {
-			return updated, err
-		}
-		updated += len(batch)
-	}
-	return updated, nil
-}
-
-// QueueScan runs ScanOnce asynchronously and tracks status in SQLite jobs table.
-func (s *Scanner) QueueScan(ctx context.Context) (int64, error) {
-	jobID, err := s.store.CreateJob(ctx, "library_scan")
-	if err != nil {
-		return 0, err
-	}
-	if !s.launchBG(func(bgCtx context.Context) {
-		stats, err := s.ScanOnce(bgCtx)
-		if err != nil {
-			if bgCtx.Err() == nil {
-				_ = s.store.UpdateJob(bgCtx, jobID, "failed", nil, err.Error())
-			}
-			return
-		}
-		_ = s.store.UpdateJob(bgCtx, jobID, "finished", map[string]any{
-			"total_files": stats.TotalFiles,
-			"skipped":     stats.Skipped,
-			"processed":   stats.Processed,
-			"missing":     stats.Missing,
-			"errors":      stats.Errors,
-		}, "")
-	}) {
-		return 0, context.Canceled
-	}
-	return jobID, nil
-}
-
-// QueueReapplyRules runs ReapplyRules asynchronously.
-func (s *Scanner) QueueReapplyRules(ctx context.Context) (int64, error) {
-	jobID, err := s.store.CreateJob(ctx, "reapply_path_rules")
-	if err != nil {
-		return 0, err
-	}
-	if !s.launchBG(func(bgCtx context.Context) {
-		n, err := s.ReapplyRules(bgCtx)
-		if err != nil {
-			if bgCtx.Err() == nil {
-				_ = s.store.UpdateJob(bgCtx, jobID, "failed", nil, err.Error())
-			}
-			return
-		}
-		_ = s.store.UpdateJob(bgCtx, jobID, "finished", map[string]any{"updated": n}, "")
-	}) {
-		return 0, context.Canceled
-	}
-	return jobID, nil
-}
-
-// QueueRegenThumbs generates missing (or all when force=true) cover thumbnails asynchronously
-// and persists generated thumb hashes in batches.
-func (s *Scanner) QueueRegenThumbs(ctx context.Context, force bool) (int64, error) {
-	jobID, err := s.store.CreateJob(ctx, "regen_thumbs")
-	if err != nil {
-		return 0, err
-	}
-	if !s.launchBG(func(bgCtx context.Context) {
-		recs, err := s.store.ListAllActiveRecords(bgCtx)
-		if err != nil {
-			if bgCtx.Err() == nil {
-				_ = s.store.UpdateJob(bgCtx, jobID, "failed", nil, err.Error())
-			}
-			return
-		}
-
-		var targets []store.ArchiveRecord
-		for _, r := range recs {
-			if force || !s.thumbs.CoverExists(r.PublicID) {
-				targets = append(targets, r)
-			}
-		}
-
-		var done, failed atomic.Int64
-		total := len(targets)
-		if total > 0 {
-			ch := make(chan store.ArchiveRecord, max(s.workers*4, 16))
-			go func() {
-				defer close(ch)
-				for _, r := range targets {
-					select {
-					case ch <- r:
-					case <-bgCtx.Done():
-						return
-					}
-				}
-			}()
-
-			const thumbUpdateBatch = 50
-			updatesCh := make(chan store.ThumbnailUpdate, thumbUpdateBatch)
-			var wg sync.WaitGroup
-			numWorkers := min(s.workers, total)
-			for i := 0; i < numWorkers; i++ {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					for rec := range ch {
-						if bgCtx.Err() != nil {
-							return
-						}
-						abs, err := s.AbsPath(rec.RelPath)
-						if err != nil {
-							failed.Add(1)
-							continue
-						}
-						_, hash, err := s.thumbs.EnsureCover(bgCtx, rec.PublicID, abs, rec.ThumbPage, force, true)
-						if err != nil {
-							if bgCtx.Err() == nil {
-								s.logger.Warn("regen thumb failed", "id", rec.PublicID, "error", err)
-							}
-							failed.Add(1)
-							continue
-						}
-						if hash != "" {
-							select {
-							case updatesCh <- store.ThumbnailUpdate{
-								PublicID:  rec.PublicID,
-								Page:      rec.ThumbPage,
-								ThumbHash: hash,
-							}:
-							case <-bgCtx.Done():
-								return
-							}
-						}
-						n := done.Add(1)
-						if n%50 == 0 && bgCtx.Err() == nil {
-							_ = s.store.UpdateJob(bgCtx, jobID, "active", map[string]any{
-								"processed": n,
-								"total":     total,
-								"failed":    failed.Load(),
-							}, "")
-						}
-					}
-				}()
-			}
-			go func() {
-				wg.Wait()
-				close(updatesCh)
-			}()
-
-			batch := make([]store.ThumbnailUpdate, 0, thumbUpdateBatch)
-			for upd := range updatesCh {
-				batch = append(batch, upd)
-				if len(batch) >= thumbUpdateBatch {
-					_ = s.store.UpdateThumbnailPagesBatch(bgCtx, batch)
-					batch = batch[:0]
-				}
-			}
-			if len(batch) > 0 && bgCtx.Err() == nil {
-				_ = s.store.UpdateThumbnailPagesBatch(bgCtx, batch)
-			}
-		}
-
-		// Return idle Go heap spans accumulated by batch thumbnail decoding back to the OS.
-		if s.thumbs != nil {
-			s.thumbs.ReleaseMemory()
-		}
-
-		if bgCtx.Err() == nil {
-			_ = s.store.UpdateJob(bgCtx, jobID, "finished", map[string]any{
-				"processed": done.Load(),
-				"total":     total,
-				"failed":    failed.Load(),
-			}, "")
-		}
-	}) {
-		return 0, context.Canceled
-	}
-	return jobID, nil
-}
-
 // StartBackground launches the initial scan, periodic differential scans, and optional fsnotify watcher.
 func (s *Scanner) StartBackground(ctx context.Context) {
-	// Propagate external cancellation into Scanner's internal lifecycle context.
 	if ctx != nil {
 		s.launchBG(func(bgCtx context.Context) {
 			select {
@@ -651,97 +481,5 @@ func (s *Scanner) StartBackground(ctx context.Context) {
 		s.launchBG(func(bgCtx context.Context) {
 			s.runFSWatcher(bgCtx)
 		})
-	}
-}
-
-func (s *Scanner) runFSWatcher(ctx context.Context) {
-	watcher, err := fsnotify.NewWatcher()
-	if err != nil {
-		s.logger.Warn("fsnotify unavailable; falling back to periodic scan", "error", err)
-		return
-	}
-	defer watcher.Close()
-
-	addDirTree := func(root string) {
-		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || !d.IsDir() {
-				return nil
-			}
-			if p != root && archive.IsIgnoredEntryName(d.Name()) {
-				return filepath.SkipDir
-			}
-			if addErr := watcher.Add(p); addErr != nil {
-				s.logger.Warn("fsnotify watch limit or error", "dir", p, "error", addErr)
-			}
-			return nil
-		})
-	}
-
-	if err := os.MkdirAll(s.contentDir, 0o755); err == nil {
-		addDirTree(s.contentDir)
-	}
-
-	var (
-		debounce  *time.Timer
-		debounceC <-chan time.Time
-	)
-	triggerScan := func() {
-		if debounce == nil {
-			debounce = time.NewTimer(fsNotifyDebounce)
-			debounceC = debounce.C
-			return
-		}
-		if !debounce.Stop() {
-			select {
-			case <-debounce.C:
-			default:
-			}
-		}
-		debounce.Reset(fsNotifyDebounce)
-		debounceC = debounce.C
-	}
-	defer func() {
-		if debounce != nil {
-			debounce.Stop()
-		}
-	}()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-debounceC:
-			debounceC = nil
-			if ctx.Err() != nil {
-				return
-			}
-			stats, err := s.ScanOnce(ctx)
-			if err != nil && ctx.Err() == nil {
-				s.logger.Warn("fsnotify-triggered scan failed", "error", err)
-				continue
-			}
-			if stats.Processed > 0 || stats.Missing > 0 {
-				s.logger.Info("fsnotify scan applied", "processed", stats.Processed, "missing", stats.Missing)
-			}
-		case ev, ok := <-watcher.Events:
-			if !ok {
-				return
-			}
-			if ev.Has(fsnotify.Create) {
-				if info, err := os.Stat(ev.Name); err == nil && info.IsDir() {
-					addDirTree(ev.Name)
-					triggerScan()
-					continue
-				}
-			}
-			if archive.IsSupportedArchiveExt(ev.Name) || archive.IsSupportedImageExt(ev.Name) || ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename) {
-				triggerScan()
-			}
-		case err, ok := <-watcher.Errors:
-			if !ok {
-				return
-			}
-			s.logger.Warn("fsnotify error", "error", err)
-		}
 	}
 }

@@ -2,17 +2,17 @@ package archive
 
 import (
 	"archive/zip"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"nana/internal/model"
@@ -50,13 +50,34 @@ func IsIgnoredEntryName(name string) bool {
 func ImageContentType(filename string) (string, bool) {
 	ext := strings.ToLower(path.Ext(filename))
 	ct, ok := supportedImageExts[ext]
-	if !ok {
-		return "", false
+	return ct, ok
+}
+
+// dirEffectiveMtimeNs computes the maximum mtime across the directory itself and
+// all supported image entries inside it so in-place image edits invalidate caches.
+func dirEffectiveMtimeNs(dirPath string, dirInfo os.FileInfo) (int64, error) {
+	maxMtimeNs := dirInfo.ModTime().UnixNano()
+	entries, err := os.ReadDir(dirPath)
+	if err != nil {
+		return 0, err
 	}
-	if ct == "" {
-		ct = mime.TypeByExtension(ext)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if IsIgnoredEntryName(name) || !IsSupportedImageExt(name) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if mt := info.ModTime().UnixNano(); mt > maxMtimeNs {
+			maxMtimeNs = mt
+		}
 	}
-	return ct, true
+	return maxMtimeNs, nil
 }
 
 // WalkContentDir walks rootDir in a single pass, yielding both supported CBZ/ZIP files
@@ -277,11 +298,11 @@ func InspectDir(dirPath string) (CBZInfo, error) {
 		return CBZInfo{}, ErrEmptyArchive
 	}
 
-	sort.Slice(imgs, func(i, j int) bool {
-		if imgs[i].sortKey != imgs[j].sortKey {
-			return imgs[i].sortKey < imgs[j].sortKey
+	slices.SortFunc(imgs, func(a, b imgMeta) int {
+		if c := cmp.Compare(a.sortKey, b.sortKey); c != 0 {
+			return c
 		}
-		return imgs[i].name < imgs[j].name
+		return cmp.Compare(a.name, b.name)
 	})
 
 	h := sha256.New()
@@ -312,12 +333,7 @@ func extractSortedDirPages(dirPath string) ([]PageMeta, map[string]*PageMeta, er
 		return nil, nil, fmt.Errorf("read image folder %q: %w", dirPath, err)
 	}
 
-	type sortable struct {
-		meta    PageMeta
-		sortKey string
-	}
-	items := make([]sortable, 0, len(entries))
-
+	raw := make([]PageMeta, 0, len(entries))
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -334,31 +350,14 @@ func extractSortedDirPages(dirPath string) ([]PageMeta, map[string]*PageMeta, er
 		if err != nil {
 			continue
 		}
-		items = append(items, sortable{
-			meta: PageMeta{
-				Path:        name,
-				ContentType: ct,
-				Size:        info.Size(),
-				filePath:    filepath.Join(dirPath, name),
-			},
-			sortKey: model.NaturalSortKey(name),
+		raw = append(raw, PageMeta{
+			Path:        name,
+			ContentType: ct,
+			Size:        info.Size(),
+			filePath:    filepath.Join(dirPath, name),
 		})
 	}
-
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].sortKey != items[j].sortKey {
-			return items[i].sortKey < items[j].sortKey
-		}
-		return items[i].meta.Path < items[j].meta.Path
-	})
-
-	pages := make([]PageMeta, len(items))
-	byKey := make(map[string]*PageMeta, len(items))
-	for i := range items {
-		items[i].meta.Index = i + 1
-		pages[i] = items[i].meta
-		byKey[pages[i].Path] = &pages[i]
-	}
+	pages, byKey := buildSortedPages(raw)
 	return pages, byKey, nil
 }
 
@@ -368,6 +367,11 @@ func WriteFolderAsCBZ(w io.Writer, dirPath string) error {
 	if err != nil {
 		return err
 	}
+	return WriteFolderPagesAsCBZ(w, pages)
+}
+
+// WriteFolderPagesAsCBZ streams pre-sorted directory PageMeta entries as an uncompressed (Store) ZIP/CBZ to w.
+func WriteFolderPagesAsCBZ(w io.Writer, pages []PageMeta) error {
 	if len(pages) == 0 {
 		return ErrEmptyArchive
 	}

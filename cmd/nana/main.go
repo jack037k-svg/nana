@@ -19,6 +19,8 @@ import (
 	"nana/internal/archive"
 	"nana/internal/config"
 	"nana/internal/httpgzip"
+	"nana/internal/jobs"
+	"nana/internal/library"
 	"nana/internal/metadata"
 	"nana/internal/migrate"
 	"nana/internal/model"
@@ -107,7 +109,9 @@ type runtimeDeps struct {
 	pool      *archive.Pool
 	thumbs    *thumb.Manager
 	extractor *metadata.Extractor
+	jobs      *jobs.Runner
 	scanner   *scanner.Scanner
+	library   *library.Service
 }
 
 func initRuntime(cfg config.Config, logger *slog.Logger) (*runtimeDeps, error) {
@@ -131,11 +135,13 @@ func initRuntime(cfg config.Config, logger *slog.Logger) (*runtimeDeps, error) {
 
 	ext, err := metadata.LoadFromFile(cfg.RulesPath)
 	if err != nil {
+		tm.Close()
 		pool.Close()
 		_ = st.Close()
 		return nil, fmt.Errorf("load metadata rules: %w", err)
 	}
 
+	runner := jobs.NewRunner(st)
 	sc := scanner.New(scanner.Options{
 		ContentDir:   cfg.ContentDir,
 		Store:        st,
@@ -147,17 +153,36 @@ func initRuntime(cfg config.Config, logger *slog.Logger) (*runtimeDeps, error) {
 		ScanInterval: cfg.ScanInterval,
 		Workers:      cfg.ThumbWorkers,
 	})
+	lib := library.New(library.Options{
+		Root:      sc.Root(),
+		Store:     st,
+		Pool:      pool,
+		Thumbs:    tm,
+		Extractor: ext,
+		Scanner:   sc,
+		Jobs:      runner,
+		Logger:    logger,
+		Workers:   cfg.ThumbWorkers,
+	})
 
 	return &runtimeDeps{
 		store:     st,
 		pool:      pool,
 		thumbs:    tm,
 		extractor: ext,
+		jobs:      runner,
 		scanner:   sc,
+		library:   lib,
 	}, nil
 }
 
 func (d *runtimeDeps) close() {
+	if d.jobs != nil {
+		d.jobs.Close()
+	}
+	if d.scanner != nil {
+		d.scanner.Close()
+	}
 	if d.thumbs != nil {
 		d.thumbs.Close()
 	}
@@ -329,13 +354,18 @@ func runServe(cfg config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("init web handler: %w", err)
 	}
 
-	apiServer := api.NewServer(deps.store, deps.pool, deps.thumbs, deps.scanner)
+	apiServer := api.NewServer(deps.store, deps.pool, deps.thumbs, deps.library)
 	mux := http.NewServeMux()
 	apiServer.Register(mux)
 	mux.Handle("/", spaHandler)
 
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()
+	if recovered, err := deps.store.FailStaleActiveJobs(bgCtx, "interrupted by server restart"); err != nil {
+		logger.Warn("failed to recover stale jobs", "error", err)
+	} else if recovered > 0 {
+		logger.Info("recovered stale active jobs from previous session", "count", recovered)
+	}
 	deps.scanner.StartBackground(bgCtx)
 
 	// Periodically evict idle CBZ ZIP handles so FDs and central directories are freed promptly.
@@ -379,6 +409,7 @@ func runServe(cfg config.Config, logger *slog.Logger) error {
 	select {
 	case err := <-errCh:
 		bgCancel()
+		deps.jobs.Close()
 		deps.scanner.Close()
 		return err
 	case <-stop:
@@ -388,8 +419,9 @@ func runServe(cfg config.Config, logger *slog.Logger) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	shutdownErr := srv.Shutdown(shutdownCtx)
-	// Stop all background scanner jobs before closing the pool and SQLite store.
+	// Stop all background jobs and scanner loops before closing the pool and SQLite store.
 	bgCancel()
+	deps.jobs.Close()
 	deps.scanner.Close()
 	if shutdownErr != nil {
 		return fmt.Errorf("graceful shutdown: %w", shutdownErr)

@@ -1,29 +1,22 @@
 import { useState } from 'react';
-import { api } from '@/api/client';
 import { useI18n } from '@/i18n';
-import { useJobs } from '@/stores/jobs';
+import { useUpdateThumbnailPageMutation } from '@/queries/mutations';
 
 interface ArchiveThumbnailPickerProps {
   archiveId: string;
   pageCount: number;
-  onUpdated: () => Promise<void>;
+  onUpdated: () => void;
 }
 
 export function ArchiveThumbnailPicker({ archiveId, pageCount, onUpdated }: ArchiveThumbnailPickerProps) {
-  const { notify } = useJobs();
-  const { t, translateError } = useI18n();
+  const { t } = useI18n();
+  const updateThumb = useUpdateThumbnailPageMutation();
   const [thumbPage, setThumbPage] = useState('');
 
-  const handleUpdateThumbnail = async () => {
-    const p = Number(thumbPage);
-    if (!Number.isInteger(p) || p < 1) return;
-    try {
-      await api.updateThumbnailPage(archiveId, p);
-      await onUpdated();
-      notify(t('thumbPicker.updated', { page: p }), 'success');
-    } catch (err) {
-      notify(translateError(err, 'thumbPicker.updateFailed'), 'error');
-    }
+  const handleUpdateThumbnail = () => {
+    const page = Number(thumbPage);
+    if (!Number.isInteger(page) || page < 1 || updateThumb.isPending) return;
+    updateThumb.mutate({ archiveId, page }, { onSuccess: onUpdated });
   };
 
   return (
@@ -39,8 +32,9 @@ export function ArchiveThumbnailPicker({ archiveId, pageCount, onUpdated }: Arch
       />
       <button
         type="button"
-        onClick={() => void handleUpdateThumbnail()}
-        className="rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white"
+        disabled={updateThumb.isPending}
+        onClick={handleUpdateThumbnail}
+        className="rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
       >
         {t('common.change')}
       </button>

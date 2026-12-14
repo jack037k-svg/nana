@@ -1,21 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { useI18n } from '@/i18n';
 import { queryKeys } from '@/queries/keys';
-import { useJobs } from '@/stores/jobs';
+import { useJobActions } from '@/stores/jobs';
 import { resolveAdjacentArchive } from '@/stores/readingQueue';
 import { updateSettings, useSettings, type ReadingMode } from '@/stores/settings';
 import {
   buildSpreads,
   findSpreadIndexForPage,
-  getPreloadWindow,
   isRTLMode,
   isVerticalGaplessMode,
   isVerticalMode,
   type PageDimensions,
 } from './engine';
+import { useReaderFullscreen } from './useReaderFullscreen';
+import { useReaderPreloader } from './useReaderPreloader';
+import { useReaderProgress } from './useReaderProgress';
 
 interface UseReaderNavigationOptions {
   archiveId: string;
@@ -45,22 +47,17 @@ export function useReaderNavigation({
   onArchiveChange,
 }: UseReaderNavigationOptions) {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const settings = useSettings();
   const { t, translateError } = useI18n();
-  const { notify, trackJob } = useJobs();
+  const { notify, trackJob } = useJobActions();
 
   const [currentPage, setCurrentPage] = useState(1);
-  const [initializedPage, setInitializedPage] = useState(false);
   const [jumpNonce, setJumpNonce] = useState(0);
   const [dimensions, setDimensions] = useState<Record<number, PageDimensions>>({});
   const [endPageEdge, setEndPageEdge] = useState<'start' | 'end' | null>(null);
   const [switchingEpisode, setSwitchingEpisode] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const navigatingEpisodeRef = useRef(false);
-  const startFromFirstOnCompletedRef = useRef(false);
-  const preloadedRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const wheelLockRef = useRef(0);
 
   const isVertical = isVerticalMode(effectiveMode);
@@ -87,27 +84,8 @@ export function useReaderNavigation({
   const pages = files?.pages ?? [];
   const totalPages = pages.length;
 
-  // Resume from LANraragi saved progress once loaded
-  useEffect(() => {
-    if (!initializedPage && archive && totalPages > 0) {
-      const saved = archive.progress;
-      let start = saved >= 1 && saved <= totalPages ? saved : 1;
-      if (startFromFirstOnCompletedRef.current && start >= totalPages) {
-        start = 1;
-      }
-      startFromFirstOnCompletedRef.current = false;
-      setCurrentPage(start);
-      setJumpNonce((n) => n + 1);
-      setInitializedPage(true);
-      if (archive.isNew) {
-        api.setIsNew(archiveId, false).catch(() => {});
-      }
-    }
-  }, [archive, totalPages, initializedPage, archiveId]);
-
   // Reset per-archive page state on archive switch
   useEffect(() => {
-    setInitializedPage(false);
     setDimensions({});
     setCurrentPage(1);
     setEndPageEdge(null);
@@ -132,6 +110,29 @@ export function useReaderNavigation({
   const prevSpread = spreadIndex > 0 ? spreads[spreadIndex - 1] : null;
   const nextSpread = spreadIndex < spreads.length - 1 ? spreads[spreadIndex + 1] : null;
 
+  const handleHydratePage = useCallback((startPage: number) => {
+    setCurrentPage(startPage);
+    setJumpNonce((n) => n + 1);
+  }, []);
+
+  const { initializedPage, markStartFromFirstIfCompleted } = useReaderProgress({
+    archiveId,
+    archive,
+    totalPages,
+    currentPage,
+    visiblePages,
+    onHydratePage: handleHydratePage,
+  });
+
+  useReaderPreloader({
+    pages,
+    currentPage,
+    preloadBehind: settings.preloadBehind,
+    preloadAhead: settings.preloadAhead,
+  });
+
+  const { isFullscreen, toggleFullscreen } = useReaderFullscreen(settings.autoFullscreen);
+
   // Queue page thumbnail generation when opening the quick thumb strip
   useEffect(() => {
     if (!showThumbs || !archiveId) return;
@@ -139,61 +140,11 @@ export function useReaderNavigation({
       .queuePageThumbnails(archiveId)
       .then((res) => {
         if (res.job) {
-          trackJob(res.job, 'job.pageThumbs', onThumbBust);
+          trackJob(res.job, 'page_thumbs', onThumbBust);
         }
       })
       .catch(() => {});
   }, [showThumbs, archiveId, trackJob, onThumbBust]);
-
-  // Preload surrounding pages into browser cache
-  useEffect(() => {
-    if (totalPages === 0) return;
-    const targets = getPreloadWindow(currentPage, totalPages, settings.preloadBehind, settings.preloadAhead);
-    const keepUrls = new Set<string>();
-    for (const pNum of targets) {
-      const item = pages[pNum - 1];
-      if (!item) continue;
-      keepUrls.add(item.url);
-      if (!preloadedRef.current.has(item.url)) {
-        const img = new Image();
-        img.decoding = 'async';
-        img.src = item.url;
-        preloadedRef.current.set(item.url, img);
-      }
-    }
-    for (const url of Array.from(preloadedRef.current.keys())) {
-      if (!keepUrls.has(url)) {
-        const img = preloadedRef.current.get(url);
-        if (img) img.src = '';
-        preloadedRef.current.delete(url);
-      }
-    }
-  }, [currentPage, totalPages, pages, settings.preloadBehind, settings.preloadAhead]);
-
-  // Debounced progress sync to LANraragi
-  useEffect(() => {
-    if (!initializedPage || !archiveId || totalPages === 0) return;
-    const reportedPage = visiblePages[visiblePages.length - 1] ?? currentPage;
-    const timer = window.setTimeout(() => {
-      api
-        .updateProgress(archiveId, reportedPage)
-        .then(() => {
-          queryClient.invalidateQueries({ queryKey: queryKeys.continueReading });
-        })
-        .catch(() => {});
-    }, 500);
-    return () => window.clearTimeout(timer);
-  }, [archiveId, currentPage, visiblePages, totalPages, initializedPage, queryClient]);
-
-  // Auto-fullscreen & fullscreen state listener
-  useEffect(() => {
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener('fullscreenchange', onFsChange);
-    if (settings.autoFullscreen && !document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    }
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, [settings.autoFullscreen]);
 
   const goEpisode = useCallback(
     async (dir: 'prev' | 'next', opts?: { fromAutoScroll?: boolean }) => {
@@ -235,7 +186,7 @@ export function useReaderNavigation({
           return;
         }
 
-        startFromFirstOnCompletedRef.current = true;
+        markStartFromFirstIfCompleted();
         if (res.isRandom && !opts?.fromAutoScroll) {
           notify(t('reader.jumpedRandom'));
         }
@@ -250,7 +201,7 @@ export function useReaderNavigation({
         }
       }
     },
-    [archiveId, navigate, notify, stopAutoScroll, t, translateError]
+    [archiveId, markStartFromFirstIfCompleted, navigate, notify, stopAutoScroll, t, translateError]
   );
 
   const goNext = useCallback(() => {
@@ -332,14 +283,6 @@ export function useReaderNavigation({
     [totalPages]
   );
 
-  const toggleFullscreen = useCallback(() => {
-    if (document.fullscreenElement) {
-      document.exitFullscreen?.().catch(() => {});
-    } else {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    }
-  }, []);
-
   const handlePageDimensions = useCallback((pageNum: number, dim: PageDimensions) => {
     setDimensions((prev) => {
       const existing = prev[pageNum];
@@ -407,11 +350,7 @@ export function useReaderNavigation({
           );
           break;
         case 'Escape':
-          if (endPageEdge) setEndPageEdge(null);
-          else if (showThumbs) onCloseThumbs();
-          else if (showQuickSettings) onCloseQuickSettings();
-          else if (autoScrollActive) stopAutoScroll();
-          else navigate(-1);
+          navigate(-1);
           break;
       }
     };

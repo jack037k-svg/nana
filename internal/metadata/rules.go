@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"nana/internal/archive"
 	"nana/internal/model"
 )
 
@@ -89,6 +90,14 @@ type ExtractResult struct {
 	Title   string
 	Tags    []model.Tag
 	Matched bool
+}
+
+// RuleCount returns the total number of configured path-segment and regex rules.
+func (e *Extractor) RuleCount() int {
+	if e == nil {
+		return 0
+	}
+	return len(e.cfg.PathSegments) + len(e.regexRules)
 }
 
 // DefaultRulesConfig returns sensible default rules for common doujinshi / comic filenames
@@ -258,11 +267,6 @@ func NewExtractor(cfg RulesConfig) (*Extractor, error) {
 	}, nil
 }
 
-// Config returns the RulesConfig used to build this Extractor.
-func (e *Extractor) Config() RulesConfig {
-	return e.cfg
-}
-
 var (
 	leadingEventRE = regexp.MustCompile(`^\s*\([^()]+\)\s*`)
 	bracketBlockRE = regexp.MustCompile(`\s*\[[^\[\]]+\]\s*`)
@@ -275,8 +279,8 @@ func (e *Extractor) Extract(relPath string) ExtractResult {
 	slashPath := strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(relPath)), "/")
 	base := path.Base(slashPath)
 	stem := base
-	if ext := strings.ToLower(path.Ext(base)); ext == ".cbz" || ext == ".zip" {
-		stem = base[:len(base)-len(ext)]
+	if archive.IsSupportedArchiveExt(base) {
+		stem = base[:len(base)-len(path.Ext(base))]
 	}
 
 	dirPart := path.Dir(slashPath)
@@ -304,11 +308,7 @@ func (e *Extractor) Extract(relPath string) ExtractResult {
 		if ns != "" {
 			seenNS[ns] = true
 		}
-		raw := text
-		if ns != "" {
-			raw = ns + ":" + text
-		}
-		tags = append(tags, model.Tag{Raw: raw, Namespace: ns, Text: text})
+		tags = append(tags, model.Tag{Raw: model.FormatTag(ns, text), Namespace: ns, Text: text})
 		matched = true
 	}
 

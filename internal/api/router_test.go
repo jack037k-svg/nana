@@ -14,11 +14,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"nana/internal/archive"
+	"nana/internal/jobs"
+	"nana/internal/library"
 	"nana/internal/metadata"
 	"nana/internal/model"
 	"nana/internal/scanner"
@@ -59,6 +62,9 @@ func setupTestAPI(t *testing.T) (*http.ServeMux, string) {
 		t.Fatalf("metadata.NewExtractor: %v", err)
 	}
 
+	runner := jobs.NewRunner(st)
+	t.Cleanup(runner.Close)
+
 	sc := scanner.New(scanner.Options{
 		ContentDir: contentDir,
 		Store:      st,
@@ -69,7 +75,18 @@ func setupTestAPI(t *testing.T) (*http.ServeMux, string) {
 	})
 	t.Cleanup(sc.Close)
 
-	srv := NewServer(st, pool, tm, sc)
+	lib := library.New(library.Options{
+		Root:      sc.Root(),
+		Store:     st,
+		Pool:      pool,
+		Thumbs:    tm,
+		Extractor: ext,
+		Scanner:   sc,
+		Jobs:      runner,
+		Workers:   2,
+	})
+
+	srv := NewServer(st, pool, tm, lib)
 	mux := http.NewServeMux()
 	srv.Register(mux)
 	return mux, contentDir
@@ -470,7 +487,7 @@ func TestImageFolderEndToEndAPI(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		rec = httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/minion/%d", scanResp.Job), nil))
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/jobs/%d", scanResp.Job), nil))
 		var js model.JobStatus
 		_ = json.Unmarshal(rec.Body.Bytes(), &js)
 		if js.State == "finished" {
@@ -551,5 +568,240 @@ func TestImageFolderEndToEndAPI(t *testing.T) {
 	}
 	if _, err := os.Stat(keepNote); err != nil {
 		t.Fatalf("expected keep.txt to remain after safe folder delete: %v", err)
+	}
+}
+
+func TestSystemDashboardJobsCacheAndMissingAPI(t *testing.T) {
+	mux, contentDir := setupTestAPI(t)
+
+	// Create two dummy CBZ archives.
+	createDummyCBZ := func(name string, shade uint8) string {
+		p := filepath.Join(contentDir, name)
+		img := image.NewRGBA(image.Rect(0, 0, 80, 120))
+		for y := 0; y < 120; y++ {
+			for x := 0; x < 80; x++ {
+				img.SetRGBA(x, y, color.RGBA{shade, 100, 180, 255})
+			}
+		}
+		var jpg bytes.Buffer
+		_ = jpeg.Encode(&jpg, img, &jpeg.Options{Quality: 80})
+		f, err := os.Create(p)
+		if err != nil {
+			t.Fatalf("create cbz: %v", err)
+		}
+		zw := zip.NewWriter(f)
+		w, _ := zw.Create("001.jpg")
+		_, _ = w.Write(jpg.Bytes())
+		_ = zw.Close()
+		_ = f.Close()
+		return p
+	}
+
+	p1 := createDummyCBZ("[Author1] Book Alpha.cbz", 60)
+	p2 := createDummyCBZ("[Author2] Book Beta.cbz", 140)
+	_ = p1
+
+	waitJob := func(jobID int64) model.JobStatus {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/jobs/%d", jobID), nil))
+			var js model.JobStatus
+			_ = json.Unmarshal(rec.Body.Bytes(), &js)
+			if js.State == "finished" || js.State == "failed" || js.State == "cancelled" {
+				return js
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("job %d timed out: %+v", jobID, js)
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+
+	// 1. Scan both files via API.
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/scan", nil))
+	var scanResp struct {
+		Job            int64 `json:"job"`
+		AlreadyRunning bool  `json:"already_running"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &scanResp); err != nil || scanResp.Job <= 0 {
+		t.Fatalf("scan response invalid: %s", rec.Body.String())
+	}
+	if js := waitJob(scanResp.Job); js.State != "finished" {
+		t.Fatalf("scan job failed: %+v", js)
+	}
+
+	// 2. Fetch archives and warm cover + page thumbnail for first archive.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?sortby=title&order=asc", nil))
+	var sr model.SearchResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &sr)
+	if len(sr.Data) != 2 {
+		t.Fatalf("expected 2 archives, got %d", len(sr.Data))
+	}
+	alphaID := sr.Data[0].ID
+	betaID := sr.Data[1].ID
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/archives/"+alphaID+"/thumbnail", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cover thumb status=%d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/archives/"+alphaID+"/thumbnail?page=1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("page thumb status=%d", rec.Code)
+	}
+
+	// 3. Verify GET /api/system/status reports 2 archives, 1 cover, 1 missing cover, 1 page cache.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/system/status", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var sys model.SystemStatus
+	if err := json.Unmarshal(rec.Body.Bytes(), &sys); err != nil {
+		t.Fatalf("decode system status: %v", err)
+	}
+	if sys.TotalArchives != 2 || sys.MissingArchives != 0 || sys.CoversCount != 1 || sys.MissingCoversCount != 1 || sys.PageCacheCount != 1 {
+		t.Fatalf("unexpected system status: %+v", sys)
+	}
+	if sys.DBBytes <= 0 || sys.CoversBytes <= 0 || sys.PageCacheBytes <= 0 || sys.RulesCount <= 0 {
+		t.Fatalf("expected positive storage/rules counters: %+v", sys)
+	}
+
+	// 4. Verify GET /api/jobs and POST /api/jobs/{id}/cancel on finished job returns 409.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/jobs?limit=10", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("jobs list status=%d", rec.Code)
+	}
+	var jobsResp struct {
+		Jobs []model.JobStatus `json:"jobs"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &jobsResp); err != nil || len(jobsResp.Jobs) != 1 || jobsResp.Jobs[0].ID != scanResp.Job {
+		t.Fatalf("unexpected jobsResp: %s", rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/jobs/%d/cancel", scanResp.Job), nil))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 canceling finished job, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	// 5. Clear page thumbnail cache and reject invalid cache target.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/system/cache/clear", strings.NewReader(`{"target":"bogus"}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid cache target, got %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/system/cache/clear", strings.NewReader(`{"target":"page_thumbs"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear page cache status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var clearRes model.CacheClearResult
+	_ = json.Unmarshal(rec.Body.Bytes(), &clearRes)
+	if clearRes.RemovedFiles != 1 || clearRes.FreedBytes <= 0 {
+		t.Fatalf("unexpected clearRes: %+v", clearRes)
+	}
+
+	// 6. Remove Book Beta on disk and rescan -> appears in /api/library/missing.
+	if err := os.Remove(p2); err != nil {
+		t.Fatalf("remove p2: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/scan", nil))
+	_ = json.Unmarshal(rec.Body.Bytes(), &scanResp)
+	if js := waitJob(scanResp.Job); js.State != "finished" {
+		t.Fatalf("rescan after remove failed: %+v", js)
+	}
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/library/missing", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("missing list status=%d", rec.Code)
+	}
+	var missingResp struct {
+		Items []model.MissingArchive `json:"items"`
+		Total int                    `json:"total"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &missingResp)
+	if missingResp.Total != 1 || missingResp.Items[0].ID != betaID {
+		t.Fatalf("unexpected missingResp: %+v", missingResp)
+	}
+
+	// Deleting active archive via missing endpoint must return 404 and keep it intact.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/library/missing/"+alphaID, nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 deleting active archive via missing endpoint, got %d", rec.Code)
+	}
+
+	// Purge missing via POST /api/library/missing/purge.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/missing/purge", strings.NewReader(`{"all":true}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("purge all missing status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/library/missing", nil))
+	_ = json.Unmarshal(rec.Body.Bytes(), &missingResp)
+	if missingResp.Total != 0 {
+		t.Fatalf("expected 0 missing after purge, got %d", missingResp.Total)
+	}
+
+	// Verify removed legacy alias routes return 404 and canonical regen-thumbs route works.
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/shinobu"},
+		{http.MethodPost, "/api/shinobu/rescan"},
+		{http.MethodPost, "/api/shinobu/restart"},
+		{http.MethodGet, "/api/minion/1"},
+		{http.MethodGet, "/api/minion/1/detail"},
+		{http.MethodDelete, "/api/search/cache"},
+		{http.MethodPost, "/api/regen_thumbs"},
+	} {
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 for removed route %s %s, got %d", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/regen-thumbs", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/library/regen-thumbs status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var regenResp struct {
+		Job int64 `json:"job"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &regenResp)
+	if js := waitJob(regenResp.Job); js.State != "finished" {
+		t.Fatalf("regen-thumbs job failed: %+v", js)
+	}
+}
+
+func TestMatchesETag(t *testing.T) {
+	if !matchesETag(`"abc"`, `"abc"`) {
+		t.Fatal("exact match failed")
+	}
+	if !matchesETag(`W/"abc"`, `"abc"`) {
+		t.Fatal("weak match failed")
+	}
+	if !matchesETag(`"x", W/"abc", "y"`, `"abc"`) {
+		t.Fatal("comma list match failed")
+	}
+	if !matchesETag(`*`, `"abc"`) {
+		t.Fatal("wildcard match failed")
+	}
+	if matchesETag(`"other"`, `"abc"`) {
+		t.Fatal("unexpected match")
 	}
 }

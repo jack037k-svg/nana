@@ -2,8 +2,6 @@ import type { Archive, TagStat } from '@/api/types';
 import { shuffleArray } from './random';
 import { formatTagQuery } from './tags';
 
-export { shuffleArray };
-
 export interface ArtistTagChoice {
   key: string;
   name: string;

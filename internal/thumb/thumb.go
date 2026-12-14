@@ -11,11 +11,9 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -51,13 +49,13 @@ var ErrUnsupportedFormat = errors.New("unsupported image format for thumbnail")
 
 // Manager handles cover (persistent) and page (LRU) WebP thumbnail generation and caching.
 type Manager struct {
-	thumbDir       string
 	coversDir      string
 	pagesDir       string
 	pageCacheLimit int64
 	pool           *archive.Pool
 	sem            chan struct{}
 	largeImgMu     sync.Mutex
+	coverLocks     [64]sync.Mutex
 	bufPool        sync.Pool
 	sf             singleflight.Group[string, string]
 	createdDirs    sync.Map
@@ -75,12 +73,6 @@ type Manager struct {
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
 	bgWG     sync.WaitGroup
-}
-
-type workerBuf struct {
-	src   []byte
-	thumb *image.NRGBA
-	out   bytes.Buffer
 }
 
 // NewManager creates a thumbnail manager backed by the given archive pool.
@@ -101,7 +93,6 @@ func NewManager(thumbDir string, workers int, pageCacheMaxMB int64, pool *archiv
 	}
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	m := &Manager{
-		thumbDir:       thumbDir,
 		coversDir:      coversDir,
 		pagesDir:       pagesDir,
 		pageCacheLimit: pageCacheMaxMB * 1024 * 1024,
@@ -123,120 +114,17 @@ func NewManager(thumbDir string, workers int, pageCacheMaxMB int64, pool *archiv
 	return m, nil
 }
 
-// ReleaseMemory immediately returns idle Go heap pages accumulated by thumbnail
-// decoding back to the OS (e.g. after batch regeneration or manual cache clear).
-func (m *Manager) ReleaseMemory() {
-	m.memMu.Lock()
-	if m.freeTimer != nil {
-		m.freeTimer.Stop()
-		m.freeTimer = nil
+func (m *Manager) coverLockFor(publicID string) *sync.Mutex {
+	var h uint32 = 2166136261
+	for i := 0; i < len(publicID); i++ {
+		h ^= uint32(publicID[i])
+		h *= 16777619
 	}
-	m.dirtyBytes = 0
-	fn := m.freeOSMemFn
-	m.memMu.Unlock()
-	if fn != nil {
-		fn()
-	}
-}
-
-// Close stops any pending idle memory-release timer and drains background cache pruning.
-func (m *Manager) Close() {
-	m.memMu.Lock()
-	m.closed = true
-	if m.freeTimer != nil {
-		m.freeTimer.Stop()
-		m.freeTimer = nil
-	}
-	m.memMu.Unlock()
-	if m.bgCancel != nil {
-		m.bgCancel()
-	}
-	m.bgWG.Wait()
-}
-
-func (m *Manager) beginGen() {
-	m.memMu.Lock()
-	m.activeJobs++
-	if m.freeTimer != nil {
-		m.freeTimer.Stop()
-		m.freeTimer = nil
-	}
-	m.memMu.Unlock()
-}
-
-func (m *Manager) endGen(decodedEst int64) {
-	m.memMu.Lock()
-	m.activeJobs--
-	m.dirtyBytes += decodedEst
-	if !m.closed && m.activeJobs == 0 && m.dirtyBytes >= idleFreeThreshold {
-		delay := m.idleFreeDelay
-		if delay <= 0 {
-			delay = idleFreeDelay
-		}
-		if m.freeTimer != nil {
-			m.freeTimer.Stop()
-		}
-		m.freeTimer = time.AfterFunc(delay, m.onIdleFreeTimer)
-	}
-	m.memMu.Unlock()
-}
-
-func (m *Manager) onIdleFreeTimer() {
-	m.memMu.Lock()
-	if m.closed || m.activeJobs > 0 || m.dirtyBytes == 0 {
-		m.memMu.Unlock()
-		return
-	}
-	m.dirtyBytes = 0
-	m.freeTimer = nil
-	fn := m.freeOSMemFn
-	m.memMu.Unlock()
-	if fn != nil {
-		fn()
-	}
-}
-
-// CoverPath returns the persistent WebP path for an archive cover thumbnail.
-func (m *Manager) CoverPath(publicID string) string {
-	prefix := "00"
-	if len(publicID) >= 2 {
-		prefix = publicID[:2]
-	}
-	return filepath.Join(m.coversDir, prefix, publicID+".webp")
-}
-
-// PageThumbPath returns the cached WebP path for a specific 1-based page thumbnail.
-func (m *Manager) PageThumbPath(publicID string, page int) string {
-	prefix := "00"
-	if len(publicID) >= 2 {
-		prefix = publicID[:2]
-	}
-	return filepath.Join(m.pagesDir, prefix, fmt.Sprintf("%s_p%d.webp", publicID, page))
-}
-
-// CoverExists checks if the cover thumbnail file already exists on disk.
-func (m *Manager) CoverExists(publicID string) bool {
-	st, err := os.Stat(m.CoverPath(publicID))
-	return err == nil && st.Size() > 0
-}
-
-// RemoveArchiveThumbs deletes cover and cached page thumbnails for a removed archive.
-func (m *Manager) RemoveArchiveThumbs(publicID string) {
-	_ = os.Remove(m.CoverPath(publicID))
-	prefix := "00"
-	if len(publicID) >= 2 {
-		prefix = publicID[:2]
-	}
-	pattern := filepath.Join(m.pagesDir, prefix, publicID+"_p*.webp")
-	if matches, err := filepath.Glob(pattern); err == nil {
-		for _, p := range matches {
-			_ = os.Remove(p)
-		}
-	}
+	return &m.coverLocks[h%uint32(len(m.coverLocks))]
 }
 
 // EnsureCover ensures the persistent cover thumbnail exists and returns its path and short hash.
-func (m *Manager) EnsureCover(ctx context.Context, publicID, absCBZPath string, page int, force, isBatch bool) (string, string, error) {
+func (m *Manager) EnsureCover(ctx context.Context, publicID, absCBZPath string, page int, force bool) (string, string, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -252,6 +140,10 @@ func (m *Manager) EnsureCover(ctx context.Context, publicID, absCBZPath string, 
 	}
 	key := fmt.Sprintf("cover:%s:%d:%t", publicID, page, force)
 	hash, err := m.sf.Do(key, func() (string, error) {
+		mu := m.coverLockFor(publicID)
+		mu.Lock()
+		defer mu.Unlock()
+
 		if !force {
 			if st, err := os.Stat(dstPath); err == nil && st.Size() > 0 {
 				return "", nil
@@ -261,7 +153,7 @@ func (m *Manager) EnsureCover(ctx context.Context, publicID, absCBZPath string, 
 		// client disconnecting never poisons coalesced waiters, while Close() still cancels it.
 		genCtx, cancel := context.WithTimeout(m.bgCtx, sfGenTimeout)
 		defer cancel()
-		return m.generateAndWrite(genCtx, absCBZPath, page, dstPath, CoverMaxWidth, CoverQuality, isBatch)
+		return m.generateAndWrite(genCtx, absCBZPath, page, dstPath, CoverMaxWidth, CoverQuality)
 	})
 	if err != nil {
 		return "", "", err
@@ -297,7 +189,7 @@ func (m *Manager) EnsurePageThumb(ctx context.Context, publicID, absCBZPath stri
 		}
 		genCtx, cancel := context.WithTimeout(m.bgCtx, sfGenTimeout)
 		defer cancel()
-		_, err := m.generateAndWrite(genCtx, absCBZPath, page, dstPath, PageMaxWidth, PageQuality, false)
+		_, err := m.generateAndWrite(genCtx, absCBZPath, page, dstPath, PageMaxWidth, PageQuality)
 		if err == nil {
 			if m.pageWrites.Add(1)%128 == 0 {
 				m.schedulePrunePageCache()
@@ -311,24 +203,7 @@ func (m *Manager) EnsurePageThumb(ctx context.Context, publicID, absCBZPath stri
 	return dstPath, nil
 }
 
-func (m *Manager) putWorkerBuf(wb *workerBuf) {
-	if cap(wb.src) > maxPooledSrcBytes {
-		wb.src = nil
-	} else {
-		wb.src = wb.src[:0]
-	}
-	if wb.thumb != nil && cap(wb.thumb.Pix) > maxPooledThumbPix {
-		wb.thumb = nil
-	}
-	if wb.out.Cap() > maxPooledOutBytes {
-		wb.out = bytes.Buffer{}
-	} else {
-		wb.out.Reset()
-	}
-	m.bufPool.Put(wb)
-}
-
-func (m *Manager) generateAndWrite(ctx context.Context, absCBZPath string, page int, dstPath string, maxWidth int, quality float32, _ bool) (string, error) {
+func (m *Manager) generateAndWrite(ctx context.Context, absCBZPath string, page int, dstPath string, maxWidth int, quality float32) (string, error) {
 	select {
 	case m.sem <- struct{}{}:
 		defer func() { <-m.sem }()
@@ -347,13 +222,11 @@ func (m *Manager) generateAndWrite(ctx context.Context, absCBZPath string, page 
 	if err != nil {
 		return "", err
 	}
-	// Track enlarged slice so putWorkerBuf can retain or release based on cap limit.
 	wb.src = raw
 
 	resized, est, err := m.decodeAndResize(ctx, raw, maxWidth, wb)
 	decodedEst = est
 	if cap(raw) > maxPooledSrcBytes {
-		// Drop oversized encoded source buffer before WebP encoding to lower peak heap.
 		wb.src = nil
 	}
 	raw = nil
@@ -423,7 +296,7 @@ func ensureNRGBABuf(wb *workerBuf, w, h int) *image.NRGBA {
 }
 
 func (m *Manager) decodeAndResize(ctx context.Context, raw []byte, maxWidth int, wb *workerBuf) (image.Image, int64, error) {
-	// Fast path for WebP: decode with on-the-fly scaling straight into reusable buffer (no full-res allocation).
+	// Fast path for WebP: decode with on-the-fly scaling straight into reusable buffer.
 	if isWebPHeader(raw) {
 		feats, err := webp.GetFeatures(bytes.NewReader(raw))
 		if err == nil && feats.Width > 0 && feats.Height > 0 {
@@ -443,7 +316,6 @@ func (m *Manager) decodeAndResize(ctx context.Context, raw []byte, maxWidth int,
 					return img, est, nil
 				}
 			}
-			// Fallback to generic WebP decode if DecodeInto had an edge-case mismatch.
 			if img, decErr := webp.DecodeContext(ctx, bytes.NewReader(raw), opts); decErr == nil {
 				return img, est, nil
 			}
@@ -474,109 +346,4 @@ func (m *Manager) decodeAndResize(ctx context.Context, raw []byte, maxWidth int,
 	dst := ensureNRGBABuf(wb, dstW, dstH)
 	downscaleImage(dst, src)
 	return dst, est, nil
-}
-
-func (m *Manager) ensureDir(dir string) error {
-	if _, ok := m.createdDirs.Load(dir); ok {
-		return nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	m.createdDirs.Store(dir, struct{}{})
-	return nil
-}
-
-func (m *Manager) writeFileAtomic(dstPath string, data []byte) error {
-	dir := filepath.Dir(dstPath)
-	if err := m.ensureDir(dir); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".thumb-*.tmp")
-	if err != nil && errors.Is(err, os.ErrNotExist) {
-		m.createdDirs.Delete(dir)
-		if mkErr := m.ensureDir(dir); mkErr != nil {
-			return mkErr
-		}
-		tmp, err = os.CreateTemp(dir, ".thumb-*.tmp")
-	}
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, dstPath); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return nil
-}
-
-func (m *Manager) schedulePrunePageCache() {
-	m.memMu.Lock()
-	if m.closed {
-		m.memMu.Unlock()
-		return
-	}
-	m.bgWG.Add(1)
-	m.memMu.Unlock()
-	go func() {
-		defer m.bgWG.Done()
-		m.prunePageCache()
-	}()
-}
-
-func (m *Manager) prunePageCache() {
-	if !m.pruning.CompareAndSwap(false, true) {
-		return
-	}
-	defer m.pruning.Store(false)
-
-	type fileEntry struct {
-		path  string
-		size  int64
-		mtime time.Time
-	}
-	var entries []fileEntry
-	var total int64
-
-	_ = filepath.WalkDir(m.pagesDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		sz := info.Size()
-		total += sz
-		entries = append(entries, fileEntry{path: p, size: sz, mtime: info.ModTime()})
-		return nil
-	})
-
-	if total <= m.pageCacheLimit {
-		return
-	}
-
-	// Evict oldest files down to 80% of limit.
-	target := (m.pageCacheLimit * 8) / 10
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].mtime.Before(entries[j].mtime)
-	})
-	for _, e := range entries {
-		if total <= target {
-			break
-		}
-		if os.Remove(e.path) == nil {
-			total -= e.size
-		}
-	}
 }

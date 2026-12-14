@@ -289,9 +289,9 @@ func TestSearchNaturalSortCJKAndFilters(t *testing.T) {
 		t.Fatalf("Open backup DB: %v", err)
 	}
 	defer st2.Close()
-	info, err := st2.ServerInfo(ctx)
-	if err != nil || info.TotalArchives != 4 {
-		t.Fatalf("backup verification failed: err=%v total=%d", err, info.TotalArchives)
+	sum, err := st2.GetLibrarySummary(ctx)
+	if err != nil || sum.ActiveArchives != 4 {
+		t.Fatalf("backup verification failed: err=%v total=%d", err, sum.ActiveArchives)
 	}
 }
 
@@ -459,8 +459,8 @@ func TestPartialIndexQueryPlanAndTagStatsCacheIsolation(t *testing.T) {
 
 	// 5. Verify ReleaseMemory works cleanly and subsequent reads succeed.
 	st.ReleaseMemory(ctx)
-	if _, err := st.ServerInfo(ctx); err != nil {
-		t.Fatalf("ServerInfo after ReleaseMemory: %v", err)
+	if _, err := st.GetLibrarySummary(ctx); err != nil {
+		t.Fatalf("GetLibrarySummary after ReleaseMemory: %v", err)
 	}
 
 	// 6. Verify TagStats query plan avoids scanning archives table (uses covering indexes).
@@ -936,5 +936,127 @@ func TestSearchAndRandomUpperBounds(t *testing.T) {
 	}
 	if len(randGrouped.Data) != MaxRandomCount || randGrouped.RecordsTotal != total-1 {
 		t.Fatalf("randGrouped len=%d total=%d, want len=%d total=%d", len(randGrouped.Data), randGrouped.RecordsTotal, MaxRandomCount, total-1)
+	}
+}
+
+func TestJobsListFailStaleAndMissingPurge(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+
+	if st.DBSizeBytes() <= 0 {
+		t.Fatalf("expected positive DBSizeBytes for file-backed store")
+	}
+
+	// Jobs lifecycle: Create, Update, FailStaleActiveJobs, ListJobs
+	j1, err := st.CreateJob(ctx, "library_scan")
+	if err != nil {
+		t.Fatalf("CreateJob 1: %v", err)
+	}
+	if err := st.UpdateJob(ctx, j1, "finished", map[string]any{"processed": 3}, ""); err != nil {
+		t.Fatalf("UpdateJob 1: %v", err)
+	}
+	j2, err := st.CreateJob(ctx, "regen_thumbs")
+	if err != nil {
+		t.Fatalf("CreateJob 2: %v", err)
+	}
+	j3, err := st.CreateJob(ctx, "reapply_path_rules")
+	if err != nil {
+		t.Fatalf("CreateJob 3: %v", err)
+	}
+	if err := st.UpdateJob(ctx, j3, "cancelled", map[string]any{"processed": 1, "total": 5}, ""); err != nil {
+		t.Fatalf("UpdateJob 3: %v", err)
+	}
+
+	staleCount, err := st.FailStaleActiveJobs(ctx, "interrupted by server restart")
+	if err != nil {
+		t.Fatalf("FailStaleActiveJobs: %v", err)
+	}
+	if staleCount != 1 {
+		t.Fatalf("staleCount = %d, want 1", staleCount)
+	}
+
+	jobs, err := st.ListJobs(ctx, 10)
+	if err != nil {
+		t.Fatalf("ListJobs: %v", err)
+	}
+	if len(jobs) != 3 {
+		t.Fatalf("ListJobs len = %d, want 3", len(jobs))
+	}
+	if jobs[0].ID != j3 || jobs[0].State != "cancelled" {
+		t.Fatalf("jobs[0] = %+v, want id=%d cancelled", jobs[0], j3)
+	}
+	if jobs[1].ID != j2 || jobs[1].State != "failed" || jobs[1].Error != "interrupted by server restart" {
+		t.Fatalf("jobs[1] = %+v, want id=%d failed with restart reason", jobs[1], j2)
+	}
+	if jobs[2].ID != j1 || jobs[2].State != "finished" || jobs[2].CreatedAt <= 0 {
+		t.Fatalf("jobs[2] = %+v, want id=%d finished with timestamps", jobs[2], j1)
+	}
+
+	// Missing archives listing and missing-only purge safety
+	ids, err := st.UpsertScannedBatch(ctx, []UpsertScanInput{
+		{RelPath: "active.cbz", Fingerprint: []byte("fp_active_0001"), FileSize: 100, FileMtimeNs: 1, Title: "Active Book", Extension: "cbz", PageCount: 10, AddedAt: 1000},
+		{RelPath: "gone1.cbz", Fingerprint: []byte("fp_gone_000001"), FileSize: 200, FileMtimeNs: 2, Title: "Gone Book 1", Extension: "cbz", PageCount: 20, AddedAt: 1001},
+		{RelPath: "gone2.cbz", Fingerprint: []byte("fp_gone_000002"), FileSize: 300, FileMtimeNs: 3, Title: "Gone Book 2", Extension: "cbz", PageCount: 30, AddedAt: 1002},
+	})
+	if err != nil {
+		t.Fatalf("seed archives: %v", err)
+	}
+	snaps, _ := st.LoadScanSnapshots(ctx)
+	var goneInternalIDs []int64
+	for _, sn := range snaps {
+		if sn.PublicID != ids[0] {
+			goneInternalIDs = append(goneInternalIDs, sn.InternalID)
+		}
+	}
+	if err := st.MarkMissing(ctx, goneInternalIDs, 2000); err != nil {
+		t.Fatalf("MarkMissing: %v", err)
+	}
+
+	sum, err := st.GetLibrarySummary(ctx)
+	if err != nil {
+		t.Fatalf("GetLibrarySummary: %v", err)
+	}
+	if sum.ActiveArchives != 1 || sum.MissingArchives != 2 {
+		t.Fatalf("summary = %+v, want active=1 missing=2", sum)
+	}
+
+	activeSet, allSet, err := st.ListPublicIDSets(ctx)
+	if err != nil {
+		t.Fatalf("ListPublicIDSets: %v", err)
+	}
+	if len(activeSet) != 1 || len(allSet) != 3 {
+		t.Fatalf("sets active=%d all=%d, want 1 and 3", len(activeSet), len(allSet))
+	}
+
+	missing, err := st.ListMissingRecords(ctx)
+	if err != nil {
+		t.Fatalf("ListMissingRecords: %v", err)
+	}
+	if len(missing) != 2 {
+		t.Fatalf("missing len = %d, want 2", len(missing))
+	}
+
+	// Attempting to purge an active ID alongside a missing ID must ONLY purge the missing ID.
+	purged, err := st.PurgeMissingByIDs(ctx, []string{ids[0], ids[1]})
+	if err != nil {
+		t.Fatalf("PurgeMissingByIDs: %v", err)
+	}
+	if len(purged) != 1 || purged[0] != ids[1] {
+		t.Fatalf("purged = %v, want [%s]", purged, ids[1])
+	}
+	if _, err := st.GetArchive(ctx, ids[0]); err != nil {
+		t.Fatalf("active archive was unexpectedly removed: %v", err)
+	}
+
+	purgedRest, err := st.PurgeAllMissing(ctx)
+	if err != nil {
+		t.Fatalf("PurgeAllMissing: %v", err)
+	}
+	if len(purgedRest) != 1 || purgedRest[0] != ids[2] {
+		t.Fatalf("purgedRest = %v, want [%s]", purgedRest, ids[2])
+	}
+	missingAfter, _ := st.ListMissingRecords(ctx)
+	if len(missingAfter) != 0 {
+		t.Fatalf("expected 0 missing after PurgeAllMissing, got %d", len(missingAfter))
 	}
 }

@@ -59,8 +59,8 @@ export function TagChipEditor({ value, onChange }: TagChipEditorProps) {
 
   // Highlight needle for TagChip: strip a leading `ns:` so the body text matches.
   const highlightNeedle = useMemo(() => {
-    const m = token.match(/^([a-z_][\w-]*):(.*)$/);
-    return m && m[2] ? m[2] : token;
+    const parsed = parseSingleTagInput(token);
+    return parsed.namespace ? parsed.text : token;
   }, [token]);
 
   useOutsideClick(
@@ -153,10 +153,10 @@ export function TagChipEditor({ value, onChange }: TagChipEditorProps) {
     const raw = editValue.trim();
     setEditingIndex(null);
     if (!current || !raw) return;
-    const m = raw.match(/^([a-zA-Z_][\w-]*):\s*(.+)$/);
-    const next: TagDraft = m
-      ? { namespace: m[1].toLowerCase(), text: m[2].trim() }
-      : { namespace: current.namespace, text: raw };
+    const parsed = parseSingleTagInput(raw);
+    const next: TagDraft = parsed.namespace
+      ? parsed
+      : { namespace: current.namespace, text: parsed.text };
     if (!next.text) return;
     const nextKey = normalizeTagKey(next.namespace, next.text);
     if (value.some((t, i) => i !== editingIndex && normalizeTagKey(t.namespace, t.text) === nextKey)) {

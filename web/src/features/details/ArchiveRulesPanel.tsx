@@ -3,16 +3,18 @@ import { LoaderCircle, Sparkles } from 'lucide-react';
 import { api } from '@/api/client';
 import type { Archive, MetadataExtractPreview } from '@/api/types';
 import { useI18n } from '@/i18n';
-import { useJobs } from '@/stores/jobs';
+import { mergeUniqueTags, parseTagsString, serializeTags } from '@/lib/tags';
+import { useUpdateArchiveMutation } from '@/queries/mutations';
+import { useJobActions } from '@/stores/jobs';
 
-interface ArchivePluginPanelProps {
+interface ArchiveRulesPanelProps {
   archive: Archive;
-  onApplied: () => Promise<void>;
 }
 
-export function ArchivePluginPanel({ archive, onApplied }: ArchivePluginPanelProps) {
-  const { notify } = useJobs();
+export function ArchiveRulesPanel({ archive }: ArchiveRulesPanelProps) {
+  const { notify } = useJobActions();
   const { t, translateError } = useI18n();
+  const updateArchive = useUpdateArchiveMutation();
   const [loading, setLoading] = useState(false);
   const [preview, setPreview] = useState<MetadataExtractPreview | null>(null);
 
@@ -33,28 +35,24 @@ export function ArchivePluginPanel({ archive, onApplied }: ArchivePluginPanelPro
     }
   };
 
-  const handleApplyPreview = async () => {
+  const handleApplyPreview = () => {
     if (!preview) return;
-    const mergedTags = [archive.tagsRaw, preview.tagsRaw]
-      .filter(Boolean)
-      .join(', ')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const uniqueTags = Array.from(new Set(mergedTags)).join(', ');
-
-    try {
-      await api.updateArchive(archive.id, {
-        title: preview.title || archive.title,
-        tags: uniqueTags,
-        summary: archive.summary,
-      });
-      await onApplied();
-      setPreview(null);
-      notify(t('pluginPanel.applied'), 'success');
-    } catch (err) {
-      notify(translateError(err, 'pluginPanel.applyFailed'), 'error');
-    }
+    const uniqueTags = serializeTags(
+      mergeUniqueTags(parseTagsString(archive.tagsRaw), parseTagsString(preview.tagsRaw))
+    );
+    updateArchive.mutate(
+      {
+        id: archive.id,
+        body: {
+          title: preview.title || archive.title,
+          tags: uniqueTags,
+          summary: archive.summary,
+        },
+        successKey: 'pluginPanel.applied',
+        errorKey: 'pluginPanel.applyFailed',
+      },
+      { onSuccess: () => setPreview(null) }
+    );
   };
 
   return (
@@ -86,8 +84,9 @@ export function ArchivePluginPanel({ archive, onApplied }: ArchivePluginPanelPro
           <div className="flex gap-2 pt-1">
             <button
               type="button"
-              onClick={() => void handleApplyPreview()}
-              className="rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-bold text-white"
+              disabled={updateArchive.isPending}
+              onClick={handleApplyPreview}
+              className="rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
             >
               {t('pluginPanel.applyButton')}
             </button>

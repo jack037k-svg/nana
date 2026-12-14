@@ -30,10 +30,10 @@ func (s *Store) CreateJob(ctx context.Context, task string) (int64, error) {
 		}
 		_, _ = tx.ExecContext(ctx, `
 			DELETE FROM jobs
-			WHERE state IN ('finished', 'failed')
+			WHERE state IN ('finished', 'failed', 'cancelled')
 			  AND id NOT IN (
 				SELECT id FROM jobs
-				WHERE state IN ('finished', 'failed')
+				WHERE state IN ('finished', 'failed', 'cancelled')
 				ORDER BY id DESC
 				LIMIT ?
 			  )
@@ -59,24 +59,83 @@ func (s *Store) UpdateJob(ctx context.Context, jobID int64, state string, notes 
 	})
 }
 
-// GetJob returns a job's status in the format expected by GET /api/minion/{jobid}.
+// FailStaleActiveJobs marks any jobs left in active/inactive state from a prior process as failed.
+func (s *Store) FailStaleActiveJobs(ctx context.Context, reason string) (int64, error) {
+	if reason == "" {
+		reason = "interrupted by server restart"
+	}
+	var affected int64
+	err := s.withWriteTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `
+			UPDATE jobs
+			SET state = 'failed', error = ?, updated_at = ?
+			WHERE state IN ('active', 'inactive')
+		`, reason, time.Now().Unix())
+		if err != nil {
+			return err
+		}
+		affected, _ = res.RowsAffected()
+		return nil
+	})
+	return affected, err
+}
+
+func decodeJobNotes(notesRaw string) map[string]any {
+	if notesRaw == "" || notesRaw == "{}" {
+		return nil
+	}
+	var notes map[string]any
+	if json.Unmarshal([]byte(notesRaw), &notes) == nil {
+		return notes
+	}
+	return nil
+}
+
+// GetJob returns a job's status in the format expected by GET /api/jobs/{jobid}.
 func (s *Store) GetJob(ctx context.Context, jobID int64) (model.JobStatus, error) {
 	var st model.JobStatus
 	var notesRaw string
 	err := s.reader.QueryRowContext(ctx, `
-		SELECT task, state, notes_json, error FROM jobs WHERE id = ?
-	`, jobID).Scan(&st.Task, &st.State, &notesRaw, &st.Error)
+		SELECT id, task, state, notes_json, error, created_at, updated_at FROM jobs WHERE id = ?
+	`, jobID).Scan(&st.ID, &st.Task, &st.State, &notesRaw, &st.Error, &st.CreatedAt, &st.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.JobStatus{}, ErrNotFound
 	}
 	if err != nil {
 		return model.JobStatus{}, err
 	}
-	if notesRaw != "" && notesRaw != "{}" {
-		var notes map[string]any
-		if json.Unmarshal([]byte(notesRaw), &notes) == nil {
-			st.Notes = notes
-		}
-	}
+	st.Notes = decodeJobNotes(notesRaw)
 	return st, nil
+}
+
+// ListJobs returns recent jobs ordered newest first.
+func (s *Store) ListJobs(ctx context.Context, limit int) ([]model.JobStatus, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > maxRetainedFinishedJobs {
+		limit = maxRetainedFinishedJobs
+	}
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT id, task, state, notes_json, error, created_at, updated_at
+		FROM jobs
+		ORDER BY id DESC
+		LIMIT ?
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]model.JobStatus, 0, limit)
+	for rows.Next() {
+		var st model.JobStatus
+		var notesRaw string
+		if err := rows.Scan(&st.ID, &st.Task, &st.State, &notesRaw, &st.Error, &st.CreatedAt, &st.UpdatedAt); err != nil {
+			return nil, err
+		}
+		st.Notes = decodeJobNotes(notesRaw)
+		out = append(out, st)
+	}
+	return out, rows.Err()
 }

@@ -43,22 +43,47 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
+	if errors.Is(err, store.ErrInvalidInput) {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	writeError(w, http.StatusInternalServerError, err.Error())
+}
+
+// matchesETag checks RFC 9110 If-None-Match header values (supports "*", weak tags, and comma lists).
+func matchesETag(headerVal, quotedETag string) bool {
+	if headerVal == "" || quotedETag == "" {
+		return false
+	}
+	target := strings.TrimPrefix(quotedETag, "W/")
+	for _, part := range strings.Split(headerVal, ",") {
+		cand := strings.TrimSpace(part)
+		if cand == "*" {
+			return true
+		}
+		if strings.TrimPrefix(cand, "W/") == target {
+			return true
+		}
+	}
+	return false
+}
+
+func parseBoolString(raw string, fallback bool) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
 }
 
 func queryBool(r *http.Request, key string, fallback bool) bool {
 	if !r.URL.Query().Has(key) {
 		return fallback
 	}
-	v := strings.ToLower(strings.TrimSpace(r.URL.Query().Get(key)))
-	switch v {
-	case "1", "true", "yes":
-		return true
-	case "0", "false", "no":
-		return false
-	default:
-		return fallback
-	}
+	return parseBoolString(r.URL.Query().Get(key), fallback)
 }
 
 func queryInt(r *http.Request, key string, fallback int) int {
@@ -89,7 +114,7 @@ func serveThumbFile(w http.ResponseWriter, r *http.Request, filePath, etag, cach
 
 	if etag != "" {
 		quoted := `"` + etag + `"`
-		if r.Header.Get("If-None-Match") == quoted {
+		if matchesETag(r.Header.Get("If-None-Match"), quoted) {
 			w.Header().Set("ETag", quoted)
 			w.Header().Set("Cache-Control", cacheControl)
 			w.WriteHeader(http.StatusNotModified)

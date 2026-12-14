@@ -1,10 +1,11 @@
 import { useLocation } from 'react-router';
-import { CircleCheck, CircleAlert, Info, LoaderCircle, X } from 'lucide-react';
+import { CircleAlert, CircleCheck, Info, X } from 'lucide-react';
+import { JobProgressCard } from '@/components/JobProgressCard';
 import { useI18n } from '@/i18n';
 import { useJobs } from '@/stores/jobs';
 
 export function ToastHost() {
-  const { toasts, jobs, dismissToast } = useJobs();
+  const { toasts, jobs, cancellingIds, dismissToast, cancelJob } = useJobs();
   const { t } = useI18n();
   const { pathname } = useLocation();
   const isReaderRoute = pathname.startsWith('/read/');
@@ -18,14 +19,13 @@ export function ToastHost() {
       }`}
     >
       {jobs.map((job) => (
-        <div
-          key={job.jobId}
-          className="pointer-events-auto flex items-center gap-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm shadow-lg"
-        >
-          <LoaderCircle className="h-4 w-4 animate-spin text-[var(--accent)]" />
-          <span className="font-medium">{t(job.labelKey)}</span>
-          <span className="text-xs text-[var(--fg-muted)]">#{job.jobId}</span>
-        </div>
+        <JobProgressCard
+          key={job.id}
+          job={job}
+          cancelling={cancellingIds.has(job.id)}
+          onCancel={(id) => void cancelJob(id)}
+          variant="toast"
+        />
       ))}
 
       {toasts.map((toast) => (
