@@ -1,0 +1,53 @@
+import { useEffect, useRef, useState } from 'react';
+import { BookOpen } from 'lucide-react';
+import { api } from '@/api/client';
+
+interface ArchiveThumbnailProps {
+  id: string;
+  title: string;
+  isTankoubon?: boolean;
+  page?: number;
+  bust?: number;
+  className?: string;
+}
+
+export function ArchiveThumbnail({ id, title, isTankoubon, page, bust, className = '' }: ArchiveThumbnailProps) {
+  const src = api.thumbnailUrl(id, { isTankoubon, page, bust });
+  const imgRef = useRef<HTMLImageElement>(null);
+  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoaded(true);
+    } else {
+      setLoaded(false);
+    }
+  }, [src]);
+
+  if (failed) {
+    return (
+      <div className={`flex items-center justify-center bg-[var(--surface-2)] text-[var(--fg-muted)] ${className}`}>
+        <BookOpen className="h-8 w-8 opacity-40" />
+      </div>
+    );
+  }
+
+  return (
+    <div className={`relative overflow-hidden bg-[var(--surface-2)] ${className}`}>
+      {!loaded && <div className="absolute inset-0 animate-pulse bg-[var(--surface-2)]" />}
+      <img
+        ref={imgRef}
+        src={src}
+        alt={title}
+        loading="lazy"
+        decoding="async"
+        onLoad={() => setLoaded(true)}
+        onError={() => setFailed(true)}
+        className={`h-full w-full object-cover transition-opacity duration-200 ${loaded ? 'opacity-100' : 'opacity-0'}`}
+      />
+    </div>
+  );
+}

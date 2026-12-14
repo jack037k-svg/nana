@@ -1,0 +1,122 @@
+{
+  "stripBracketsFromTitle": false,
+  "pathSegments": [
+    {
+      "index": 0,
+      "namespace": "category",
+      "ignore": ["unsorted", "inbox", "raw"]
+    }
+  ],
+  "regexRules": [
+    {
+      "name": "trailing-page-count",
+      "target": "title",
+      "pattern": "\\s*\\[\\d+[Pp]\\]\\s*$",
+      "noTag": true,
+      "stripFromTitle": true
+    },
+    {
+      "name": "leading-event",
+      "target": "title",
+      "pattern": "^\\(([^()]+)\\)(?:\\s+|$)",
+      "namespace": "event",
+      "stripFromTitle": true
+    },
+    {
+      "name": "group-and-artist",
+      "target": "title",
+      "pattern": "^\\[([^\\[\\]()]+?)\\s*\\(([^()]+?)\\)\\](?:\\s+|$)",
+      "groups": {
+        "1": "group",
+        "2": "artist"
+      },
+      "stripFromTitle": true
+    },
+    {
+      "name": "leading-artist-bracket",
+      "target": "title",
+      "pattern": "^\\[([^\\[\\]()]+?)\\](?:\\s+|$)",
+      "namespace": "artist",
+      "onlyIfMissing": ["artist", "group"],
+      "stripFromTitle": true
+    },
+    {
+      "name": "leading-date",
+      "target": "title",
+      "pattern": "^(\\d{4}-\\d{2}(?:-\\d{2})?)(?:\\s+|$)",
+      "namespace": "date",
+      "stripFromTitle": true,
+      "keepTitleIf": "(?i)^((part|vol\\.?|volume|ch\\.?|chapter|ep\\.?|episode|no\\.?|#)\\s*\\d+|\\d+|\\(\\d+\\))$"
+    },
+    {
+      "name": "folder-artist-fallback",
+      "target": "relpath",
+      "pattern": "^[^/]+/([^/]+)/",
+      "namespace": "artist",
+      "onlyIfMissing": ["artist"]
+    }
+  ],
+  "defaultTags": [],
+  "testCases": [
+    {
+      "path": "doujinshi/(C108) [Atelier Minazuki (Aoi Minazuki)] Watercolor.cbz",
+      "title": "Watercolor",
+      "tags": ["category:doujinshi", "event:C108", "group:Atelier Minazuki", "artist:Aoi Minazuki"]
+    },
+    {
+      "path": "comics/Studio 42/Sunrise [120P].cbz",
+      "title": "Sunrise",
+      "tags": ["category:comics", "artist:Studio 42"]
+    },
+    {
+      "path": "comics/Studio 42/Harbor (Summer) [240P].cbz",
+      "title": "Harbor (Summer)",
+      "tags": ["category:comics", "artist:Studio 42"]
+    },
+    {
+      "path": "comics/Studio 42/2025-11 Blue Horizon.cbz",
+      "title": "Blue Horizon",
+      "tags": ["category:comics", "artist:Studio 42", "date:2025-11"]
+    },
+    {
+      "path": "comics/Studio 42/2025-12-26 Blue Horizon.cbz",
+      "title": "Blue Horizon",
+      "tags": ["category:comics", "artist:Studio 42", "date:2025-12-26"]
+    },
+    {
+      "path": "comics/Author One/2024-04-18.cbz",
+      "title": "2024-04-18",
+      "tags": ["category:comics", "artist:Author One", "date:2024-04-18"]
+    },
+    {
+      "path": "comics/Author One/2024-10 Part 10.cbz",
+      "title": "2024-10 Part 10",
+      "tags": ["category:comics", "artist:Author One", "date:2024-10"]
+    },
+    {
+      "path": "comics/Author One/2025-01-07.cbz",
+      "title": "2025-01-07",
+      "tags": ["category:comics", "artist:Author One", "date:2025-01-07"]
+    },
+    {
+      "path": "comics/Author One/2025-06 Morning Light.cbz",
+      "title": "Morning Light",
+      "tags": ["category:comics", "artist:Author One", "date:2025-06"]
+    },
+    {
+      "path": "comics/Author One/Winter Garden [160P].cbz",
+      "title": "Winter Garden",
+      "tags": ["category:comics", "artist:Author One"]
+    },
+    {
+      "path": "artbooks/[CreatorA] 2025-10 Skyline.cbz",
+      "title": "Skyline",
+      "tags": ["category:artbooks", "artist:CreatorA", "date:2025-10"]
+    },
+    {
+      "path": "artbooks/[CreatorB] Open Field.cbz",
+      "title": "Open Field",
+      "tags": ["category:artbooks", "artist:CreatorB"]
+    }
+  ]
+}

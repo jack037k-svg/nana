@@ -1,0 +1,131 @@
+import { describe, expect, it } from 'vitest';
+import {
+  filterTagStatCandidates,
+  findDuplicateDateDays,
+  formatDateTagValue,
+  formatTagDisplayText,
+  groupTagStatsByNamespace,
+  normalizeTagKey,
+  parseSingleTagInput,
+  parseTagsString,
+  serializeTags,
+  toTagDrafts,
+} from './tags';
+
+describe('date_added tag formatting', () => {
+  it('converts unix seconds and milliseconds to YYYY/MM/DD and preserves non-timestamps', () => {
+    const sec = 1736467200;
+    const expectedDate = new Date(sec * 1000);
+    const y = expectedDate.getFullYear();
+    const m = String(expectedDate.getMonth() + 1).padStart(2, '0');
+    const d = String(expectedDate.getDate()).padStart(2, '0');
+    const hh = String(expectedDate.getHours()).padStart(2, '0');
+    const mm = String(expectedDate.getMinutes()).padStart(2, '0');
+
+    expect(formatDateTagValue(String(sec))).toBe(`${y}/${m}/${d}`);
+    expect(formatDateTagValue(String(sec), true)).toBe(`${y}/${m}/${d} ${hh}:${mm}`);
+    expect(formatDateTagValue(String(sec * 1000))).toBe(`${y}/${m}/${d}`);
+
+    expect(formatDateTagValue('sakurai')).toBe('sakurai');
+    expect(formatDateTagValue('12345')).toBe('12345');
+  });
+
+  it('adds time only for duplicate date_added days and leaves other namespaces untouched', () => {
+    const base = new Date(2025, 0, 10, 9, 0, 0).getTime() / 1000;
+    const sameDay = new Date(2025, 0, 10, 15, 30, 0).getTime() / 1000;
+    const otherDay = new Date(2025, 0, 11, 10, 0, 0).getTime() / 1000;
+
+    const dupes = findDuplicateDateDays([
+      { text: String(base) },
+      { text: String(sameDay) },
+      { text: String(otherDay) },
+    ]);
+
+    expect(dupes.has('2025/01/10')).toBe(true);
+    expect(dupes.has('2025/01/11')).toBe(false);
+
+    expect(formatTagDisplayText('date_added', String(base), dupes)).toBe('2025/01/10 09:00');
+    expect(formatTagDisplayText('date_added', String(sameDay), dupes)).toBe('2025/01/10 15:30');
+    expect(formatTagDisplayText('date_added', String(otherDay), dupes)).toBe('2025/01/11');
+    expect(formatTagDisplayText('artist', String(base), dupes)).toBe(String(base));
+  });
+
+  it('sorts date_added group newest-first by timestamp', () => {
+    const groups = groupTagStatsByNamespace([
+      { namespace: 'date_added', text: '1736467200', weight: 1 },
+      { namespace: 'date_added', text: '1796800000', weight: 1 },
+      { namespace: 'date_added', text: '1741564800', weight: 3 },
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].tags.map((t) => t.text)).toEqual(['1796800000', '1741564800', '1736467200']);
+  });
+});
+
+describe('tag draft parsing/serialization', () => {
+  it('parses comma-separated tags preserving order, namespaces, and spaces in text', () => {
+    expect(
+      parseTagsString('artist:黒田ケンジ, group:満腹亭, slice of life ,date_added:1744000000')
+    ).toEqual([
+      { namespace: 'artist', text: '黒田ケンジ' },
+      { namespace: 'group', text: '満腹亭' },
+      { namespace: '', text: 'slice of life' },
+      { namespace: 'date_added', text: '1744000000' },
+    ]);
+  });
+
+  it('round-trips through serializeTags without reordering', () => {
+    const raw = 'gourmet,artist:黒田ケンジ,date_added:1744000000';
+    expect(serializeTags(parseTagsString(raw))).toBe(raw);
+  });
+
+  it('drops empty segments and treats non-namespace colons as plain text', () => {
+    expect(parseTagsString(' ,12:30,, artist: ')).toEqual([
+      { namespace: '', text: '12:30' },
+      { namespace: '', text: 'artist:' },
+    ]);
+  });
+
+  it('parses a single typed tag with optional namespace prefix', () => {
+    expect(parseSingleTagInput('Artist: 山田花子 ')).toEqual({ namespace: 'artist', text: '山田花子' });
+    expect(parseSingleTagInput('グルメ')).toEqual({ namespace: '', text: 'グルメ' });
+  });
+
+  it('converts structured archive tags to drafts and normalizes keys', () => {
+    expect(
+      toTagDrafts([
+        { namespace: 'artist', text: 'X' },
+        { namespace: '', text: 'plain' },
+      ])
+    ).toEqual([
+      { namespace: 'artist', text: 'X' },
+      { namespace: '', text: 'plain' },
+    ]);
+    expect(normalizeTagKey('Artist ', ' Foo ')).toBe('artist:foo');
+  });
+});
+
+describe('filterTagStatCandidates', () => {
+  const stats = [
+    { namespace: 'series', text: '週末グルメ紀行', weight: 73 },
+    { namespace: null, text: 'グルメ', weight: 301 },
+    { namespace: 'artist', text: '黒田ケンジ', weight: 128 },
+    { namespace: 'series', text: '週末グルメ紀行 京都編', weight: 12 },
+  ];
+
+  it('matches by substring and sorts by weight desc', () => {
+    const result = filterTagStatCandidates(stats, 'グルメ');
+    expect(result.map((t) => t.text)).toEqual(['グルメ', '週末グルメ紀行', '週末グルメ紀行 京都編']);
+  });
+
+  it('matches namespace-prefixed tokens and respects the limit', () => {
+    expect(filterTagStatCandidates(stats, 'series:週末').map((t) => t.text)).toEqual([
+      '週末グルメ紀行',
+      '週末グルメ紀行 京都編',
+    ]);
+    expect(filterTagStatCandidates(stats, 'グルメ', 2)).toHaveLength(2);
+  });
+
+  it('returns nothing for an empty token', () => {
+    expect(filterTagStatCandidates(stats, '  ')).toEqual([]);
+  });
+});

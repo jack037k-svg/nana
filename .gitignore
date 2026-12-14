@@ -1,0 +1,53 @@
+# Local debug & reference directories
+/debug/
+/ref/
+AGENTS.md
+
+# Local Docker Compose & runtime data (from compose.example.yml)
+/compose.yml
+/compose.override.yml
+/content/
+/data/
+/thumb/
+/database/
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Go binaries, tests & workspace
+/nana
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+go.work
+go.work.sum
+
+# Frontend dependencies, build outputs & caches
+node_modules/
+/internal/web/dist/
+/web/dist/
+.vite/
+.vitest/
+*.tsbuildinfo
+coverage/
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Editors & OS
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

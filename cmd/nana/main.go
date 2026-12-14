@@ -1,0 +1,403 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"nana/internal/api"
+	"nana/internal/archive"
+	"nana/internal/config"
+	"nana/internal/httpgzip"
+	"nana/internal/metadata"
+	"nana/internal/migrate"
+	"nana/internal/model"
+	"nana/internal/scanner"
+	"nana/internal/store"
+	"nana/internal/thumb"
+	"nana/internal/web"
+)
+
+func main() {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	cfg := config.Load()
+
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "import-lrr":
+			if err := runImportLRR(os.Args[2:], cfg, logger); err != nil {
+				logger.Error("import-lrr failed", "error", err)
+				os.Exit(1)
+			}
+			return
+		case "test-rules":
+			if err := runTestRules(os.Args[2:], cfg); err != nil {
+				fmt.Fprintf(os.Stderr, "test-rules failed: %v\n", err)
+				os.Exit(1)
+			}
+			return
+		case "serve":
+			// Explicit serve subcommand.
+		case "-h", "--help", "help":
+			printUsage()
+			return
+		}
+	}
+
+	if err := runServe(cfg, logger); err != nil {
+		logger.Error("server exited with error", "error", err)
+		os.Exit(1)
+	}
+}
+
+func printUsage() {
+	fmt.Println(`nana - Standalone Go + SQLite Comic Reader
+
+Usage:
+  nana [serve]
+  nana import-lrr --backup <backup.json> [--content <dir>] [--data <dir>] [--db <path>] [--rules <path>]
+  nana test-rules [--rules <path>] [--path <relpath>] [--content <dir>] [--limit <n>]
+
+Environment variables:
+  PORT                  HTTP port (default: 8080)
+  NANA_CONTENT_DIR      Manga CBZ directory (default: /content)
+  NANA_DATA_DIR         SQLite DB & thumbnails directory (default: /data)
+  NANA_DB_PATH          SQLite DB file path (default: <NANA_DATA_DIR>/nana.db)
+  NANA_THUMB_DIR        Thumbnail cache directory (default: <NANA_DATA_DIR>/thumbs)
+  NANA_RULES_PATH       Optional JSON path-metadata rules file
+  NANA_SCAN_INTERVAL    Periodic differential scan interval, e.g. 10m or 0 (default: 10m)
+  NANA_WATCH_FS         Enable fsnotify realtime watch (default: true)
+  NANA_THUMB_WORKERS    Concurrent thumbnail/scan workers (default: min(GOMAXPROCS, 4))
+  NANA_PAGE_CACHE_MB    Max disk MB for on-demand page thumbnails (default: 512)
+  NANA_SQLITE_MAX_MEM_MB Per-connection SQLite memory cap in MB (default: 32)`)
+}
+
+type runtimeDeps struct {
+	store     *store.Store
+	pool      *archive.Pool
+	thumbs    *thumb.Manager
+	extractor *metadata.Extractor
+	scanner   *scanner.Scanner
+}
+
+func initRuntime(cfg config.Config, logger *slog.Logger) (*runtimeDeps, error) {
+	st, err := store.Open(store.Options{
+		DBPath:          cfg.DBPath,
+		MaxMemoryMB:     cfg.SQLiteMaxMemMB,
+		ReaderConns:     cfg.SQLiteReaders,
+		ArchivesPerPage: cfg.ArchivesPerPage,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open store: %w", err)
+	}
+
+	pool := archive.NewPool(cfg.ZipCacheEntries, 5*time.Minute)
+	tm, err := thumb.NewManager(cfg.ThumbDir, cfg.ThumbWorkers, cfg.PageCacheMaxMB, pool)
+	if err != nil {
+		pool.Close()
+		_ = st.Close()
+		return nil, fmt.Errorf("init thumbnail manager: %w", err)
+	}
+
+	ext, err := metadata.LoadFromFile(cfg.RulesPath)
+	if err != nil {
+		pool.Close()
+		_ = st.Close()
+		return nil, fmt.Errorf("load metadata rules: %w", err)
+	}
+
+	sc := scanner.New(scanner.Options{
+		ContentDir:   cfg.ContentDir,
+		Store:        st,
+		Pool:         pool,
+		Thumbs:       tm,
+		Extractor:    ext,
+		Logger:       logger,
+		WatchFS:      cfg.WatchFS,
+		ScanInterval: cfg.ScanInterval,
+		Workers:      cfg.ThumbWorkers,
+	})
+
+	return &runtimeDeps{
+		store:     st,
+		pool:      pool,
+		thumbs:    tm,
+		extractor: ext,
+		scanner:   sc,
+	}, nil
+}
+
+func (d *runtimeDeps) close() {
+	if d.thumbs != nil {
+		d.thumbs.Close()
+	}
+	d.pool.Close()
+	_ = d.store.Close()
+}
+
+func runImportLRR(args []string, cfg config.Config, logger *slog.Logger) error {
+	fs := flag.NewFlagSet("import-lrr", flag.ContinueOnError)
+	backupPath := fs.String("backup", "", "Path to LANraragi backup.json (required)")
+	contentDir := fs.String("content", cfg.ContentDir, "Manga content directory")
+	dataDir := fs.String("data", cfg.DataDir, "nana data directory")
+	dbPath := fs.String("db", "", "SQLite DB file path (default: <data>/nana.db)")
+	rulesPath := fs.String("rules", cfg.RulesPath, "Optional JSON path-metadata rules file")
+
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *backupPath == "" {
+		return errors.New("--backup <backup.json> is required")
+	}
+	cfg.ContentDir = *contentDir
+	cfg.DataDir = *dataDir
+	if *dbPath != "" {
+		cfg.DBPath = *dbPath
+	} else {
+		cfg.DBPath = filepath.Join(cfg.DataDir, "nana.db")
+	}
+	cfg.ThumbDir = filepath.Join(cfg.DataDir, "thumbs")
+	cfg.RulesPath = *rulesPath
+	cfg.WatchFS = false
+	cfg.ScanInterval = 0
+
+	deps, err := initRuntime(cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer deps.close()
+
+	start := time.Now()
+	logger.Info("starting LANraragi backup import", "backup", *backupPath, "contentDir", cfg.ContentDir, "db", cfg.DBPath)
+	report, err := migrate.ImportLRRBackup(context.Background(), *backupPath, deps.store, deps.scanner)
+	if err != nil {
+		return err
+	}
+	logger.Info("import completed",
+		"duration", time.Since(start).Round(time.Millisecond),
+		"scannedFiles", report.ScannedFiles,
+		"archivesMatched", report.ArchivesMatched,
+		"archivesUnmatched", report.ArchivesUnmatched,
+		"categoriesImported", report.CategoriesImported,
+		"tankoubonsImported", report.TankoubonsImported,
+	)
+	return nil
+}
+
+type multiStringFlag []string
+
+func (m *multiStringFlag) String() string {
+	return strings.Join(*m, ", ")
+}
+
+func (m *multiStringFlag) Set(v string) error {
+	*m = append(*m, v)
+	return nil
+}
+
+func runTestRules(args []string, cfg config.Config) error {
+	flags := flag.NewFlagSet("test-rules", flag.ContinueOnError)
+	rulesPath := flags.String("rules", cfg.RulesPath, "Path to rules.json (empty uses built-in defaults)")
+	contentDir := flags.String("content", "", "Optional content directory to dry-run against real archive files")
+	limit := flags.Int("limit", 0, "Max number of files to print when using --content (0 = unlimited)")
+	var samplePaths multiStringFlag
+	flags.Var(&samplePaths, "path", "Relative path to dry-run (repeatable)")
+
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	samplePaths = append(samplePaths, flags.Args()...)
+
+	rulesCfg, err := metadata.LoadConfigFromFile(*rulesPath)
+	if err != nil {
+		return err
+	}
+	ext, err := metadata.NewExtractor(rulesCfg)
+	if err != nil {
+		return err
+	}
+
+	sourceLabel := *rulesPath
+	if strings.TrimSpace(sourceLabel) == "" {
+		sourceLabel = "<built-in defaults>"
+	}
+	fmt.Printf("Validated rules: %s\n", sourceLabel)
+
+	dryRunMode := len(samplePaths) > 0 || strings.TrimSpace(*contentDir) != ""
+	if dryRunMode {
+		for _, p := range samplePaths {
+			res := ext.Extract(p)
+			fmt.Printf("PATH:  %s\n  TITLE: %s\n  TAGS:  %s\n", p, res.Title, formatTagsOrNone(res.Tags))
+		}
+		if dir := strings.TrimSpace(*contentDir); dir != "" {
+			count := 0
+			walkErr := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				if d.IsDir() {
+					if p != dir && strings.HasPrefix(d.Name(), ".") {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if !archive.IsSupportedArchiveExt(d.Name()) {
+					return nil
+				}
+				relOS, err := filepath.Rel(dir, p)
+				if err != nil {
+					return err
+				}
+				rel := filepath.ToSlash(relOS)
+				res := ext.Extract(rel)
+				fmt.Printf("PATH:  %s\n  TITLE: %s\n  TAGS:  %s\n", rel, res.Title, formatTagsOrNone(res.Tags))
+				count++
+				if *limit > 0 && count >= *limit {
+					return filepath.SkipAll
+				}
+				return nil
+			})
+			if walkErr != nil {
+				return fmt.Errorf("walk content dir %q: %w", dir, walkErr)
+			}
+			fmt.Printf("Dry-run checked %d archive(s) in %s\n", count, dir)
+		}
+		return nil
+	}
+
+	if len(rulesCfg.TestCases) == 0 {
+		fmt.Println("OK: 0 embedded testCases (use --path or --content for dry-run)")
+		return nil
+	}
+
+	results := ext.RunTestCases(rulesCfg.TestCases)
+	failed := 0
+	for _, r := range results {
+		if r.Passed {
+			fmt.Printf("[PASS] #%d %s -> title=%q tags=[%s]\n", r.Index+1, r.Path, r.GotTitle, strings.Join(r.GotTags, ", "))
+			continue
+		}
+		failed++
+		fmt.Printf("[FAIL] #%d %s\n", r.Index+1, r.Path)
+		if r.TitleError {
+			fmt.Printf("  title: got %q, want %q\n", r.GotTitle, r.WantTitle)
+		}
+		if len(r.MissingTags) > 0 {
+			fmt.Printf("  missing tags: %s\n", strings.Join(r.MissingTags, ", "))
+		}
+		if len(r.ExtraTags) > 0 {
+			fmt.Printf("  extra tags:   %s\n", strings.Join(r.ExtraTags, ", "))
+		}
+	}
+	passed := len(results) - failed
+	fmt.Printf("Summary: %d/%d passed\n", passed, len(results))
+	if failed > 0 {
+		return fmt.Errorf("%d test case(s) failed", failed)
+	}
+	return nil
+}
+
+func formatTagsOrNone(tags []model.Tag) string {
+	if len(tags) == 0 {
+		return "(none)"
+	}
+	return model.FormatTagsRaw(tags)
+}
+
+func runServe(cfg config.Config, logger *slog.Logger) error {
+	deps, err := initRuntime(cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer deps.close()
+
+	spaHandler, err := web.NewHandler(cfg.StaticDir)
+	if err != nil {
+		return fmt.Errorf("init web handler: %w", err)
+	}
+
+	apiServer := api.NewServer(deps.store, deps.pool, deps.thumbs, deps.scanner)
+	mux := http.NewServeMux()
+	apiServer.Register(mux)
+	mux.Handle("/", spaHandler)
+
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	defer bgCancel()
+	deps.scanner.StartBackground(bgCtx)
+
+	// Periodically evict idle CBZ ZIP handles so FDs and central directories are freed promptly.
+	go func() {
+		ticker := time.NewTicker(1 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-bgCtx.Done():
+				return
+			case <-ticker.C:
+				deps.pool.EvictIdle()
+			}
+		}
+	}()
+
+	srv := &http.Server{
+		Addr:              ":" + cfg.Port,
+		Handler:           withSecurityHeaders(httpgzip.Handler(mux)),
+		ReadHeaderTimeout: 15 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Info("nana standalone server starting",
+			"port", cfg.Port,
+			"contentDir", cfg.ContentDir,
+			"dbPath", cfg.DBPath,
+			"watchFS", cfg.WatchFS,
+			"scanInterval", cfg.ScanInterval.String(),
+			"workers", cfg.ThumbWorkers,
+		)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+
+	select {
+	case err := <-errCh:
+		bgCancel()
+		deps.scanner.Close()
+		return err
+	case <-stop:
+		logger.Info("shutting down nana server")
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	shutdownErr := srv.Shutdown(shutdownCtx)
+	// Stop all background scanner jobs before closing the pool and SQLite store.
+	bgCancel()
+	deps.scanner.Close()
+	if shutdownErr != nil {
+		return fmt.Errorf("graceful shutdown: %w", shutdownErr)
+	}
+	return nil
+}
+
+func withSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		next.ServeHTTP(w, r)
+	})
+}

@@ -1,0 +1,175 @@
+package web
+
+import (
+	"bytes"
+	"compress/gzip"
+	"embed"
+	"io/fs"
+	"net/http"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+	"sync"
+
+	"nana/internal/httpgzip"
+)
+
+//go:embed all:dist
+var embeddedFS embed.FS
+
+// compressedContentTypes maps target extensions to the Content-Type served
+// for their pre-compressed representation. The mapping is explicit so it does
+// not depend on the host MIME database.
+var compressedContentTypes = map[string]string{
+	".js":          "text/javascript; charset=utf-8",
+	".css":         "text/css; charset=utf-8",
+	".html":        "text/html; charset=utf-8",
+	".svg":         "image/svg+xml",
+	".webmanifest": "application/manifest+json",
+}
+
+type handler struct {
+	root       fs.FS
+	fileServer http.Handler
+	embedded   bool
+
+	mu         sync.Mutex
+	compressed map[string][]byte
+}
+
+// NewHandler serves the compiled SPA bundle with HTML5 history fallback to index.html.
+// When staticDir is non-empty, files are served directly from disk instead of the embedded FS.
+func NewHandler(staticDir string) (http.Handler, error) {
+	var root fs.FS
+	if staticDir != "" {
+		root = os.DirFS(staticDir)
+	} else {
+		sub, err := fs.Sub(embeddedFS, "dist")
+		if err != nil {
+			return nil, err
+		}
+		root = sub
+	}
+	return newHandler(root, staticDir == ""), nil
+}
+
+func newHandler(root fs.FS, embedded bool) http.Handler {
+	return &handler{
+		root:       root,
+		fileServer: http.FileServer(http.FS(root)),
+		embedded:   embedded,
+		compressed: make(map[string][]byte),
+	}
+}
+
+func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		http.NotFound(w, r)
+		return
+	}
+
+	cleanPath := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+	if cleanPath == "" || cleanPath == "." {
+		cleanPath = "index.html"
+	}
+
+	if info, err := fs.Stat(h.root, cleanPath); err == nil && !info.IsDir() {
+		if strings.HasPrefix(cleanPath, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else if cleanPath == "index.html" || cleanPath == "manifest.webmanifest" {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		if _, isTarget := compressedContentTypes[strings.ToLower(path.Ext(cleanPath))]; isTarget {
+			w.Header().Add("Vary", "Accept-Encoding")
+		}
+		if h.serveCompressed(w, r, cleanPath) {
+			return
+		}
+		h.fileServer.ServeHTTP(w, r)
+		return
+	}
+
+	// SPA client-side route fallback
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Add("Vary", "Accept-Encoding")
+	if h.serveCompressed(w, r, "index.html") {
+		return
+	}
+	indexBytes, err := fs.ReadFile(h.root, "index.html")
+	if err != nil {
+		http.Error(w, "SPA bundle not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(indexBytes)
+}
+
+// serveCompressed serves the cached gzip representation of cleanPath when the
+// request is eligible. It reports false when the caller should fall back to
+// the plain FileServer/manual path. Callers set Cache-Control (and Vary for
+// target extensions) before calling.
+func (h *handler) serveCompressed(w http.ResponseWriter, r *http.Request, cleanPath string) bool {
+	if !h.embedded || r.Method != http.MethodGet {
+		return false
+	}
+	if r.Header.Get("Range") != "" || r.Header.Get("If-Modified-Since") != "" || r.Header.Get("If-None-Match") != "" {
+		return false
+	}
+	if !httpgzip.AcceptsGzip(r.Header.Values("Accept-Encoding")) {
+		return false
+	}
+	contentType, ok := compressedContentTypes[strings.ToLower(path.Ext(cleanPath))]
+	if !ok {
+		return false
+	}
+	gz, ok := h.compressedBytes(cleanPath)
+	if !ok {
+		return false
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Encoding", "gzip")
+	w.Header().Set("Content-Length", strconv.Itoa(len(gz)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(gz)
+	return true
+}
+
+// compressedBytes returns the gzip-9 representation of the file at cleanPath,
+// computing and caching it on first use. Embedded files never change during
+// the process lifetime, so cached entries never need invalidation.
+func (h *handler) compressedBytes(cleanPath string) ([]byte, bool) {
+	h.mu.Lock()
+	if gz, ok := h.compressed[cleanPath]; ok {
+		h.mu.Unlock()
+		return gz, true
+	}
+	h.mu.Unlock()
+
+	raw, err := fs.ReadFile(h.root, cleanPath)
+	if err != nil {
+		return nil, false
+	}
+	var buf bytes.Buffer
+	gw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return nil, false
+	}
+	if _, err := gw.Write(raw); err != nil {
+		return nil, false
+	}
+	if err := gw.Close(); err != nil {
+		return nil, false
+	}
+	gz := buf.Bytes()
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if existing, ok := h.compressed[cleanPath]; ok {
+		return existing, true
+	}
+	h.compressed[cleanPath] = gz
+	return gz, true
+}

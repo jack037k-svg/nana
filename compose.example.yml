@@ -1,0 +1,30 @@
+services:
+  nana:
+    build: .
+    # Or use a prebuilt multi-arch image from GitHub Container Registry (GHCR):
+    # image: ghcr.io/<owner>/<repo>:latest
+    container_name: nana
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      NANA_CONTENT_DIR: "/content"
+      NANA_DATA_DIR: "/data"
+      # Optional: path-based metadata rules JSON (auto-loaded if /data/rules.json exists)
+      # NANA_RULES_PATH: "/data/rules.json"
+      # Optional: periodic differential scan interval (e.g. 10m, 1h, 0 to disable)
+      NANA_SCAN_INTERVAL: "10m"
+      # Optional: set to false on SMB/NFS mounts where inotify events are not delivered
+      NANA_WATCH_FS: "true"
+      # Optional: worker concurrency, page thumbnail cache limit (MB), and per-connection SQLite memory cap (MB)
+      NANA_THUMB_WORKERS: "4"
+      NANA_PAGE_CACHE_MB: "512"
+      NANA_SQLITE_MAX_MEM_MB: "32"
+      # Optional: soft Go heap memory limit to curb RSS spikes in small containers (e.g. 256MiB, 512MiB)
+      # GOMEMLIMIT: "512MiB"
+    volumes:
+      # CBZ/ZIP comic library (can be a NAS/SMB/NFS mount)
+      - ./content:/content
+      # Local volume for SQLite DB (nana.db) and WebP thumbnail cache (MUST be on a local disk, not NFS/SMB)
+      - ./data:/data
+    restart: unless-stopped
