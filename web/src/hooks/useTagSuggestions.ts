@@ -28,11 +28,12 @@ export function useTagSuggestions({
 
   const tagWeightMap = useMemo(() => {
     const map = new Map<string, number>();
+    if (!enabled) return map;
     for (const stat of tagStats ?? []) {
       map.set(normalizeTagKey(stat.namespace, stat.text), stat.weight);
     }
     return map;
-  }, [tagStats]);
+  }, [enabled, tagStats]);
 
   const candidates = useMemo(
     () => (enabled && isTyping ? filterTagStatCandidates(tagStats ?? [], token, candidateLimit, locale) : []),
@@ -40,6 +41,7 @@ export function useTagSuggestions({
   );
 
   const popularTags = useMemo(() => {
+    if (!enabled) return [];
     const limit = isTyping ? 6 : 10;
     return computeFrequentTags({
       recentArchives,
@@ -51,7 +53,7 @@ export function useTagSuggestions({
       ...item,
       weight: tagWeightMap.get(normalizeTagKey(item.namespace, item.text)),
     }));
-  }, [isTyping, recentArchives, tagStats, tagClicks, tagWeightMap, locale]);
+  }, [enabled, isTyping, recentArchives, tagStats, tagClicks, tagWeightMap, locale]);
 
   const moveActiveIndex = (delta: 1 | -1) => {
     if (candidates.length === 0) return;

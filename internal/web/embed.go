@@ -3,7 +3,9 @@ package web
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"io/fs"
 	"net/http"
 	"os"
@@ -33,6 +35,7 @@ type handler struct {
 	root       fs.FS
 	fileServer http.Handler
 	embedded   bool
+	indexETag  string
 
 	mu         sync.Mutex
 	compressed map[string][]byte
@@ -55,12 +58,48 @@ func NewHandler(staticDir string) (http.Handler, error) {
 }
 
 func newHandler(root fs.FS, embedded bool) http.Handler {
+	var indexETag string
+	if embedded {
+		if raw, err := fs.ReadFile(root, "index.html"); err == nil {
+			sum := sha256.Sum256(raw)
+			indexETag = `"` + hex.EncodeToString(sum[:8]) + `"`
+		}
+	}
 	return &handler{
 		root:       root,
 		fileServer: http.FileServer(http.FS(root)),
 		embedded:   embedded,
+		indexETag:  indexETag,
 		compressed: make(map[string][]byte),
 	}
+}
+
+func (h *handler) checkIndexNotModified(w http.ResponseWriter, r *http.Request) bool {
+	if !h.embedded || h.indexETag == "" {
+		return false
+	}
+	w.Header().Set("ETag", h.indexETag)
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	if matchesETag(r.Header.Get("If-None-Match"), h.indexETag) {
+		w.WriteHeader(http.StatusNotModified)
+		return true
+	}
+	return false
+}
+
+func matchesETag(headerVal, target string) bool {
+	if headerVal == "" || target == "" {
+		return false
+	}
+	for _, part := range strings.Split(headerVal, ",") {
+		p := strings.TrimSpace(part)
+		if p == "*" || p == target || strings.TrimPrefix(p, "W/") == target {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -83,6 +122,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if _, isTarget := compressedContentTypes[strings.ToLower(path.Ext(cleanPath))]; isTarget {
 			w.Header().Add("Vary", "Accept-Encoding")
 		}
+		if cleanPath == "index.html" && h.checkIndexNotModified(w, r) {
+			return
+		}
 		if h.serveCompressed(w, r, cleanPath) {
 			return
 		}
@@ -93,6 +135,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// SPA client-side route fallback
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Add("Vary", "Accept-Encoding")
+	if h.checkIndexNotModified(w, r) {
+		return
+	}
 	if h.serveCompressed(w, r, "index.html") {
 		return
 	}

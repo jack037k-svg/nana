@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { LoaderCircle, Star } from 'lucide-react';
 import type { Archive } from '@/api/types';
@@ -74,10 +74,31 @@ export function LibraryView({ mode }: LibraryViewProps) {
     showHomeShelves && settings.showHomeContinue
   );
 
-  const handleOpen = (arc: Archive, sourceList?: Archive[]) => {
-    const continuation = sourceList ? undefined : buildContinuation();
-    openArchive(arc, sourceList ?? archives, continuation);
-  };
+  const archivesRef = useRef(archives);
+  archivesRef.current = archives;
+  const buildContinuationRef = useRef(buildContinuation);
+  buildContinuationRef.current = buildContinuation;
+
+  const handleShelfOpen = useCallback(
+    (arc: Archive, sourceList?: Archive[]) => {
+      openArchive(arc, sourceList ?? [], undefined);
+    },
+    [openArchive]
+  );
+
+  const handleGridOpen = useCallback(
+    (arc: Archive) => {
+      openArchive(arc, archivesRef.current, buildContinuationRef.current());
+    },
+    [openArchive]
+  );
+
+  const handleToggleBookmark = useCallback(
+    (arc: Archive) => {
+      void toggleBookmark(arc.id);
+    },
+    [toggleBookmark]
+  );
 
   const pageTitle =
     mode === 'history'
@@ -156,7 +177,7 @@ export function LibraryView({ mode }: LibraryViewProps) {
             <HomeShelves
               recentArchives={recentRes?.data}
               isLoadingRecent={isLoadingRecent}
-              onOpen={handleOpen}
+              onOpen={handleShelfOpen}
               onDetails={openDetails}
             />
           )}
@@ -187,9 +208,9 @@ export function LibraryView({ mode }: LibraryViewProps) {
               <VirtualArchiveGrid
                 archives={archives}
                 bookmarkedIds={bookmarkedIds}
-                onOpen={handleOpen}
+                onOpen={handleGridOpen}
                 onDetails={openDetails}
-                onToggleBookmark={(arc) => void toggleBookmark(arc.id)}
+                onToggleBookmark={handleToggleBookmark}
               />
 
               {archives.length > 0 &&

@@ -335,3 +335,37 @@ func TestEmbeddedSmoke(t *testing.T) {
 		t.Fatalf("fallback Content-Encoding = %q, want gzip", got)
 	}
 }
+
+func TestIndexHTMLAndSPAFallbackETag(t *testing.T) {
+	_, h := newTestHandler(true)
+
+	rec := doGet(t, h, http.MethodGet, "/index.html", gzipHeader)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("expected non-empty ETag for /index.html")
+	}
+
+	// Revalidation with matching ETag returns 304 without body.
+	rec304 := doGet(t, h, http.MethodGet, "/index.html", map[string]string{
+		"Accept-Encoding": "gzip",
+		"If-None-Match":   etag,
+	})
+	if rec304.Code != http.StatusNotModified {
+		t.Fatalf("status = %d, want 304", rec304.Code)
+	}
+	if rec304.Body.Len() != 0 {
+		t.Fatalf("304 body len = %d, want 0", rec304.Body.Len())
+	}
+
+	// SPA fallback shares the same ETag and returns 304 on match.
+	recFallback304 := doGet(t, h, http.MethodGet, "/settings", map[string]string{
+		"Accept-Encoding": "gzip",
+		"If-None-Match":   "W/" + etag,
+	})
+	if recFallback304.Code != http.StatusNotModified {
+		t.Fatalf("fallback status = %d, want 304", recFallback304.Code)
+	}
+}

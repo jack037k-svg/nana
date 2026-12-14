@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { memo, useRef } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { Archive } from '@/api/types';
 import { useI18n } from '@/i18n';
@@ -39,9 +39,11 @@ export interface HorizontalArchiveShelfProps {
   preview?: boolean;
   /** Number of leading tiles to load eagerly with high fetch priority for LCP. */
   prioritizeFirst?: number;
+  /** Defer layout/paint work for below-the-fold shelves via content-visibility: auto. */
+  deferRender?: boolean;
 }
 
-export function HorizontalArchiveShelf({
+export const HorizontalArchiveShelf = memo(function HorizontalArchiveShelf({
   title,
   icon,
   badgeText,
@@ -59,6 +61,7 @@ export function HorizontalArchiveShelf({
   widthClassOverride,
   preview = false,
   prioritizeFirst = 0,
+  deferRender = false,
 }: HorizontalArchiveShelfProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const { shelfThumbSize } = useSettings();
@@ -88,6 +91,11 @@ export function HorizontalArchiveShelf({
 
   return (
     <section
+      style={
+        deferRender && !preview
+          ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 210px' }
+          : undefined
+      }
       className={
         preview
           ? ''
@@ -205,4 +213,4 @@ export function HorizontalArchiveShelf({
       </div>
     </section>
   );
-}
+});

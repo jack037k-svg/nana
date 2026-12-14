@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { BookMarked, Info, Layers } from 'lucide-react';
 import type { Archive } from '@/api/types';
 import { useI18n } from '@/i18n';
@@ -14,7 +15,7 @@ interface ArchiveCoverTileProps {
   className?: string;
 }
 
-export function ArchiveCoverTile({
+export const ArchiveCoverTile = memo(function ArchiveCoverTile({
   archive,
   isBookmarked = false,
   preview = false,
@@ -55,7 +56,7 @@ export function ArchiveCoverTile({
         <div className="flex min-w-0 flex-wrap gap-1">
           {archive.isTankoubon && (
             <span
-              className={`inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md bg-indigo-600/92 px-1.5 py-0.5 text-[10px] font-bold leading-tight text-white backdrop-blur-xs ${
+              className={`inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md bg-indigo-600/95 px-1.5 py-0.5 text-[10px] font-bold leading-tight text-white ${
                 compact ? '' : 'sm:gap-1 sm:text-[11px]'
               }`}
             >
@@ -84,7 +85,7 @@ export function ArchiveCoverTile({
 
         <div className="pointer-events-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
           {isBookmarked && (
-            <span className="rounded-full bg-black/42 p-1 text-amber-400 backdrop-blur-xs sm:bg-black/55">
+            <span className="rounded-full bg-black/60 p-1 text-amber-400">
               <BookMarked className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
             </span>
           )}
@@ -95,7 +96,7 @@ export function ArchiveCoverTile({
                 e.stopPropagation();
                 onDetails(archive);
               }}
-              className={`shrink-0 rounded-full bg-black/42 p-1 text-white/90 backdrop-blur-xs transition hover:bg-black/75 sm:bg-black/50 sm:text-white sm:opacity-0 sm:group-hover:opacity-100 ${
+              className={`shrink-0 rounded-full bg-black/60 p-1 text-white/95 transition hover:bg-black/80 sm:text-white sm:opacity-0 sm:group-hover:opacity-100 ${
                 compact ? '' : 'sm:p-1.5'
               }`}
               aria-label={t('archive.showDetails')}
@@ -134,4 +135,4 @@ export function ArchiveCoverTile({
       </div>
     </div>
   );
-}
+});

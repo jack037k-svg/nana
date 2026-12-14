@@ -1,11 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { Archive } from '@/api/types';
+import { loadAllLocales } from '@/i18n';
 import {
   getDeviceKind,
   getTabForDeviceKind,
   pickPreviewArchives,
   tabBadge,
 } from './DisplayPreviewSection';
+
+beforeAll(() => loadAllLocales());
 
 describe('getDeviceKind', () => {
   it('mirrors the 640px / 1024px breakpoints used by VirtualArchiveGrid', () => {

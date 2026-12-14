@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { loadAllLocales } from '@/i18n';
 import {
   formatJobDuration,
   formatJobSummary,
@@ -6,6 +7,8 @@ import {
   getJobPhaseKey,
   getJobProgress,
 } from './jobFormat';
+
+beforeAll(() => loadAllLocales());
 
 describe('jobFormat helpers', () => {
   it('resolves task labels including force thumbnail regeneration', () => {

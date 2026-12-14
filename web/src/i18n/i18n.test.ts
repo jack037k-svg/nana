@@ -1,18 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { detectBrowserLocale, normalizeLanguage, resolveLocale } from '@/stores/settings';
+import { en } from './en';
+import { ja } from './ja';
+import { ko } from './ko';
+import { zhCN } from './zh-CN';
+import { zhTW } from './zh-TW';
 import {
-  en,
   formatCount,
   interpolate,
-  ja,
-  ko,
+  loadAllLocales,
   translate,
   translateErrorMessage,
-  zhCN,
-  zhTW,
   type Locale,
   type MessageKey,
 } from './index';
+
+beforeAll(() => loadAllLocales());
 
 const ALL_LOCALES: readonly Locale[] = ['en', 'ja', 'zh-CN', 'zh-TW', 'ko'];
 const ALL_DICTS: Record<Locale, Record<MessageKey, string>> = {

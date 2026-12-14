@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Play, RefreshCw, Shuffle, Sparkles, UserRound } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -33,7 +33,12 @@ function readHadContinueBefore(): boolean {
   }
 }
 
-export function HomeShelves({ recentArchives, isLoadingRecent = false, onOpen, onDetails }: HomeShelvesProps) {
+export const HomeShelves = memo(function HomeShelves({
+  recentArchives,
+  isLoadingRecent = false,
+  onOpen,
+  onDetails,
+}: HomeShelvesProps) {
   const navigate = useNavigate();
   const settings = useSettings();
   const { t, formatCount } = useI18n();
@@ -180,6 +185,7 @@ export function HomeShelves({ recentArchives, isLoadingRecent = false, onOpen, o
             archives={[]}
             loading
             skeletonCount={4}
+            deferRender
             onOpen={onOpen}
             onDetails={onDetails}
           />
@@ -200,6 +206,7 @@ export function HomeShelves({ recentArchives, isLoadingRecent = false, onOpen, o
               loading={isLoadingArtists && works.length === 0}
               skeletonCount={Math.min(Math.max(totalCount, 2), 6)}
               totalCount={totalCount}
+              deferRender
               onHeaderClick={() => openArtistSearch(artist.name)}
               onViewAll={() => openArtistSearch(artist.name)}
               headerAction={
@@ -225,4 +232,4 @@ export function HomeShelves({ recentArchives, isLoadingRecent = false, onOpen, o
         })}
     </div>
   );
-}
+});

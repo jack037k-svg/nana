@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import { api } from '@/api/client';
 
@@ -12,7 +12,7 @@ interface ArchiveThumbnailProps {
   className?: string;
 }
 
-export function ArchiveThumbnail({
+export const ArchiveThumbnail = memo(function ArchiveThumbnail({
   id,
   title,
   isTankoubon,
@@ -64,4 +64,4 @@ export function ArchiveThumbnail({
       />
     </div>
   );
-}
+});

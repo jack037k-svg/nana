@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import type { Archive } from '@/api/types';
 import { ArchiveCard } from '@/components/ArchiveCard';
@@ -14,7 +14,7 @@ interface VirtualArchiveGridProps {
   onToggleBookmark?: (archive: Archive) => void;
 }
 
-export function VirtualArchiveGrid({
+export const VirtualArchiveGrid = memo(function VirtualArchiveGrid({
   archives,
   bookmarkedIds,
   onOpen,
@@ -28,6 +28,7 @@ export function VirtualArchiveGrid({
   const hasMountedMeasureRef = useRef(false);
   const [width, setWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1024));
   const [scrollMargin, setScrollMargin] = useState(0);
+  const [layoutReady, setLayoutReady] = useState(false);
 
   const scheduleMarginUpdate = useCallback(() => {
     if (marginRafRef.current !== null) return;
@@ -35,8 +36,14 @@ export function VirtualArchiveGrid({
       marginRafRef.current = null;
       const el = containerRef.current;
       if (!el) return;
-      const nextMargin = Math.round(el.getBoundingClientRect().top + window.scrollY);
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0) {
+        const nextWidth = Math.round(rect.width);
+        setWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+      }
+      const nextMargin = Math.round(rect.top + window.scrollY);
       setScrollMargin((prev) => (prev === nextMargin ? prev : nextMargin));
+      setLayoutReady(true);
     });
   }, []);
 
@@ -119,47 +126,51 @@ export function VirtualArchiveGrid({
 
   return (
     <div ref={containerRef} className="w-full">
-      <div className="relative w-full" style={{ height: `${virtualizer.getTotalSize()}px` }}>
-        {virtualizer.getVirtualItems().map((vRow) => {
-          const startIdx = vRow.index * columns;
-          const rowItems = archives.slice(startIdx, startIdx + columns);
-          return (
-            <div
-              key={vRow.key}
-              data-index={vRow.index}
-              ref={isList ? virtualizer.measureElement : undefined}
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                width: '100%',
-                transform: `translateY(${vRow.start - virtualizer.options.scrollMargin}px)`,
-                paddingBottom: `${gap}px`,
-              }}
-            >
+      <div
+        className="relative w-full"
+        style={{ height: `${layoutReady ? virtualizer.getTotalSize() : rowCount * estRowHeight}px` }}
+      >
+        {layoutReady &&
+          virtualizer.getVirtualItems().map((vRow) => {
+            const startIdx = vRow.index * columns;
+            const rowItems = archives.slice(startIdx, startIdx + columns);
+            return (
               <div
-                className="grid"
+                key={vRow.key}
+                data-index={vRow.index}
+                ref={isList ? virtualizer.measureElement : undefined}
                 style={{
-                  gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-                  gap: `${gap}px`,
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  transform: `translateY(${vRow.start - virtualizer.options.scrollMargin}px)`,
+                  paddingBottom: `${gap}px`,
                 }}
               >
-                {rowItems.map((arc) => (
-                  <ArchiveCard
-                    key={arc.id}
-                    archive={arc}
-                    viewMode={settings.viewMode}
-                    isBookmarked={bookmarkedIds.has(arc.id)}
-                    onOpen={onOpen}
-                    onDetails={onDetails}
-                    onToggleBookmark={onToggleBookmark}
-                  />
-                ))}
+                <div
+                  className="grid"
+                  style={{
+                    gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+                    gap: `${gap}px`,
+                  }}
+                >
+                  {rowItems.map((arc) => (
+                    <ArchiveCard
+                      key={arc.id}
+                      archive={arc}
+                      viewMode={settings.viewMode}
+                      isBookmarked={bookmarkedIds.has(arc.id)}
+                      onOpen={onOpen}
+                      onDetails={onDetails}
+                      onToggleBookmark={onToggleBookmark}
+                    />
+                  ))}
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })}
       </div>
     </div>
   );
-}
+});

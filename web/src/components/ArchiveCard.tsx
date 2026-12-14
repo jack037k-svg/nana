@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Info, Layers, Star } from 'lucide-react';
 import type { Archive } from '@/api/types';
 import { useI18n } from '@/i18n';
@@ -16,7 +17,7 @@ interface ArchiveCardProps {
   preview?: boolean;
 }
 
-export function ArchiveCard({
+export const ArchiveCard = memo(function ArchiveCard({
   archive,
   viewMode,
   isBookmarked,
@@ -135,4 +136,4 @@ export function ArchiveCard({
       />
     </div>
   );
-}
+});

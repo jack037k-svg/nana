@@ -1,22 +1,67 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { getCurrentLocale, subscribeSettings } from '@/stores/settings';
 import { en, type MessageKey } from './en';
-import { ja } from './ja';
-import { ko } from './ko';
-import { zhCN } from './zh-CN';
-import { zhTW } from './zh-TW';
 import type { CountUnit, LanguageSetting, Locale, MessageParams } from './types';
 
 export type { CountUnit, LanguageSetting, Locale, MessageKey, MessageParams };
-export { en, ja, zhCN, zhTW, ko };
 
-const DICTIONARIES: Record<Locale, Record<MessageKey, string>> = {
+const DICTIONARIES: Partial<Record<Locale, Record<MessageKey, string>>> = {
   en,
-  ja,
-  'zh-CN': zhCN,
-  'zh-TW': zhTW,
-  ko,
 };
+
+const LOCALE_LOADERS: Partial<Record<Locale, () => Promise<Record<MessageKey, string>>>> = {
+  ja: () => import('./ja').then((m) => m.ja),
+  ko: () => import('./ko').then((m) => m.ko),
+  'zh-CN': () => import('./zh-CN').then((m) => m.zhCN),
+  'zh-TW': () => import('./zh-TW').then((m) => m.zhTW),
+};
+
+const inflightLoads = new Map<Locale, Promise<void>>();
+let localeVersion = 0;
+const localeListeners = new Set<() => void>();
+
+function subscribeLocaleVersion(cb: () => void): () => void {
+  localeListeners.add(cb);
+  return () => {
+    localeListeners.delete(cb);
+  };
+}
+
+function getLocaleVersion(): number {
+  return localeVersion;
+}
+
+export function ensureLocaleLoaded(locale: Locale): Promise<void> {
+  if (DICTIONARIES[locale]) return Promise.resolve();
+  const loader = LOCALE_LOADERS[locale];
+  if (!loader) return Promise.resolve();
+
+  const existing = inflightLoads.get(locale);
+  if (existing) return existing;
+
+  const promise = loader()
+    .then((dict) => {
+      DICTIONARIES[locale] = dict;
+      localeVersion += 1;
+      localeListeners.forEach((cb) => cb());
+    })
+    .finally(() => {
+      inflightLoads.delete(locale);
+    });
+
+  inflightLoads.set(locale, promise);
+  return promise;
+}
+
+export async function loadAllLocales(): Promise<void> {
+  await Promise.all((Object.keys(LOCALE_LOADERS) as Locale[]).map((loc) => ensureLocaleLoaded(loc)));
+}
+
+if (typeof window !== 'undefined') {
+  subscribeSettings(() => {
+    void ensureLocaleLoaded(getCurrentLocale());
+  });
+}
 
 const BCP47_LOCALE: Record<Locale, string> = {
   en: 'en-US',
@@ -25,6 +70,27 @@ const BCP47_LOCALE: Record<Locale, string> = {
   'zh-TW': 'zh-TW',
   ko: 'ko-KR',
 };
+
+const numberFormatters = new Map<Locale, Intl.NumberFormat>();
+const collators = new Map<Locale, Intl.Collator>();
+
+function getNumberFormatter(locale: Locale): Intl.NumberFormat {
+  let fmt = numberFormatters.get(locale);
+  if (!fmt) {
+    fmt = new Intl.NumberFormat(BCP47_LOCALE[locale]);
+    numberFormatters.set(locale, fmt);
+  }
+  return fmt;
+}
+
+function getCollator(locale: Locale): Intl.Collator {
+  let col = collators.get(locale);
+  if (!col) {
+    col = new Intl.Collator(locale);
+    collators.set(locale, col);
+  }
+  return col;
+}
 
 export function interpolate(template: string, params?: MessageParams): string {
   if (!params) return template;
@@ -37,7 +103,7 @@ export function interpolate(template: string, params?: MessageParams): string {
 }
 
 export function translate(locale: Locale, key: MessageKey, params?: MessageParams): string {
-  const template = DICTIONARIES[locale][key] ?? en[key];
+  const template = DICTIONARIES[locale]?.[key] ?? en[key];
   return interpolate(template, params);
 }
 
@@ -46,11 +112,14 @@ export function t(key: MessageKey, params?: MessageParams): string {
 }
 
 export function formatNumber(value: number, locale: Locale = getCurrentLocale()): string {
-  return value.toLocaleString(BCP47_LOCALE[locale]);
+  if (Number.isInteger(value) && value >= -999 && value <= 999) {
+    return String(value);
+  }
+  return getNumberFormatter(locale).format(value);
 }
 
 export function compareStrings(a: string, b: string, locale: Locale = getCurrentLocale()): number {
-  return a.localeCompare(b, locale);
+  return getCollator(locale).compare(a, b);
 }
 
 export function formatCount(unit: CountUnit, count: number, locale: Locale = getCurrentLocale()): string {
@@ -198,24 +267,28 @@ export function useLocale(): Locale {
 
 export function useI18n() {
   const locale = useLocale();
+  const version = useSyncExternalStore(subscribeLocaleVersion, getLocaleVersion);
   const tr = useCallback(
     (key: MessageKey, params?: MessageParams) => translate(locale, key, params),
-    [locale]
+    [locale, version]
   );
   const fmtNum = useCallback((value: number) => formatNumber(value, locale), [locale]);
   const cmpStr = useCallback((a: string, b: string) => compareStrings(a, b, locale), [locale]);
   const fmtCount = useCallback((unit: CountUnit, count: number) => formatCount(unit, count, locale), [locale]);
   const trErr = useCallback(
     (err: unknown, fallbackKey: MessageKey) => translateErrorMessage(err, fallbackKey, locale),
-    [locale]
+    [locale, version]
   );
 
-  return {
-    locale,
-    t: tr,
-    formatNumber: fmtNum,
-    compareStrings: cmpStr,
-    formatCount: fmtCount,
-    translateError: trErr,
-  };
+  return useMemo(
+    () => ({
+      locale,
+      t: tr,
+      formatNumber: fmtNum,
+      compareStrings: cmpStr,
+      formatCount: fmtCount,
+      translateError: trErr,
+    }),
+    [locale, tr, fmtNum, cmpStr, fmtCount, trErr]
+  );
 }

@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { loadAllLocales } from '@/i18n';
 import { formatBytes, formatTimestamp, getProgressPercent, getReadStatus } from './format';
+
+beforeAll(() => loadAllLocales());
 
 describe('format helpers', () => {
   it('formats byte sizes cleanly', () => {

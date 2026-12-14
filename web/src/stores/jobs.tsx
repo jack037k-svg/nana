@@ -138,7 +138,19 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
   }, [syncJobs]);
 
   useEffect(() => {
-    void syncJobs(false);
+    const run = () => {
+      void syncJobs(false);
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(run, { timeout: 1500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(run, 800);
+    return () => window.clearTimeout(timer);
   }, [syncJobs]);
 
   const activeJobs = useMemo(
