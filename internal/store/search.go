@@ -95,8 +95,7 @@ func searchFlat(ctx context.Context, q queryer, whereSQL string, args []any, tot
 	if err != nil {
 		return model.SearchResponse{}, err
 	}
-	capHint := min(max(pageSize, 16), MaxSearchLimit, filtered)
-	recs, err := scanArchiveRecords(rows, capHint)
+	recs, err := scanArchiveRecords(rows)
 	rows.Close()
 	if err != nil {
 		return model.SearchResponse{}, err
@@ -474,7 +473,7 @@ func searchRandomGrouped(ctx context.Context, q queryer, whereSQL string, args [
 
 	// Floyd's algorithm: uniformly sample k distinct indices from [0, total) in O(k) time/space.
 	k := min(count, total, MaxRandomCount)
-	picked := make(map[int]struct{}, k)
+	picked := make(map[int]struct{})
 	for j := total - k; j < total; j++ {
 		t := rand.IntN(j + 1)
 		if _, exists := picked[t]; exists {
@@ -484,7 +483,7 @@ func searchRandomGrouped(ctx context.Context, q queryer, whereSQL string, args [
 		}
 	}
 
-	selected := make([]tankGroupEntry, 0, k)
+	selected := make([]tankGroupEntry, 0)
 	kStandalone := 0
 	for idx := range picked {
 		if idx < len(tankEntries) {
@@ -550,8 +549,7 @@ func searchRandomFlat(ctx context.Context, q queryer, whereSQL string, args []an
 	if err != nil {
 		return model.RandomResponse{}, err
 	}
-	capHint := min(count, total, MaxRandomCount)
-	ids := make([]int64, 0, capHint)
+	ids := make([]int64, 0)
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {

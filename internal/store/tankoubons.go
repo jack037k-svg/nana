@@ -180,7 +180,6 @@ func (s *Store) GetTankoubonFull(ctx context.Context, id string, page int) (mode
 			ORDER BY ta.position ASC, a.title_sort_key ASC
 		`
 		args := []any{id}
-		capHint := t.Total
 		if page >= 0 {
 			offset := page * s.archivesPerPage
 			if offset >= t.Total {
@@ -189,14 +188,13 @@ func (s *Store) GetTankoubonFull(ctx context.Context, id string, page int) (mode
 			}
 			query += ` LIMIT ? OFFSET ?`
 			args = append(args, s.archivesPerPage, offset)
-			capHint = min(s.archivesPerPage, t.Total-offset)
 		}
 
 		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return err
 		}
-		recs, err := scanArchiveRecords(rows, capHint)
+		recs, err := scanArchiveRecords(rows)
 		rows.Close()
 		if err != nil {
 			return err

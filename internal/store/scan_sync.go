@@ -376,7 +376,7 @@ func (s *Store) ListMissingRecords(ctx context.Context) ([]ArchiveRecord, error)
 		return nil, err
 	}
 	defer rows.Close()
-	return scanArchiveRecords(rows, 0)
+	return scanArchiveRecords(rows)
 }
 
 // GetLibrarySummary returns active/missing counts and total pages read in a single scan.

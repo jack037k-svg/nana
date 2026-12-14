@@ -324,7 +324,7 @@ func loadArchivesByIDs(ctx context.Context, q queryer, ids []int64) (map[int64]A
 		if err != nil {
 			return nil, err
 		}
-		recs, err := scanArchiveRecords(rows, len(chunk))
+		recs, err := scanArchiveRecords(rows)
 		rows.Close()
 		if err != nil {
 			return nil, err

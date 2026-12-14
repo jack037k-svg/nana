@@ -62,8 +62,9 @@ func scanArchiveRecord(sc rowScanner) (ArchiveRecord, error) {
 	return rec, nil
 }
 
-func scanArchiveRecords(rows *sql.Rows, capHint int) ([]ArchiveRecord, error) {
-	recs := make([]ArchiveRecord, 0, max(capHint, 0))
+// Capacity grows via append; it is never sized from caller/request-derived values.
+func scanArchiveRecords(rows *sql.Rows) ([]ArchiveRecord, error) {
+	recs := make([]ArchiveRecord, 0)
 	for rows.Next() {
 		rec, err := scanArchiveRecord(rows)
 		if err != nil {
@@ -180,7 +181,7 @@ func (s *Store) ListAllActiveRecords(ctx context.Context) ([]ArchiveRecord, erro
 		return nil, err
 	}
 	defer rows.Close()
-	return scanArchiveRecords(rows, 0)
+	return scanArchiveRecords(rows)
 }
 
 // UpdateArchiveMetadata updates title, summary, and/or manual tags while preserving auto-tag suppression semantics.
