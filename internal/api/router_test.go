@@ -424,3 +424,132 @@ func TestSearchAndRandomQueryLimitClamping(t *testing.T) {
 		t.Fatalf("random count=-5 len=%d, want 10", len(randRes.Data))
 	}
 }
+
+func TestImageFolderEndToEndAPI(t *testing.T) {
+	mux, contentDir := setupTestAPI(t)
+
+	// Create a leaf image folder with 2 JPEGs and 1 non-image file to verify safe deletion.
+	folderDir := filepath.Join(contentDir, "AuthorX", "[CircleX] Folder Story")
+	if err := os.MkdirAll(folderDir, 0o755); err != nil {
+		t.Fatalf("mkdir folder: %v", err)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 120, 180))
+	for y := 0; y < 180; y++ {
+		for x := 0; x < 120; x++ {
+			img.SetRGBA(x, y, color.RGBA{40, 140, 220, 255})
+		}
+	}
+	var jpg bytes.Buffer
+	if err := jpeg.Encode(&jpg, img, &jpeg.Options{Quality: 85}); err != nil {
+		t.Fatalf("jpeg encode: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(folderDir, "001.jpg"), jpg.Bytes(), 0o644); err != nil {
+		t.Fatalf("write 001: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(folderDir, "002.jpg"), jpg.Bytes(), 0o644); err != nil {
+		t.Fatalf("write 002: %v", err)
+	}
+	keepNote := filepath.Join(folderDir, "keep.txt")
+	if err := os.WriteFile(keepNote, []byte("do not delete"), 0o644); err != nil {
+		t.Fatalf("write keep.txt: %v", err)
+	}
+
+	// 1. Trigger scan via API and wait for job completion.
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/scan", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("scan status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var scanResp struct {
+		Job int64 `json:"job"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &scanResp); err != nil || scanResp.Job <= 0 {
+		t.Fatalf("invalid scan response: %s", rec.Body.String())
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/minion/%d", scanResp.Job), nil))
+		var js model.JobStatus
+		_ = json.Unmarshal(rec.Body.Bytes(), &js)
+		if js.State == "finished" {
+			break
+		}
+		if js.State == "failed" || time.Now().After(deadline) {
+			t.Fatalf("scan job did not finish: %+v", js)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// 2. Search returns the folder archive with extension="dir" and pageCount=2.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?filter=Folder", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search status=%d", rec.Code)
+	}
+	var searchRes model.SearchResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &searchRes); err != nil {
+		t.Fatalf("decode search: %v", err)
+	}
+	if len(searchRes.Data) != 1 || searchRes.Data[0].Extension != archive.DirExtension || searchRes.Data[0].PageCount != 2 {
+		t.Fatalf("unexpected search data: %+v", searchRes.Data)
+	}
+	arcID := searchRes.Data[0].ID
+
+	// 3. List pages and stream page 1 with ETag / 304.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/archives/"+arcID+"/files", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("files status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var filesRes model.FilesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &filesRes); err != nil || len(filesRes.Pages) != 2 {
+		t.Fatalf("unexpected filesRes: err=%v pages=%+v", err, filesRes.Pages)
+	}
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, filesRes.Pages[0].URL, nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/jpeg" || !bytes.Equal(rec.Body.Bytes(), jpg.Bytes()) {
+		t.Fatalf("page status=%d ct=%s len=%d", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+	}
+	etag := rec.Header().Get("ETag")
+	req304 := httptest.NewRequest(http.MethodGet, filesRes.Pages[0].URL, nil)
+	req304.Header.Set("If-None-Match", etag)
+	rec304 := httptest.NewRecorder()
+	mux.ServeHTTP(rec304, req304)
+	if rec304.Code != http.StatusNotModified {
+		t.Fatalf("expected 304, got %d", rec304.Code)
+	}
+
+	// 4. Cover thumbnail generates WebP.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/archives/"+arcID+"/thumbnail", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/webp" {
+		t.Fatalf("thumb status=%d ct=%s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+
+	// 5. Download streams an on-the-fly CBZ (ZIP) containing both pages.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/archives/"+arcID+"/download", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/vnd.comicbook+zip" {
+		t.Fatalf("download status=%d ct=%s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	if err != nil || len(zr.File) != 2 || zr.File[0].Name != "001.jpg" || zr.File[1].Name != "002.jpg" {
+		t.Fatalf("downloaded CBZ invalid: err=%v count=%d", err, len(zr.File))
+	}
+
+	// 6. Delete safely removes images while preserving non-image keep.txt and directory.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/archives/"+arcID, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(folderDir, "001.jpg")); !os.IsNotExist(err) {
+		t.Fatalf("expected 001.jpg to be removed")
+	}
+	if _, err := os.Stat(keepNote); err != nil {
+		t.Fatalf("expected keep.txt to remain after safe folder delete: %v", err)
+	}
+}

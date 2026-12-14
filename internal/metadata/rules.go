@@ -269,12 +269,15 @@ var (
 	multiSpaceRE   = regexp.MustCompile(`\s{2,}`)
 )
 
-// Extract computes the title and auto tags from a normalized relative path (e.g. "artist/book.cbz").
+// Extract computes the title and auto tags from a normalized relative path
+// (e.g. "artist/book.cbz" or "artist/book-folder").
 func (e *Extractor) Extract(relPath string) ExtractResult {
 	slashPath := strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(relPath)), "/")
 	base := path.Base(slashPath)
-	ext := path.Ext(base)
-	stem := strings.TrimSuffix(base, ext)
+	stem := base
+	if ext := strings.ToLower(path.Ext(base)); ext == ".cbz" || ext == ".zip" {
+		stem = base[:len(base)-len(ext)]
+	}
 
 	dirPart := path.Dir(slashPath)
 	var dirs []string

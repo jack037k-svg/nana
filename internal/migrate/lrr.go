@@ -117,6 +117,13 @@ func ImportLRRBackup(ctx context.Context, backupPath string, st *store.Store, sc
 	if err != nil {
 		return report, fmt.Errorf("list active records: %w", err)
 	}
+	recordStem := func(rec store.ArchiveRecord) string {
+		base := path.Base(rec.RelPath)
+		if rec.Extension == archive.DirExtension {
+			return base
+		}
+		return strings.TrimSuffix(base, path.Ext(base))
+	}
 	legacyToRecs := make(map[string][]store.ArchiveRecord, len(recs))
 	stemToRecs := make(map[string][]store.ArchiveRecord, len(recs))
 	for _, rec := range recs {
@@ -124,11 +131,12 @@ func ImportLRRBackup(ctx context.Context, backupPath string, st *store.Store, sc
 		if err != nil {
 			continue
 		}
-		if legacyID, err := archive.ComputeLegacyLRRArcID(abs); err == nil {
-			legacyToRecs[legacyID] = append(legacyToRecs[legacyID], rec)
+		if rec.Extension != archive.DirExtension {
+			if legacyID, err := archive.ComputeLegacyLRRArcID(abs); err == nil {
+				legacyToRecs[legacyID] = append(legacyToRecs[legacyID], rec)
+			}
 		}
-		base := path.Base(rec.RelPath)
-		stem := strings.TrimSuffix(base, path.Ext(base))
+		stem := recordStem(rec)
 		stemToRecs[strings.ToLower(stem)] = append(stemToRecs[strings.ToLower(stem)], rec)
 	}
 
@@ -141,8 +149,7 @@ func ImportLRRBackup(ctx context.Context, backupPath string, st *store.Store, sc
 		if cands := legacyToRecs[ba.ArcID]; len(cands) > 0 {
 			// If duplicate files share the same 512KB SHA-1, disambiguate by filename stem first.
 			for _, c := range cands {
-				base := path.Base(c.RelPath)
-				stem := strings.ToLower(strings.TrimSuffix(base, path.Ext(base)))
+				stem := strings.ToLower(recordStem(c))
 				if !usedNewID[c.PublicID] && fixedName != "" && stem == fixedName {
 					return c, true
 				}

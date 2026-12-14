@@ -184,17 +184,19 @@ func ComputeLegacyLRRArcID(filePath string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// PageMeta describes one image entry inside a CBZ.
+// PageMeta describes one image entry inside a CBZ or image folder.
 type PageMeta struct {
 	Index       int
 	Path        string // Clean UTF-8 slash path used in API
 	ContentType string
 	Size        int64
 	zipFile     *zip.File
+	filePath    string // Non-empty for directory-backed archives
 }
 
 type cachedZip struct {
 	path      string
+	isDir     bool
 	mtimeNs   int64
 	size      int64
 	rc        *zip.ReadCloser
@@ -204,6 +206,12 @@ type cachedZip struct {
 	evicted   bool
 	lastUsed  time.Time
 	elem      *list.Element
+}
+
+func (c *cachedZip) closeHandle() {
+	if c.rc != nil {
+		_ = c.rc.Close()
+	}
 }
 
 // Pool caches open CBZ *zip.ReadCloser handles and sorted page lists in an LRU cache
@@ -247,7 +255,7 @@ func (p *Pool) Close() {
 			entry.elem = nil
 		}
 		if entry.refs == 0 {
-			_ = entry.rc.Close()
+			entry.closeHandle()
 		}
 	}
 }
@@ -264,20 +272,61 @@ func (p *Pool) Invalidate(filePath string) {
 			entry.elem = nil
 		}
 		if entry.refs == 0 {
-			_ = entry.rc.Close()
+			entry.closeHandle()
 		}
 	}
 }
 
-// acquire opens (or retrieves from LRU) a CBZ handle and increments its refcount.
+// acquire opens (or retrieves from LRU) a CBZ or image-folder entry and increments its refcount.
 // Concurrent misses for the same filePath are coalesced via singleflight.
 func (p *Pool) acquire(filePath string) (*cachedZip, error) {
 	st, err := os.Stat(filePath)
 	if err != nil {
 		return nil, err
 	}
+	isDir := st.IsDir()
 	mtimeNs := st.ModTime().UnixNano()
 	size := st.Size()
+
+	matchesStat := func(e *cachedZip) bool {
+		if e.isDir != isDir || e.mtimeNs != mtimeNs {
+			return false
+		}
+		return isDir || e.size == size
+	}
+
+	openEntry := func() (*cachedZip, error) {
+		if isDir {
+			pages, pageByKey, err := extractSortedDirPages(filePath)
+			if err != nil {
+				return nil, err
+			}
+			return &cachedZip{
+				path:      filePath,
+				isDir:     true,
+				mtimeNs:   mtimeNs,
+				size:      size,
+				pages:     pages,
+				pageByKey: pageByKey,
+				lastUsed:  time.Now(),
+			}, nil
+		}
+		rc, err := zip.OpenReader(filePath)
+		if err != nil {
+			return nil, fmt.Errorf("open cbz %q: %w", filePath, err)
+		}
+		pages, pageByKey := extractSortedPages(rc.File)
+		return &cachedZip{
+			path:      filePath,
+			isDir:     false,
+			mtimeNs:   mtimeNs,
+			size:      size,
+			rc:        rc,
+			pages:     pages,
+			pageByKey: pageByKey,
+			lastUsed:  time.Now(),
+		}, nil
+	}
 
 	for attempt := 0; attempt < 2; attempt++ {
 		p.mu.Lock()
@@ -286,14 +335,14 @@ func (p *Pool) acquire(filePath string) (*cachedZip, error) {
 			return nil, ErrPoolClosed
 		}
 		if entry, ok := p.items[filePath]; ok {
-			if entry.mtimeNs == mtimeNs && entry.size == size {
+			if matchesStat(entry) {
 				entry.refs++
 				entry.lastUsed = time.Now()
 				p.lru.MoveToFront(entry.elem)
 				p.mu.Unlock()
 				return entry, nil
 			}
-			// File changed on disk: evict stale entry.
+			// File or folder changed on disk: evict stale entry.
 			delete(p.items, filePath)
 			entry.evicted = true
 			if entry.elem != nil {
@@ -301,41 +350,30 @@ func (p *Pool) acquire(filePath string) (*cachedZip, error) {
 				entry.elem = nil
 			}
 			if entry.refs == 0 {
-				_ = entry.rc.Close()
+				entry.closeHandle()
 			}
 		}
 		p.evictExpiredLocked(time.Now())
 		p.mu.Unlock()
 
-		// Coalesce concurrent cold opens of the same CBZ.
+		// Coalesce concurrent cold opens of the same archive.
 		_, openErr := p.openSF.Do(filePath, func() (struct{}, error) {
-			rc, err := zip.OpenReader(filePath)
+			entry, err := openEntry()
 			if err != nil {
-				return struct{}{}, fmt.Errorf("open cbz %q: %w", filePath, err)
-			}
-			pages, pageByKey := extractSortedPages(rc.File)
-			entry := &cachedZip{
-				path:      filePath,
-				mtimeNs:   mtimeNs,
-				size:      size,
-				rc:        rc,
-				pages:     pages,
-				pageByKey: pageByKey,
-				refs:      0,
-				lastUsed:  time.Now(),
+				return struct{}{}, err
 			}
 
 			p.mu.Lock()
 			if p.closed {
 				p.mu.Unlock()
-				_ = rc.Close()
+				entry.closeHandle()
 				return struct{}{}, ErrPoolClosed
 			}
-			if existing, ok := p.items[filePath]; ok && existing.mtimeNs == mtimeNs && existing.size == size {
+			if existing, ok := p.items[filePath]; ok && matchesStat(existing) {
 				existing.lastUsed = time.Now()
 				p.lru.MoveToFront(existing.elem)
 				p.mu.Unlock()
-				_ = rc.Close()
+				entry.closeHandle()
 				return struct{}{}, nil
 			}
 			if old, ok := p.items[filePath]; ok {
@@ -346,7 +384,7 @@ func (p *Pool) acquire(filePath string) (*cachedZip, error) {
 					old.elem = nil
 				}
 				if old.refs == 0 {
-					_ = old.rc.Close()
+					old.closeHandle()
 				}
 			}
 			entry.elem = p.lru.PushFront(entry)
@@ -367,22 +405,13 @@ func (p *Pool) acquire(filePath string) (*cachedZip, error) {
 	if closed {
 		return nil, ErrPoolClosed
 	}
-	rc, err := zip.OpenReader(filePath)
+	entry, err := openEntry()
 	if err != nil {
-		return nil, fmt.Errorf("open cbz %q: %w", filePath, err)
+		return nil, err
 	}
-	pages, pageByKey := extractSortedPages(rc.File)
-	return &cachedZip{
-		path:      filePath,
-		mtimeNs:   mtimeNs,
-		size:      size,
-		rc:        rc,
-		pages:     pages,
-		pageByKey: pageByKey,
-		refs:      1,
-		evicted:   true, // Close immediately on release
-		lastUsed:  time.Now(),
-	}, nil
+	entry.refs = 1
+	entry.evicted = true // Close immediately on release
+	return entry, nil
 }
 
 func (p *Pool) release(entry *cachedZip) {
@@ -390,7 +419,7 @@ func (p *Pool) release(entry *cachedZip) {
 	defer p.mu.Unlock()
 	entry.refs--
 	if entry.refs <= 0 && entry.evicted {
-		_ = entry.rc.Close()
+		entry.closeHandle()
 	}
 }
 
@@ -406,7 +435,7 @@ func (p *Pool) evictOverflowLocked() {
 		delete(p.items, entry.path)
 		entry.evicted = true
 		if entry.refs == 0 {
-			_ = entry.rc.Close()
+			entry.closeHandle()
 		}
 	}
 }
@@ -433,7 +462,7 @@ func (p *Pool) evictExpiredLocked(now time.Time) int {
 			entry.elem = nil
 			delete(p.items, entry.path)
 			entry.evicted = true
-			_ = entry.rc.Close()
+			entry.closeHandle()
 			evicted++
 		}
 		elem = prev
@@ -503,17 +532,37 @@ func (p *Pool) OpenPage(filePath, pagePath string) (*PageStream, error) {
 		p.release(entry)
 		return nil, ErrPageNotFound
 	}
-	rc, err := meta.zipFile.Open()
-	if err != nil {
-		p.release(entry)
-		return nil, err
+	var (
+		rc   io.ReadCloser
+		size = meta.Size
+	)
+	if entry.isDir {
+		f, openErr := os.Open(meta.filePath)
+		if openErr != nil {
+			p.release(entry)
+			if errors.Is(openErr, os.ErrNotExist) {
+				return nil, ErrPageNotFound
+			}
+			return nil, openErr
+		}
+		if st, statErr := f.Stat(); statErr == nil {
+			size = st.Size()
+		}
+		rc = f
+	} else {
+		zrc, openErr := meta.zipFile.Open()
+		if openErr != nil {
+			p.release(entry)
+			return nil, openErr
+		}
+		rc = zrc
 	}
 	return &PageStream{
 		rc:          rc,
 		pool:        p,
 		entry:       entry,
 		ContentType: meta.ContentType,
-		Size:        meta.Size,
+		Size:        size,
 		Path:        meta.Path,
 	}, nil
 }
@@ -536,14 +585,30 @@ func (p *Pool) ReadPageByIndex(filePath string, pageIndex int, dst []byte) ([]by
 		pageIndex = len(entry.pages)
 	}
 	meta := entry.pages[pageIndex-1]
-	rc, err := meta.zipFile.Open()
-	if err != nil {
-		return nil, "", err
+	var (
+		rc       io.ReadCloser
+		pageSize = meta.Size
+	)
+	if entry.isDir {
+		f, openErr := os.Open(meta.filePath)
+		if openErr != nil {
+			return nil, "", openErr
+		}
+		if st, statErr := f.Stat(); statErr == nil {
+			pageSize = st.Size()
+		}
+		rc = f
+	} else {
+		zrc, openErr := meta.zipFile.Open()
+		if openErr != nil {
+			return nil, "", openErr
+		}
+		rc = zrc
 	}
 	defer rc.Close()
 
 	// Pre-size buffer if uncompressed size is reasonable (<= 64MB), reusing dst directly.
-	wantCap := int(meta.Size)
+	wantCap := int(pageSize)
 	if wantCap > 0 && wantCap <= 64*1024*1024 {
 		if cap(dst) < wantCap {
 			dst = make([]byte, wantCap)

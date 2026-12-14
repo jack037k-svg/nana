@@ -261,32 +261,15 @@ func runTestRules(args []string, cfg config.Config) error {
 		}
 		if dir := strings.TrimSpace(*contentDir); dir != "" {
 			count := 0
-			walkErr := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-				if err != nil {
-					return err
-				}
-				if d.IsDir() {
-					if p != dir && strings.HasPrefix(d.Name(), ".") {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if !archive.IsSupportedArchiveExt(d.Name()) {
-					return nil
-				}
-				relOS, err := filepath.Rel(dir, p)
-				if err != nil {
-					return err
-				}
-				rel := filepath.ToSlash(relOS)
-				res := ext.Extract(rel)
-				fmt.Printf("PATH:  %s\n  TITLE: %s\n  TAGS:  %s\n", rel, res.Title, formatTagsOrNone(res.Tags))
+			walkErr := archive.WalkContentDir(context.Background(), dir, func(item archive.DiscoveredItem) error {
+				res := ext.Extract(item.RelPath)
+				fmt.Printf("PATH:  %s\n  TITLE: %s\n  TAGS:  %s\n", item.RelPath, res.Title, formatTagsOrNone(res.Tags))
 				count++
 				if *limit > 0 && count >= *limit {
 					return filepath.SkipAll
 				}
 				return nil
-			})
+			}, nil)
 			if walkErr != nil {
 				return fmt.Errorf("walk content dir %q: %w", dir, walkErr)
 			}

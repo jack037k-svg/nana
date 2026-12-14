@@ -262,3 +262,20 @@ func TestLoadConfigFromFileRejectsUnknownFields(t *testing.T) {
 		t.Fatalf("expected error on unknown JSON field")
 	}
 }
+
+func TestExtractFolderWithDotsInName(t *testing.T) {
+	ext, err := NewExtractor(DefaultRulesConfig())
+	if err != nil {
+		t.Fatalf("NewExtractor: %v", err)
+	}
+
+	dirRes := ext.Extract("comics/[Circle A (Artist B)] Sample Story Vol.1.5")
+	if dirRes.Title != "Sample Story Vol.1.5" {
+		t.Fatalf("folder title=%q, want %q", dirRes.Title, "Sample Story Vol.1.5")
+	}
+
+	cbzRes := ext.Extract("comics/[Circle A (Artist B)] Sample Story Vol.1.5.cbz")
+	if cbzRes.Title != "Sample Story Vol.1.5" {
+		t.Fatalf("cbz title=%q, want %q", cbzRes.Title, "Sample Story Vol.1.5")
+	}
+}

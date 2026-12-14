@@ -78,7 +78,11 @@ func (s *Server) handleArchiveDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	if abs, err := s.scanner.AbsPath(relPath); err == nil {
 		s.pool.Invalidate(abs)
-		_ = os.Remove(abs)
+		if st, statErr := os.Stat(abs); statErr == nil && st.IsDir() {
+			_ = archive.DeleteFolderImages(abs)
+		} else {
+			_ = os.Remove(abs)
+		}
 	}
 	s.thumbs.RemoveArchiveThumbs(id)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -320,6 +324,26 @@ func (s *Server) handleArchiveDownload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	st, err := os.Stat(abs)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if st.IsDir() {
+		pages, err := s.pool.ListPages(abs)
+		if err != nil || len(pages) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		dlName := filepath.Base(abs) + ".cbz"
+		w.Header().Set("Content-Type", "application/vnd.comicbook+zip")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, sanitizeHeaderFilename(dlName), url.PathEscape(dlName)))
+		w.Header().Set("Cache-Control", cacheControlNoStore)
+		w.WriteHeader(http.StatusOK)
+		_ = archive.WriteFolderAsCBZ(w, abs)
+		return
+	}
+
 	f, err := os.Open(abs)
 	if err != nil {
 		http.NotFound(w, r)
@@ -327,11 +351,6 @@ func (s *Server) handleArchiveDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
-	st, err := f.Stat()
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
 	dlName := filepath.Base(abs)
 	w.Header().Set("Content-Type", "application/vnd.comicbook+zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, sanitizeHeaderFilename(dlName), url.PathEscape(dlName)))

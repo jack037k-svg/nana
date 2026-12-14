@@ -187,62 +187,35 @@ func (s *Scanner) ScanOnce(ctx context.Context) (ScanStats, error) {
 		size    int64
 		mtimeNs int64
 		ext     string
+		isDir   bool
 	}
 	seenPaths := make(map[string]struct{}, len(snapshots))
 	var toProcess []candidate
 
-	walkErr := filepath.WalkDir(s.contentDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			s.logger.Warn("scan walk error", "path", p, "error", err)
-			stats.Errors++
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
-		if d.IsDir() {
-			name := d.Name()
-			if p != s.contentDir && strings.HasPrefix(name, ".") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !archive.IsSupportedArchiveExt(d.Name()) {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			stats.Errors++
-			return nil
-		}
-		relOS, err := filepath.Rel(s.contentDir, p)
-		if err != nil {
-			stats.Errors++
-			return nil
-		}
-		rel := filepath.ToSlash(relOS)
+	walkErr := archive.WalkContentDir(ctx, s.contentDir, func(item archive.DiscoveredItem) error {
 		stats.TotalFiles++
-		seenPaths[rel] = struct{}{}
+		seenPaths[item.RelPath] = struct{}{}
 
-		if snap, exists := snapByPath[rel]; exists &&
+		if snap, exists := snapByPath[item.RelPath]; exists &&
 			snap.MissingAt == 0 &&
-			snap.FileSize == info.Size() &&
-			snap.FileMtimeNs == info.ModTime().UnixNano() {
+			snap.FileSize == item.Size &&
+			snap.FileMtimeNs == item.MtimeNs {
 			stats.Skipped++
 			return nil
 		}
 
-		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(d.Name())), ".")
 		toProcess = append(toProcess, candidate{
-			absPath: p,
-			relPath: rel,
-			size:    info.Size(),
-			mtimeNs: info.ModTime().UnixNano(),
-			ext:     ext,
+			absPath: item.AbsPath,
+			relPath: item.RelPath,
+			size:    item.Size,
+			mtimeNs: item.MtimeNs,
+			ext:     item.Ext,
+			isDir:   item.IsDir,
 		})
 		return nil
+	}, func(p string, err error) {
+		s.logger.Warn("scan walk error", "path", p, "error", err)
+		stats.Errors++
 	})
 	if walkErr != nil {
 		return stats, walkErr
@@ -301,9 +274,17 @@ func (s *Scanner) ScanOnce(ctx context.Context) (ScanStats, error) {
 					if workerCtx.Err() != nil {
 						return
 					}
-					info, err := archive.InspectCBZ(c.absPath)
+					var (
+						info archive.CBZInfo
+						err  error
+					)
+					if c.isDir {
+						info, err = archive.InspectDir(c.absPath)
+					} else {
+						info, err = archive.InspectCBZ(c.absPath)
+					}
 					if err != nil {
-						s.logger.Warn("inspect cbz failed", "relpath", c.relPath, "error", err)
+						s.logger.Warn("inspect archive failed", "relpath", c.relPath, "isDir", c.isDir, "error", err)
 						errCount.Add(1)
 						continue
 					}
@@ -686,7 +667,7 @@ func (s *Scanner) runFSWatcher(ctx context.Context) {
 			if err != nil || !d.IsDir() {
 				return nil
 			}
-			if p != root && strings.HasPrefix(d.Name(), ".") {
+			if p != root && archive.IsIgnoredEntryName(d.Name()) {
 				return filepath.SkipDir
 			}
 			if addErr := watcher.Add(p); addErr != nil {
@@ -753,7 +734,7 @@ func (s *Scanner) runFSWatcher(ctx context.Context) {
 					continue
 				}
 			}
-			if archive.IsSupportedArchiveExt(ev.Name) || ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename) {
+			if archive.IsSupportedArchiveExt(ev.Name) || archive.IsSupportedImageExt(ev.Name) || ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename) {
 				triggerScan()
 			}
 		case err, ok := <-watcher.Errors:
