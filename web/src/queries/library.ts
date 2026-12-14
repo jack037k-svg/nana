@@ -62,7 +62,8 @@ export function useTagStats(enabled = true) {
 export function useContinueReading(enabled = true) {
   return useQuery({
     queryKey: queryKeys.continueReading,
-    queryFn: () => api.search({ start: 0, sortby: 'lastread', order: 'desc', groupby_tanks: false }),
+    queryFn: () =>
+      api.search({ start: 0, length: 30, sortby: 'lastread', order: 'desc', groupby_tanks: false }),
     staleTime: 30_000,
     enabled,
   });

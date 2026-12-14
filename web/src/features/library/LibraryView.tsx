@@ -70,7 +70,9 @@ export function LibraryView({ mode }: LibraryViewProps) {
     !effectiveCategory &&
     !hasActiveSearchOrFilter;
 
-  const { data: recentRes } = useContinueReading(showHomeShelves && settings.showHomeContinue);
+  const { data: recentRes, isLoading: isLoadingRecent } = useContinueReading(
+    showHomeShelves && settings.showHomeContinue
+  );
 
   const handleOpen = (arc: Archive, sourceList?: Archive[]) => {
     const continuation = sourceList ? undefined : buildContinuation();
@@ -153,6 +155,7 @@ export function LibraryView({ mode }: LibraryViewProps) {
           {showHomeShelves && (
             <HomeShelves
               recentArchives={recentRes?.data}
+              isLoadingRecent={isLoadingRecent}
               onOpen={handleOpen}
               onDetails={openDetails}
             />

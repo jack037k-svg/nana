@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Play, RefreshCw, Shuffle, Sparkles, UserRound } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -16,20 +16,31 @@ import { useSettings } from '@/stores/settings';
 
 interface HomeShelvesProps {
   recentArchives?: Archive[];
+  isLoadingRecent?: boolean;
   onOpen: (archive: Archive, sourceList?: Archive[]) => void;
   onDetails: (archive: Archive) => void;
 }
 
 const SHELF_LIMIT = 12;
 const ARTIST_ROW_COUNT = 3;
+const HAS_CONTINUE_KEY = 'nana.home.hasContinue.v1';
 
-export function HomeShelves({ recentArchives, onOpen, onDetails }: HomeShelvesProps) {
+function readHadContinueBefore(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(HAS_CONTINUE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function HomeShelves({ recentArchives, isLoadingRecent = false, onOpen, onDetails }: HomeShelvesProps) {
   const navigate = useNavigate();
   const settings = useSettings();
   const { t, formatCount } = useI18n();
   const [randomSeed, setRandomSeed] = useState(0);
   const [baseArtistSeed] = useState(() => Math.floor(Math.random() * 0x7fffffff));
   const [artistRoll, setArtistRoll] = useState(0);
+  const [hadContinueBefore] = useState(readHadContinueBefore);
 
   const { data: randomRes, isFetching: isFetchingRandom } = useQuery({
     queryKey: queryKeys.randomArchives(randomSeed),
@@ -40,12 +51,13 @@ export function HomeShelves({ recentArchives, onOpen, onDetails }: HomeShelvesPr
 
   const { data: newArrivalsRes, isLoading: isLoadingNew } = useQuery({
     queryKey: queryKeys.homeNewArrivals,
-    queryFn: () => api.search({ start: 0, sortby: 'date_added', order: 'desc', groupby_tanks: false }),
+    queryFn: () =>
+      api.search({ start: 0, length: SHELF_LIMIT, sortby: 'date_added', order: 'desc', groupby_tanks: false }),
     staleTime: 2 * 60_000,
     enabled: settings.showHomeNew,
   });
 
-  const { data: tagStats = [] } = useTagStats(settings.showHomeArtists);
+  const { data: tagStats = [], isLoading: isLoadingTagStats } = useTagStats(settings.showHomeArtists);
 
   const pickedArtists = useMemo(() => {
     if (!settings.showHomeArtists) return [];
@@ -67,6 +79,15 @@ export function HomeShelves({ recentArchives, onOpen, onDetails }: HomeShelvesPr
     [settings.showHomeContinue, recentArchives]
   );
 
+  useEffect(() => {
+    if (!settings.showHomeContinue || recentArchives === undefined) return;
+    try {
+      localStorage.setItem(HAS_CONTINUE_KEY, continueItems.length > 0 ? '1' : '0');
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [settings.showHomeContinue, recentArchives, continueItems.length]);
+
   const randomItems = randomRes?.data ?? [];
 
   const newArrivals = useMemo(
@@ -79,22 +100,33 @@ export function HomeShelves({ recentArchives, onOpen, onDetails }: HomeShelvesPr
     navigate(`/?q=${encodeURIComponent(formatTagQuery('artist', artistName))}`);
   };
 
+  const showContinueSkeleton =
+    settings.showHomeContinue && isLoadingRecent && hadContinueBefore && continueItems.length === 0;
+  const showContinueShelf = settings.showHomeContinue && (continueItems.length > 0 || showContinueSkeleton);
+  const showRandomShelf = settings.showHomeRandom && (isFetchingRandom || randomItems.length > 0);
+  const showNewShelf = settings.showHomeNew && (isLoadingNew || newArrivals.length > 0);
+  const showArtistSkeletons = settings.showHomeArtists && isLoadingTagStats && pickedArtists.length === 0;
+
   const hasVisibleContent =
-    (settings.showHomeContinue && continueItems.length > 0) ||
-    (settings.showHomeRandom && (isFetchingRandom || randomItems.length > 0)) ||
-    (settings.showHomeNew && (isLoadingNew || newArrivals.length > 0)) ||
+    showContinueShelf ||
+    showRandomShelf ||
+    showNewShelf ||
+    showArtistSkeletons ||
     (settings.showHomeArtists && pickedArtists.length > 0);
 
   if (!hasVisibleContent) return null;
 
   return (
     <div className="mb-4 flex flex-col gap-3.5 sm:mb-6 sm:gap-4">
-      {settings.showHomeContinue && continueItems.length > 0 && (
+      {showContinueShelf && (
         <HorizontalArchiveShelf
           title={t('shelf.continueReading')}
           icon={<Play className="h-4 w-4 fill-current" />}
-          badgeText={formatCount('book', continueItems.length)}
+          badgeText={continueItems.length > 0 ? formatCount('book', continueItems.length) : undefined}
           archives={continueItems}
+          loading={showContinueSkeleton}
+          skeletonCount={4}
+          prioritizeFirst={3}
           onHeaderClick={() => navigate('/history')}
           onViewAll={() => navigate('/history')}
           viewAllLabel={t('shelf.viewHistoryArrow')}
@@ -103,12 +135,13 @@ export function HomeShelves({ recentArchives, onOpen, onDetails }: HomeShelvesPr
         />
       )}
 
-      {settings.showHomeRandom && (isFetchingRandom || randomItems.length > 0) && (
+      {showRandomShelf && (
         <HorizontalArchiveShelf
           title={t('shelf.random')}
           icon={<Shuffle className="h-4 w-4" />}
           archives={randomItems}
           loading={isFetchingRandom}
+          prioritizeFirst={3}
           headerAction={
             <button
               type="button"
@@ -126,16 +159,31 @@ export function HomeShelves({ recentArchives, onOpen, onDetails }: HomeShelvesPr
         />
       )}
 
-      {settings.showHomeNew && (isLoadingNew || newArrivals.length > 0) && (
+      {showNewShelf && (
         <HorizontalArchiveShelf
           title={t('shelf.newArrivals')}
           icon={<Sparkles className="h-4 w-4" />}
           archives={newArrivals}
           loading={isLoadingNew}
+          prioritizeFirst={!showContinueShelf || !showRandomShelf ? 3 : 0}
           onOpen={onOpen}
           onDetails={onDetails}
         />
       )}
+
+      {showArtistSkeletons &&
+        Array.from({ length: ARTIST_ROW_COUNT }).map((_, idx) => (
+          <HorizontalArchiveShelf
+            key={`artist-skeleton-${idx}`}
+            title=""
+            icon={<UserRound className="h-4 w-4" />}
+            archives={[]}
+            loading
+            skeletonCount={4}
+            onOpen={onOpen}
+            onDetails={onDetails}
+          />
+        ))}
 
       {settings.showHomeArtists &&
         pickedArtists.map((artist, idx) => {

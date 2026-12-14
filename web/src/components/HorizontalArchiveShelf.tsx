@@ -37,6 +37,8 @@ export interface HorizontalArchiveShelfProps {
   widthClassOverride?: string;
   /** Settings preview: no click/keyboard handlers, scroll buttons, or details buttons. */
   preview?: boolean;
+  /** Number of leading tiles to load eagerly with high fetch priority for LCP. */
+  prioritizeFirst?: number;
 }
 
 export function HorizontalArchiveShelf({
@@ -56,6 +58,7 @@ export function HorizontalArchiveShelf({
   onDetails,
   widthClassOverride,
   preview = false,
+  prioritizeFirst = 0,
 }: HorizontalArchiveShelfProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const { shelfThumbSize } = useSettings();
@@ -91,7 +94,7 @@ export function HorizontalArchiveShelf({
           : 'sm:rounded-3xl sm:border sm:border-[var(--border)] sm:bg-[var(--surface)] sm:p-4 sm:shadow-xs'
       }
     >
-      <div className="mb-1.5 flex items-center justify-between gap-2 sm:mb-2">
+      <div className="mb-1.5 flex min-h-6 items-center justify-between gap-2 sm:mb-2 sm:min-h-7">
         {onHeaderClick ? (
           <button
             type="button"
@@ -156,7 +159,7 @@ export function HorizontalArchiveShelf({
         ) : archives.length === 0 ? (
           emptySlot ?? null
         ) : (
-          archives.map((arc) => (
+          archives.map((arc, idx) => (
             <div
               key={arc.id}
               {...(preview
@@ -178,7 +181,13 @@ export function HorizontalArchiveShelf({
                   })}
               className={`group ${widthClass} shrink-0 snap-start ${preview ? '' : 'cursor-pointer'}`}
             >
-              <ArchiveCoverTile archive={arc} preview={preview} compact onDetails={onDetails} />
+              <ArchiveCoverTile
+                archive={arc}
+                preview={preview}
+                compact
+                priority={idx < prioritizeFirst}
+                onDetails={onDetails}
+              />
             </div>
           ))
         )}

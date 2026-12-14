@@ -67,6 +67,7 @@ export interface SearchParams {
   category?: string;
   filter?: string;
   start?: number;
+  length?: number;
   sortby?: string;
   order?: 'asc' | 'desc';
   newonly?: boolean;
@@ -94,6 +95,7 @@ export const api = {
         category: params.category,
         filter: params.filter,
         start: params.start ?? 0,
+        length: params.length,
         sortby: params.sortby ?? 'title',
         order: params.order ?? 'asc',
         newonly: params.newonly ? 'true' : undefined,

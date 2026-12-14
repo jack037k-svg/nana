@@ -8,10 +8,19 @@ interface ArchiveThumbnailProps {
   isTankoubon?: boolean;
   page?: number;
   bust?: number;
+  priority?: boolean;
   className?: string;
 }
 
-export function ArchiveThumbnail({ id, title, isTankoubon, page, bust, className = '' }: ArchiveThumbnailProps) {
+export function ArchiveThumbnail({
+  id,
+  title,
+  isTankoubon,
+  page,
+  bust,
+  priority = false,
+  className = '',
+}: ArchiveThumbnailProps) {
   const src = api.thumbnailUrl(id, { isTankoubon, page, bust });
   const imgRef = useRef<HTMLImageElement>(null);
   const [failed, setFailed] = useState(false);
@@ -37,16 +46,21 @@ export function ArchiveThumbnail({ id, title, isTankoubon, page, bust, className
 
   return (
     <div className={`relative overflow-hidden bg-[var(--surface-2)] ${className}`}>
-      {!loaded && <div className="absolute inset-0 animate-pulse bg-[var(--surface-2)]" />}
+      {!priority && !loaded && <div className="absolute inset-0 animate-pulse bg-[var(--surface-2)]" />}
       <img
         ref={imgRef}
         src={src}
         alt={title}
-        loading="lazy"
+        loading={priority ? 'eager' : 'lazy'}
+        fetchPriority={priority ? 'high' : undefined}
         decoding="async"
         onLoad={() => setLoaded(true)}
         onError={() => setFailed(true)}
-        className={`h-full w-full object-cover transition-opacity duration-200 ${loaded ? 'opacity-100' : 'opacity-0'}`}
+        className={
+          priority
+            ? 'h-full w-full object-cover'
+            : `h-full w-full object-cover transition-opacity duration-200 ${loaded ? 'opacity-100' : 'opacity-0'}`
+        }
       />
     </div>
   );

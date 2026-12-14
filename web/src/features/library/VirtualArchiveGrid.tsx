@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import type { Archive } from '@/api/types';
 import { ArchiveCard } from '@/components/ArchiveCard';
@@ -24,17 +24,25 @@ export function VirtualArchiveGrid({
   const settings = useSettings();
   const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
+  const marginRafRef = useRef<number | null>(null);
+  const hasMountedMeasureRef = useRef(false);
   const [width, setWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1024));
   const [scrollMargin, setScrollMargin] = useState(0);
+
+  const scheduleMarginUpdate = useCallback(() => {
+    if (marginRafRef.current !== null) return;
+    marginRafRef.current = window.requestAnimationFrame(() => {
+      marginRafRef.current = null;
+      const el = containerRef.current;
+      if (!el) return;
+      const nextMargin = Math.round(el.getBoundingClientRect().top + window.scrollY);
+      setScrollMargin((prev) => (prev === nextMargin ? prev : nextMargin));
+    });
+  }, []);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-
-    const updateMargin = () => {
-      const nextMargin = Math.round(el.getBoundingClientRect().top + window.scrollY);
-      setScrollMargin((prev) => (prev === nextMargin ? prev : nextMargin));
-    };
 
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -46,28 +54,29 @@ export function VirtualArchiveGrid({
           }
         }
       }
-      updateMargin();
+      scheduleMarginUpdate();
     });
 
     ro.observe(el);
     if (el.parentElement) {
       ro.observe(el.parentElement);
     }
-    window.addEventListener('resize', updateMargin);
-    updateMargin();
+    window.addEventListener('resize', scheduleMarginUpdate);
+    scheduleMarginUpdate();
 
     return () => {
       ro.disconnect();
-      window.removeEventListener('resize', updateMargin);
+      window.removeEventListener('resize', scheduleMarginUpdate);
+      if (marginRafRef.current !== null) {
+        window.cancelAnimationFrame(marginRafRef.current);
+        marginRafRef.current = null;
+      }
     };
-  }, []);
+  }, [scheduleMarginUpdate]);
 
-  useLayoutEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const nextMargin = Math.round(el.getBoundingClientRect().top + window.scrollY);
-    setScrollMargin((prev) => (prev === nextMargin ? prev : nextMargin));
-  }, [archives.length, width, settings.viewMode]);
+  useEffect(() => {
+    scheduleMarginUpdate();
+  }, [archives.length, width, settings.viewMode, scheduleMarginUpdate]);
 
   const isList = settings.viewMode === 'list';
   const columns = isList
@@ -88,9 +97,17 @@ export function VirtualArchiveGrid({
   const virtualizer = useWindowVirtualizer({
     count: rowCount,
     estimateSize: () => estRowHeight,
-    overscan: 4,
+    overscan: width < BREAKPOINT_SM ? 2 : 4,
     scrollMargin,
   });
+
+  useEffect(() => {
+    if (!hasMountedMeasureRef.current) {
+      hasMountedMeasureRef.current = true;
+      return;
+    }
+    virtualizer.measure();
+  }, [virtualizer, estRowHeight, isList, columns]);
 
   if (archives.length === 0) {
     return (
@@ -110,7 +127,7 @@ export function VirtualArchiveGrid({
             <div
               key={vRow.key}
               data-index={vRow.index}
-              ref={virtualizer.measureElement}
+              ref={isList ? virtualizer.measureElement : undefined}
               style={{
                 position: 'absolute',
                 top: 0,

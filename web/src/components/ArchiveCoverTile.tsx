@@ -9,6 +9,7 @@ interface ArchiveCoverTileProps {
   isBookmarked?: boolean;
   preview?: boolean;
   compact?: boolean;
+  priority?: boolean;
   onDetails: (archive: Archive) => void;
   className?: string;
 }
@@ -18,6 +19,7 @@ export function ArchiveCoverTile({
   isBookmarked = false,
   preview = false,
   compact = false,
+  priority = false,
   onDetails,
   className = '',
 }: ArchiveCoverTileProps) {
@@ -40,6 +42,7 @@ export function ArchiveCoverTile({
         id={archive.id}
         title={archive.title}
         isTankoubon={archive.isTankoubon}
+        priority={priority}
         className="h-full w-full"
       />
 
