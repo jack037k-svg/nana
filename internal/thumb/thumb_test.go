@@ -485,6 +485,53 @@ func TestStorageStatsClearPageCacheAndPruneOrphans(t *testing.T) {
 	}
 }
 
+func TestRemoveArchiveThumbsRejectsUnsafePublicID(t *testing.T) {
+	dir := t.TempDir()
+	pool := archive.NewPool(2, time.Minute)
+	defer pool.Close()
+	mgr, err := NewManager(filepath.Join(dir, "thumbs"), 1, 64, pool)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close()
+
+	const id = "abcdef0123456789"
+	cover := mgr.CoverPath(id)
+	page := mgr.PageThumbPath(id, 3)
+	for _, p := range []string{cover, page} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatalf("mkdir for %s: %v", p, err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+	}
+	victim := filepath.Join(dir, "victim.webp")
+	if err := os.WriteFile(victim, []byte("x"), 0o644); err != nil {
+		t.Fatalf("write victim: %v", err)
+	}
+
+	// Traversal, shard-escape, and glob-metacharacter IDs must delete nothing.
+	for _, bad := range []string{"../../victim", "..", "*", "ab/cd"} {
+		mgr.RemoveArchiveThumbs(bad)
+	}
+	for _, p := range []string{victim, cover, page} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("unsafe public ID removed %s: %v", p, err)
+		}
+	}
+
+	mgr.RemoveArchiveThumbs(id)
+	for _, p := range []string{cover, page} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("expected %s removed, stat err=%v", p, err)
+		}
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Fatalf("victim file must survive valid removal: %v", err)
+	}
+}
+
 func BenchmarkDownscaleAndEncodeWebP(b *testing.B) {
 	ycbcr := image.NewYCbCr(image.Rect(0, 0, 1600, 2400), image.YCbCrSubsampleRatio420)
 	for i := range ycbcr.Y {

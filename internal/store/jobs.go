@@ -127,7 +127,7 @@ func (s *Store) ListJobs(ctx context.Context, limit int) ([]model.JobStatus, err
 	}
 	defer rows.Close()
 
-	out := make([]model.JobStatus, 0, limit)
+	out := make([]model.JobStatus, 0)
 	for rows.Next() {
 		var st model.JobStatus
 		var notesRaw string

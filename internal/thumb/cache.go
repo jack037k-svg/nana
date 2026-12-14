@@ -7,10 +7,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 )
+
+// Generated archive public IDs never contain separators, dots, or glob
+// metacharacters; anything else must not reach a filesystem path.
+var thumbPublicIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 func shardPrefix(publicID string) string {
 	if len(publicID) >= 2 {
@@ -37,6 +42,9 @@ func (m *Manager) CoverExists(publicID string) bool {
 
 // RemoveArchiveThumbs deletes cover and cached page thumbnails for a removed archive.
 func (m *Manager) RemoveArchiveThumbs(publicID string) {
+	if !thumbPublicIDPattern.MatchString(publicID) {
+		return
+	}
 	_ = os.Remove(m.CoverPath(publicID))
 	pattern := filepath.Join(m.pagesDir, shardPrefix(publicID), publicID+"_p*.webp")
 	if matches, err := filepath.Glob(pattern); err == nil {
