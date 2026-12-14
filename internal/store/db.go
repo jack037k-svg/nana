@@ -85,6 +85,9 @@ func Open(opts Options) (*Store, error) {
 	if opts.ArchivesPerPage < 10 {
 		opts.ArchivesPerPage = 100
 	}
+	if opts.ArchivesPerPage > MaxSearchLimit {
+		opts.ArchivesPerPage = MaxSearchLimit
+	}
 	if opts.MaxMemoryMB <= 0 {
 		opts.MaxMemoryMB = 32
 	}

@@ -1,9 +1,16 @@
+# syntax=docker/dockerfile:1
+
 # Stage 1: Build React + Vite SPA
-FROM --platform=$BUILDPLATFORM node:24-alpine AS web-builder
+FROM --platform=$BUILDPLATFORM ghcr.io/pnpm/pnpm:12 AS pnpm
+
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web-builder
 WORKDIR /src/web
-RUN corepack enable
-COPY web/package.json web/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
+COPY --from=pnpm /opt/pnpm /opt/pnpm
+ENV PATH="/opt/pnpm:$PATH" \
+    npm_config_store_dir="/pnpm/store"
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm run build
 
@@ -17,10 +24,11 @@ RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 COPY --from=web-builder /src/internal/web/dist ./internal/web/dist
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/nana ./cmd/nana
+RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/nana ./cmd/nana
 
 # Stage 3: Minimal distroless runtime (~20MB)
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 WORKDIR /
 COPY --from=go-builder /out/nana /nana
 ENV PORT=8080 \

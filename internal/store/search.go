@@ -12,6 +12,13 @@ import (
 	"nana/internal/model"
 )
 
+const (
+	// MaxSearchLimit caps per-request page size for Search queries.
+	MaxSearchLimit = 1000
+	// MaxRandomCount caps per-request item count for SearchRandom queries.
+	MaxRandomCount = 500
+)
+
 // SearchParams defines query parameters for archive search.
 type SearchParams struct {
 	CategoryID     string
@@ -318,6 +325,9 @@ func (s *Store) Search(ctx context.Context, params SearchParams) (model.SearchRe
 	if pageSize == 0 {
 		pageSize = s.archivesPerPage
 	}
+	if pageSize > MaxSearchLimit {
+		pageSize = MaxSearchLimit
+	}
 	start := params.Start
 	if start < 0 {
 		start = 0
@@ -377,7 +387,17 @@ func (s *Store) searchFlat(ctx context.Context, whereSQL string, args []any, tot
 	}
 	defer rows.Close()
 
-	recs := make([]ArchiveRecord, 0, min(filtered, max(pageSize, 16)))
+	capHint := pageSize
+	if capHint < 16 {
+		capHint = 16
+	}
+	if capHint > MaxSearchLimit {
+		capHint = MaxSearchLimit
+	}
+	if filtered < capHint {
+		capHint = filtered
+	}
+	recs := make([]ArchiveRecord, 0, capHint)
 	ids := make([]int64, 0, cap(recs))
 	for rows.Next() {
 		var rec ArchiveRecord
@@ -742,6 +762,9 @@ func (s *Store) SearchRandom(ctx context.Context, params SearchParams, count int
 	if count <= 0 {
 		count = 10
 	}
+	if count > MaxRandomCount {
+		count = MaxRandomCount
+	}
 
 	whereSQL, args, empty, err := s.buildSearchWhere(ctx, params)
 	if err != nil {
@@ -781,7 +804,13 @@ func (s *Store) SearchRandom(ctx context.Context, params SearchParams, count int
 		}
 
 		// Floyd's algorithm: uniformly sample k distinct indices from [0, total) in O(k) time/space.
-		k := min(count, total)
+		k := count
+		if total < k {
+			k = total
+		}
+		if k > MaxRandomCount {
+			k = MaxRandomCount
+		}
 		picked := make(map[int]struct{}, k)
 		for j := total - k; j < total; j++ {
 			t := rand.IntN(j + 1)
@@ -858,7 +887,14 @@ func (s *Store) SearchRandom(ctx context.Context, params SearchParams, count int
 	if err != nil {
 		return model.RandomResponse{}, err
 	}
-	ids := make([]int64, 0, min(count, total))
+	capHint := count
+	if total < capHint {
+		capHint = total
+	}
+	if capHint > MaxRandomCount {
+		capHint = MaxRandomCount
+	}
+	ids := make([]int64, 0, capHint)
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {

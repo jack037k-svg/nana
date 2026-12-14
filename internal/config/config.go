@@ -78,6 +78,9 @@ func Load() Config {
 	if archivesPerPage < 10 {
 		archivesPerPage = 10
 	}
+	if archivesPerPage > 1000 {
+		archivesPerPage = 1000
+	}
 
 	return Config{
 		Port:            port,

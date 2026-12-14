@@ -848,3 +848,93 @@ func BenchmarkStore5000(b *testing.B) {
 		}
 	})
 }
+
+func TestSearchAndRandomUpperBounds(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(Options{
+		DBPath:          filepath.Join(t.TempDir(), "bounds.db"),
+		MaxMemoryMB:     32,
+		ReaderConns:     2,
+		ArchivesPerPage: MaxSearchLimit + 500,
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	if got := st.ArchivesPerPage(); got != MaxSearchLimit {
+		t.Fatalf("ArchivesPerPage = %d, want %d", got, MaxSearchLimit)
+	}
+
+	const total = MaxSearchLimit + 5
+	batch := make([]UpsertScanInput, 0, total)
+	for i := 0; i < total; i++ {
+		batch = append(batch, UpsertScanInput{
+			RelPath:     fmt.Sprintf("item_%04d.cbz", i),
+			Fingerprint: []byte(fmt.Sprintf("fp_bounds_%04d", i)),
+			FileSize:    1000,
+			FileMtimeNs: int64(i + 1),
+			Title:       fmt.Sprintf("Book %04d", i),
+			Extension:   "cbz",
+			PageCount:   10,
+			AddedAt:     int64(1700000000 + i),
+		})
+	}
+	ids, err := st.UpsertScannedBatch(ctx, batch)
+	if err != nil {
+		t.Fatalf("UpsertScannedBatch: %v", err)
+	}
+	tid, err := st.CreateTankoubon(ctx, "", "Series Bound", "", "")
+	if err != nil {
+		t.Fatalf("CreateTankoubon: %v", err)
+	}
+	if err := st.AddArchiveToTankoubon(ctx, tid, ids[0]); err != nil {
+		t.Fatalf("AddArchiveToTankoubon 0: %v", err)
+	}
+	if err := st.AddArchiveToTankoubon(ctx, tid, ids[1]); err != nil {
+		t.Fatalf("AddArchiveToTankoubon 1: %v", err)
+	}
+
+	// Excessive positive Limit is clamped to MaxSearchLimit (flat & grouped).
+	flatRes, err := st.Search(ctx, SearchParams{Limit: 999999})
+	if err != nil {
+		t.Fatalf("Search flat excessive limit: %v", err)
+	}
+	if len(flatRes.Data) != MaxSearchLimit || flatRes.RecordsFiltered != total {
+		t.Fatalf("flatRes len=%d filtered=%d, want len=%d filtered=%d", len(flatRes.Data), flatRes.RecordsFiltered, MaxSearchLimit, total)
+	}
+
+	groupedRes, err := st.Search(ctx, SearchParams{Limit: 999999, GroupByTanks: true})
+	if err != nil {
+		t.Fatalf("Search grouped excessive limit: %v", err)
+	}
+	if len(groupedRes.Data) != MaxSearchLimit || groupedRes.RecordsFiltered != total-1 {
+		t.Fatalf("groupedRes len=%d filtered=%d, want len=%d filtered=%d", len(groupedRes.Data), groupedRes.RecordsFiltered, MaxSearchLimit, total-1)
+	}
+
+	// Internal negative Limit (< 0) continues to return all matching records.
+	allRes, err := st.Search(ctx, SearchParams{Limit: -1})
+	if err != nil {
+		t.Fatalf("Search Limit=-1: %v", err)
+	}
+	if len(allRes.Data) != total {
+		t.Fatalf("Limit=-1 len=%d, want %d", len(allRes.Data), total)
+	}
+
+	// Excessive SearchRandom count is clamped to MaxRandomCount (flat & grouped).
+	randFlat, err := st.SearchRandom(ctx, SearchParams{}, 999999)
+	if err != nil {
+		t.Fatalf("SearchRandom flat excessive count: %v", err)
+	}
+	if len(randFlat.Data) != MaxRandomCount || randFlat.RecordsTotal != total {
+		t.Fatalf("randFlat len=%d total=%d, want len=%d total=%d", len(randFlat.Data), randFlat.RecordsTotal, MaxRandomCount, total)
+	}
+
+	randGrouped, err := st.SearchRandom(ctx, SearchParams{GroupByTanks: true}, 999999)
+	if err != nil {
+		t.Fatalf("SearchRandom grouped excessive count: %v", err)
+	}
+	if len(randGrouped.Data) != MaxRandomCount || randGrouped.RecordsTotal != total-1 {
+		t.Fatalf("randGrouped len=%d total=%d, want len=%d total=%d", len(randGrouped.Data), randGrouped.RecordsTotal, MaxRandomCount, total-1)
+	}
+}

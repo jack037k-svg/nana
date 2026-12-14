@@ -25,6 +25,10 @@ web/dist/
 web/.vite/
 web/.vitest/
 web/coverage/
+web/src/**/*.test.ts
+web/src/**/*.test.tsx
+internal/**/*_test.go
+cmd/**/*_test.go
 internal/web/dist/
 *.tsbuildinfo
 .DS_Store

@@ -331,3 +331,96 @@ func TestConcurrentSameNameUploadBackupAndMixedTraffic(t *testing.T) {
 	}
 	mixWG.Wait()
 }
+
+func TestSearchAndRandomQueryLimitClamping(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(store.Options{
+		DBPath:          filepath.Join(tmp, "api_bounds.db"),
+		MaxMemoryMB:     32,
+		ReaderConns:     2,
+		ArchivesPerPage: 10,
+	})
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	batch := make([]store.UpsertScanInput, 0, 12)
+	for i := 0; i < 12; i++ {
+		batch = append(batch, store.UpsertScanInput{
+			RelPath:     fmt.Sprintf("book_%02d.cbz", i),
+			Fingerprint: []byte(fmt.Sprintf("fp_api_%02d", i)),
+			FileSize:    1000,
+			FileMtimeNs: int64(i + 1),
+			Title:       fmt.Sprintf("Book %02d", i),
+			Extension:   "cbz",
+			PageCount:   10,
+			AddedAt:     int64(1700000000 + i),
+		})
+	}
+	if _, err := st.UpsertScannedBatch(ctx, batch); err != nil {
+		t.Fatalf("UpsertScannedBatch: %v", err)
+	}
+
+	srv := NewServer(st, nil, nil, nil)
+	mux := http.NewServeMux()
+	srv.Register(mux)
+
+	// Negative length via HTTP falls back to default ArchivesPerPage (10), not all 12.
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?length=-1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search length=-1 status=%d", rec.Code)
+	}
+	var searchRes model.SearchResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &searchRes); err != nil {
+		t.Fatalf("decode searchRes: %v", err)
+	}
+	if len(searchRes.Data) != 10 || searchRes.RecordsFiltered != 12 {
+		t.Fatalf("length=-1 len=%d filtered=%d, want len=10 filtered=12", len(searchRes.Data), searchRes.RecordsFiltered)
+	}
+
+	// Excessive length via HTTP succeeds safely (clamped to MaxSearchLimit).
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?length=999999999", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search excessive length status=%d", rec.Code)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &searchRes); err != nil {
+		t.Fatalf("decode excessive searchRes: %v", err)
+	}
+	if len(searchRes.Data) != 12 {
+		t.Fatalf("excessive length len=%d, want 12", len(searchRes.Data))
+	}
+
+	// Excessive random count via HTTP succeeds safely (both groupby_tanks=false and true).
+	for _, grouped := range []string{"false", "true"} {
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search/random?count=999999999&groupby_tanks="+grouped, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("random grouped=%s status=%d", grouped, rec.Code)
+		}
+		var randRes model.RandomResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &randRes); err != nil {
+			t.Fatalf("decode randRes: %v", err)
+		}
+		if len(randRes.Data) != 12 || randRes.RecordsTotal != 12 {
+			t.Fatalf("random grouped=%s len=%d total=%d, want 12", grouped, len(randRes.Data), randRes.RecordsTotal)
+		}
+	}
+
+	// Negative random count falls back to default (10).
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search/random?count=-5", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("random count=-5 status=%d", rec.Code)
+	}
+	var randRes model.RandomResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &randRes); err != nil {
+		t.Fatalf("decode randRes count=-5: %v", err)
+	}
+	if len(randRes.Data) != 10 {
+		t.Fatalf("random count=-5 len=%d, want 10", len(randRes.Data))
+	}
+}
