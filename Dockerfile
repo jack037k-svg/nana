@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Stage 1: Build React + Vite SPA
-FROM --platform=$BUILDPLATFORM ghcr.io/pnpm/pnpm:12 AS pnpm
+FROM --platform=$BUILDPLATFORM ghcr.io/pnpm/pnpm:12-alpine AS pnpm
 
 FROM --platform=$BUILDPLATFORM node:26-alpine AS web-builder
 WORKDIR /src/web
