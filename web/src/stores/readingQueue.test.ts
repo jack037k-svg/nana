@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Archive } from '@/api/types';
 import {
   clearReadingQueue,
+  ensureAdjacentCommitted,
   getReadingQueue,
   peekAdjacentIdsFromQueue,
   resolveAdjacentArchive,
@@ -122,5 +123,112 @@ describe('peekAdjacentIdsFromQueue', () => {
 
     expect(peekAdjacentIdsFromQueue('a3')).toEqual({ prevId: 'a2' });
     expect(getReadingQueue()?.index).toBe(0);
+  });
+});
+
+describe('ensureAdjacentCommitted', () => {
+  beforeEach(() => {
+    clearReadingQueue();
+  });
+
+  it('does not fetch anything when both neighbours are already queued', async () => {
+    setReadingQueueFromArchives([makeArchive('a1'), makeArchive('a2'), makeArchive('a3')], 'a2');
+    const fetchRandom = vi.fn(async () => [makeArchive('r1')]);
+    const fetchNextPage = vi.fn(async () => ({
+      data: [makeArchive('a4')],
+      recordsFiltered: 4,
+      recordsTotal: 4,
+    }));
+
+    const res = await ensureAdjacentCommitted('a2', { fetchRandom, fetchNextPage });
+    expect(res).toEqual({ prevId: 'a1', nextId: 'a3' });
+    expect(fetchRandom).not.toHaveBeenCalled();
+    expect(fetchNextPage).not.toHaveBeenCalled();
+  });
+
+  it('commits a random prev neighbour when prev is missing but next is queued', async () => {
+    setReadingQueueFromArchives([makeArchive('a1'), makeArchive('a2')], 'a1');
+    const fetchRandom = vi.fn(async () => [makeArchive('r1'), makeArchive('r2')]);
+
+    const res = await ensureAdjacentCommitted('a1', { fetchRandom });
+    expect(res).toEqual({ prevId: 'r1', nextId: 'a2' });
+    expect(fetchRandom).toHaveBeenCalledTimes(1);
+    expect(peekAdjacentIdsFromQueue('a1')).toEqual({ prevId: 'r1', nextId: 'a2' });
+  });
+
+  it('extends the queue via continuation for a missing next instead of random', async () => {
+    setReadingQueueFromArchives([makeArchive('a1'), makeArchive('a2')], 'a2', {
+      sortby: 'title',
+      order: 'asc',
+      nextStart: 2,
+      recordsFiltered: 4,
+    });
+    const fetchRandom = vi.fn(async () => [makeArchive('r1')]);
+    const fetchNextPage = vi.fn(async () => ({
+      data: [makeArchive('a3'), makeArchive('a4')],
+      recordsFiltered: 4,
+      recordsTotal: 4,
+    }));
+
+    const res = await ensureAdjacentCommitted('a2', { fetchRandom, fetchNextPage });
+    expect(res).toEqual({ prevId: 'a1', nextId: 'a3' });
+    expect(fetchRandom).not.toHaveBeenCalled();
+    expect(getReadingQueue()?.ids).toEqual(['a1', 'a2', 'a3', 'a4']);
+  });
+
+  it('falls back to random for next when continuation is exhausted', async () => {
+    setReadingQueueFromArchives([makeArchive('a1'), makeArchive('a2')], 'a2', {
+      sortby: 'title',
+      order: 'asc',
+      nextStart: 2,
+      recordsFiltered: 2,
+    });
+    const fetchRandom = vi.fn(async () => [makeArchive('r1')]);
+    const fetchNextPage = vi.fn(async () => ({
+      data: [] as Archive[],
+      recordsFiltered: 2,
+      recordsTotal: 2,
+    }));
+
+    const res = await ensureAdjacentCommitted('a2', { fetchRandom, fetchNextPage });
+    expect(res).toEqual({ prevId: 'a1', nextId: 'r1' });
+    expect(fetchNextPage).not.toHaveBeenCalled();
+  });
+
+  it('commits distinct random picks when both sides are missing', async () => {
+    setReadingQueueFromArchives([makeArchive('a1')], 'a1');
+    const fetchRandom = vi.fn(async () => [makeArchive('r1'), makeArchive('r2')]);
+
+    const res = await ensureAdjacentCommitted('a1', { fetchRandom });
+    expect(res).toEqual({ prevId: 'r1', nextId: 'r2' });
+    expect(fetchRandom).toHaveBeenCalledTimes(2);
+  });
+
+  it('attempts the other side when one side fails to resolve', async () => {
+    setReadingQueueFromArchives([makeArchive('a1')], 'a1');
+    const fetchRandom = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce([makeArchive('r2')]);
+
+    const res = await ensureAdjacentCommitted('a1', { fetchRandom, priorityDir: 'prev' });
+    expect(res).toEqual({ nextId: 'r2' });
+  });
+
+  it('shares one in-flight promise for concurrent calls on the same archive', async () => {
+    setReadingQueueFromArchives([makeArchive('a1')], 'a1');
+    let release!: (v: Archive[]) => void;
+    const gate = new Promise<Archive[]>((resolve) => {
+      release = resolve;
+    });
+    const fetchRandom = vi.fn(() => gate);
+
+    const first = ensureAdjacentCommitted('a1', { fetchRandom });
+    const second = ensureAdjacentCommitted('a1', { fetchRandom });
+    expect(second).toBe(first);
+
+    release([makeArchive('r1'), makeArchive('r2')]);
+    await expect(first).resolves.toEqual({ prevId: 'r1', nextId: 'r2' });
+    expect(fetchRandom).toHaveBeenCalledTimes(2);
   });
 });

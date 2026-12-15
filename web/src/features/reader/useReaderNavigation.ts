@@ -15,6 +15,7 @@ import {
   isVerticalMode,
   type PageDimensions,
 } from './engine';
+import { fetchContinuationPage, fetchRandomArchives } from './adjacentArchiveFetchers';
 import { useReaderFullscreen } from './useReaderFullscreen';
 import { useReaderPreloader } from './useReaderPreloader';
 import { useReaderProgress } from './useReaderProgress';
@@ -157,22 +158,8 @@ export function useReaderNavigation({
         const res = await resolveAdjacentArchive(
           archiveId,
           dir,
-          async () => {
-            const rand = await api.searchRandom({ count: 6 });
-            return rand.data;
-          },
-          (cont) =>
-            api.search({
-              category: cont.category,
-              filter: cont.filter,
-              start: cont.nextStart,
-              sortby: cont.sortby,
-              order: cont.order,
-              newonly: cont.newonly,
-              untaggedonly: cont.untaggedonly,
-              hidecompleted: cont.hidecompleted,
-              groupby_tanks: cont.groupby_tanks,
-            })
+          fetchRandomArchives,
+          fetchContinuationPage
         );
 
         if (!res) {

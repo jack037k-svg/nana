@@ -55,7 +55,7 @@ export function ReaderPage() {
     onArchiveChange: handleArchiveChange,
   });
 
-  const adjacentPreviews = useAdjacentEpisodePreviews(id, nav.endPageEdge !== null);
+  const adjacentPreviews = useAdjacentEpisodePreviews(id, nav.endPageEdge);
 
   const hasOverlayOpen = showQuickSettings || showThumbs || isDetailOpen || Boolean(nav.endPageEdge);
 

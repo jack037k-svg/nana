@@ -20,7 +20,7 @@ const THUMB_BOX_CLASS =
   'relative aspect-[3/4] w-full max-w-[112px] overflow-hidden rounded-xl bg-white/10 ring-1 ring-white/15';
 
 /** Cover thumbnail for an episode card; decorative (the button carries the accessible name). */
-function EpisodeThumb({ id }: { id?: string }) {
+function EpisodeThumb({ id, pending }: { id?: string; pending?: boolean }) {
   const imgRef = useRef<HTMLImageElement>(null);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -36,6 +36,14 @@ function EpisodeThumb({ id }: { id?: string }) {
       setLoaded(false);
     }
   }, [src]);
+
+  if (!id && pending) {
+    return (
+      <div className={THUMB_BOX_CLASS} aria-hidden="true">
+        <div className="absolute inset-0 animate-pulse bg-white/10" />
+      </div>
+    );
+  }
 
   if (!id || failed) {
     return (
@@ -82,7 +90,7 @@ function EpisodeCardButton({ preview, label, busy, onClick }: EpisodeCardButtonP
       aria-label={ariaLabel}
       className="flex min-w-0 flex-1 flex-col items-center gap-2 rounded-2xl px-2 py-2.5 text-white/90 transition hover:bg-white/10 hover:text-white active:scale-95 disabled:opacity-50 max-w-[136px]"
     >
-      <EpisodeThumb key={preview.id ?? 'none'} id={preview.id} />
+      <EpisodeThumb key={preview.id ?? 'none'} id={preview.id} pending={preview.pending} />
       <span className="text-base font-semibold">{label}</span>
       <span className="flex h-4 w-full items-center justify-center">
         {preview.titleLoading ? (
@@ -178,9 +186,9 @@ export function EndPageOverlay({
     onDismiss();
   };
 
-  // Card mode only when at least one neighbour is known from the queue;
-  // otherwise keep the compact text buttons exactly as before.
-  const useCards = Boolean(prevPreview.id || nextPreview.id);
+  // Card mode when a neighbour is known or being resolved; otherwise keep
+  // the compact text buttons exactly as before.
+  const useCards = Boolean(prevPreview.id || nextPreview.id || prevPreview.pending || nextPreview.pending);
 
   return (
     <div

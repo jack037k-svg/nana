@@ -275,3 +275,77 @@ export async function resolveAdjacentArchive(
   appendRandomToQueue(currentId, picked.id, dir);
   return { id: picked.id, isRandom: true };
 }
+
+export interface EnsureAdjacentCommittedOptions {
+  fetchRandom: () => Promise<Archive[]>;
+  fetchNextPage?: (continuation: ReadingQueueContinuation) => Promise<SearchResponse>;
+  /** Side to resolve first (typically the direction of the reached edge). */
+  priorityDir?: 'prev' | 'next';
+}
+
+const ensureAdjacentInFlight = new Map<
+  string,
+  Promise<{ prevId?: string; nextId?: string }>
+>();
+
+/**
+ * Commits any missing neighbours of `currentId` into the queue, resolving
+ * each missing side through the same queued → continuation → random order
+ * as click-time navigation. Used when the end-page overlay opens so the
+ * previewed thumbnails are the actual destinations. Once committed, the
+ * neighbours stay stable across dismiss/reopen (no re-roll). Concurrent
+ * calls for the same archive share one in-flight promise; a failure on one
+ * side does not stop the other side from being attempted.
+ */
+export function ensureAdjacentCommitted(
+  currentId: string,
+  opts: EnsureAdjacentCommittedOptions
+): Promise<{ prevId?: string; nextId?: string }> {
+  const existing = ensureAdjacentInFlight.get(currentId);
+  if (existing) return existing;
+
+  const promise = (async () => {
+    const first: 'prev' | 'next' = opts.priorityDir === 'next' ? 'next' : 'prev';
+    const order: Array<'prev' | 'next'> = [first, first === 'prev' ? 'next' : 'prev'];
+
+    for (const dir of order) {
+      const before = peekAdjacentIdsFromQueue(currentId);
+      if (dir === 'prev' ? before.prevId : before.nextId) continue;
+
+      try {
+        await resolveAdjacentArchive(
+          currentId,
+          dir,
+          async () => {
+            // Exclude the current archive and its known neighbours so the
+            // second side does not commit the same random pick as the first.
+            const neighbours = peekAdjacentIdsFromQueue(currentId);
+            const excluded = new Set(
+              [currentId, neighbours.prevId, neighbours.nextId].filter(
+                (x): x is string => Boolean(x)
+              )
+            );
+            const candidates = await opts.fetchRandom();
+            return candidates.filter((a) => !excluded.has(a.id));
+          },
+          opts.fetchNextPage
+        );
+      } catch {
+        // Leave this side unresolved; the other side is still attempted and
+        // click-time navigation will retry with its own error handling.
+      }
+    }
+
+    return peekAdjacentIdsFromQueue(currentId);
+  })();
+
+  ensureAdjacentInFlight.set(currentId, promise);
+  const clearInFlight = () => {
+    if (ensureAdjacentInFlight.get(currentId) === promise) {
+      ensureAdjacentInFlight.delete(currentId);
+    }
+  };
+  void promise.then(clearInFlight, clearInFlight);
+
+  return promise;
+}
