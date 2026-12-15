@@ -13,6 +13,7 @@ import { ReaderTopBar } from './ReaderTopBar';
 import { ReaderViewport } from './ReaderViewport';
 import { usePageAutoScrollTicker, useReaderAutoScroll } from './useReaderAutoScroll';
 import { useReaderHud } from './useReaderHud';
+import { useAdjacentEpisodePreviews } from './useAdjacentEpisodePreviews';
 import { useReaderNavigation } from './useReaderNavigation';
 import { VerticalReader } from './VerticalReader';
 
@@ -53,6 +54,8 @@ export function ReaderPage() {
     onThumbBust: handleThumbBust,
     onArchiveChange: handleArchiveChange,
   });
+
+  const adjacentPreviews = useAdjacentEpisodePreviews(id, nav.endPageEdge !== null);
 
   const hasOverlayOpen = showQuickSettings || showThumbs || isDetailOpen || Boolean(nav.endPageEdge);
 
@@ -182,6 +185,8 @@ export function ReaderPage() {
         edge={nav.endPageEdge}
         rtl={nav.rtl}
         busy={nav.switchingEpisode}
+        prevPreview={adjacentPreviews.prev}
+        nextPreview={adjacentPreviews.next}
         onPrevEpisode={() => void nav.goEpisode('prev')}
         onNextEpisode={() => void nav.goEpisode('next')}
         onExit={() => navigate(-1)}

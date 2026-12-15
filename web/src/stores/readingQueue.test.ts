@@ -3,7 +3,9 @@ import type { Archive } from '@/api/types';
 import {
   clearReadingQueue,
   getReadingQueue,
+  peekAdjacentIdsFromQueue,
   resolveAdjacentArchive,
+  setReadingQueue,
   setReadingQueueFromArchives,
 } from './readingQueue';
 
@@ -84,5 +86,41 @@ describe('readingQueue pagination continuation', () => {
     const res = await resolveAdjacentArchive('h1', 'next', fetchRandom, fetchNextPage);
     expect(res).toEqual({ id: 'rand2', isRandom: true });
     expect(getReadingQueue()?.continuation).toBeUndefined();
+  });
+});
+
+describe('peekAdjacentIdsFromQueue', () => {
+  beforeEach(() => {
+    clearReadingQueue();
+  });
+
+  it('returns both neighbours in the middle without committing the index', () => {
+    setReadingQueueFromArchives([makeArchive('a1'), makeArchive('a2'), makeArchive('a3')], 'a2');
+
+    expect(peekAdjacentIdsFromQueue('a2')).toEqual({ prevId: 'a1', nextId: 'a3' });
+    expect(getReadingQueue()?.index).toBe(1);
+  });
+
+  it('omits the prev side at the head and the next side at the tail', () => {
+    setReadingQueueFromArchives([makeArchive('a1'), makeArchive('a2'), makeArchive('a3')], 'a1');
+
+    expect(peekAdjacentIdsFromQueue('a1')).toEqual({ nextId: 'a2' });
+    expect(peekAdjacentIdsFromQueue('a3')).toEqual({ prevId: 'a2' });
+  });
+
+  it('returns empty previews when there is no queue or the id is absent', () => {
+    expect(peekAdjacentIdsFromQueue('a1')).toEqual({});
+
+    setReadingQueueFromArchives([makeArchive('a1')], 'a1');
+    expect(peekAdjacentIdsFromQueue('missing')).toEqual({});
+    expect(peekAdjacentIdsFromQueue('a1')).toEqual({});
+  });
+
+  it('falls back to indexOf when the stored index is stale, without persisting it', () => {
+    setReadingQueue(['a1', 'a2', 'a3'], 'a1');
+    expect(getReadingQueue()?.index).toBe(0);
+
+    expect(peekAdjacentIdsFromQueue('a3')).toEqual({ prevId: 'a2' });
+    expect(getReadingQueue()?.index).toBe(0);
   });
 });

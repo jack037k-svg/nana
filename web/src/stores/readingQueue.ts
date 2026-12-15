@@ -101,6 +101,33 @@ export function setReadingQueueFromArchives(
   setReadingQueue(ids, activeId, continuation);
 }
 
+function resolveQueueIndex(queue: ReadingQueueState, currentId: string): number {
+  let idx = queue.index;
+  if (idx < 0 || idx >= queue.ids.length || queue.ids[idx] !== currentId) {
+    idx = queue.ids.indexOf(currentId);
+  }
+  return idx;
+}
+
+/**
+ * Reads both neighbouring ids around `currentId` without mutating the queue.
+ * Unlike `resolveAdjacentArchive`, this never advances the index, fetches
+ * continuation pages, or falls back to random — ids are simply absent when
+ * the queue has no neighbour on that side. Used for display-only previews.
+ */
+export function peekAdjacentIdsFromQueue(currentId: string): { prevId?: string; nextId?: string } {
+  const queue = loadQueue();
+  if (!queue || queue.ids.length === 0) return {};
+
+  const idx = resolveQueueIndex(queue, currentId);
+  if (idx === -1) return {};
+
+  return {
+    ...(idx > 0 ? { prevId: queue.ids[idx - 1] } : {}),
+    ...(idx < queue.ids.length - 1 ? { nextId: queue.ids[idx + 1] } : {}),
+  };
+}
+
 export function peekAdjacentFromQueue(
   currentId: string,
   dir: 'prev' | 'next'
@@ -108,10 +135,7 @@ export function peekAdjacentFromQueue(
   const queue = loadQueue();
   if (!queue || queue.ids.length === 0) return null;
 
-  let idx = queue.index;
-  if (idx < 0 || idx >= queue.ids.length || queue.ids[idx] !== currentId) {
-    idx = queue.ids.indexOf(currentId);
-  }
+  const idx = resolveQueueIndex(queue, currentId);
   if (idx === -1) return null;
 
   const targetIdx = dir === 'next' ? idx + 1 : idx - 1;
