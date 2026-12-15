@@ -4,9 +4,13 @@
 .dockerignore
 README.md
 AGENTS.md
+LICENSE
+docs/
+rules.example.json
 compose.example.yml
 compose.yml
 compose.override.yml
+.buildkit-cache/
 debug/
 ref/
 content/
