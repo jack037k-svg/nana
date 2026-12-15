@@ -218,7 +218,7 @@ func (m *Manager) generateAndWrite(ctx context.Context, absCBZPath string, page 
 	wb := m.bufPool.Get().(*workerBuf)
 	defer m.putWorkerBuf(wb)
 
-	raw, _, err := m.pool.ReadPageByIndex(absCBZPath, page, wb.src)
+	raw, meta, err := m.pool.ReadPageByIndex(absCBZPath, page, wb.src)
 	if err != nil {
 		return "", err
 	}
@@ -231,7 +231,10 @@ func (m *Manager) generateAndWrite(ctx context.Context, absCBZPath string, page 
 	}
 	raw = nil
 	if err != nil {
-		return "", err
+		if meta.Path != "" {
+			return "", fmt.Errorf("page %d (%s): %w", page, meta.Path, err)
+		}
+		return "", fmt.Errorf("page %d: %w", page, err)
 	}
 
 	wb.out.Reset()
@@ -295,31 +298,110 @@ func ensureNRGBABuf(wb *workerBuf, w, h int) *image.NRGBA {
 	return wb.thumb
 }
 
+func decodeStaticWebP(ctx context.Context, raw []byte, srcW, srcH, maxWidth int, wb *workerBuf) (image.Image, int64, error) {
+	dstW, dstH := targetDimensions(srcW, srcH, maxWidth)
+	opts := &decoder.Options{
+		UseThreads: false,
+	}
+	if dstW < srcW || dstH < srcH {
+		opts.Scale = image.Rect(0, 0, dstW, dstH)
+	}
+	dst := ensureNRGBABuf(wb, dstW, dstH)
+	est := int64(dstW) * int64(dstH) * 4
+
+	dec, err := decoder.NewDecoderBytes(raw, opts)
+	if err == nil {
+		img, decErr := dec.DecodeInto(dst)
+		if decErr == nil {
+			return img, est, nil
+		}
+		err = decErr
+	}
+	img, decErr := webp.DecodeContext(ctx, bytes.NewReader(raw), opts)
+	if decErr == nil {
+		return img, est, nil
+	}
+	if decErr != nil {
+		return nil, 0, decErr
+	}
+	return nil, 0, err
+}
+
+func (m *Manager) decodeAnimatedWebP(ctx context.Context, raw []byte, maxWidth int, wb *workerBuf) (image.Image, int64, error) {
+	af, ok := extractWebPFirstFrame(raw)
+	if !ok {
+		return nil, 0, errors.New("animated webp has no decodable first frame")
+	}
+
+	srcW, srcH := af.frameW, af.frameH
+	if srcW <= 0 || srcH <= 0 {
+		feats, err := webp.GetFeatures(bytes.NewReader(af.staticWebP))
+		if err != nil {
+			return nil, 0, err
+		}
+		srcW, srcH = feats.Width, feats.Height
+	}
+	if srcW <= 0 || srcH <= 0 {
+		return nil, 0, errors.New("animated webp first frame has invalid dimensions")
+	}
+
+	fullCanvas := af.frameX == 0 && af.frameY == 0 &&
+		(af.canvasW == 0 || (srcW == af.canvasW && srcH == af.canvasH))
+	if fullCanvas {
+		return decodeStaticWebP(ctx, af.staticWebP, srcW, srcH, maxWidth, wb)
+	}
+
+	if af.canvasW <= 0 || af.canvasH <= 0 || int64(af.canvasW)*int64(af.canvasH) > webpAnimMaxCanvasPixels {
+		return nil, 0, errors.New("animated webp canvas dimensions out of range")
+	}
+
+	if int64(af.canvasW)*int64(af.canvasH) > largeImagePixels {
+		m.largeImgMu.Lock()
+		defer m.largeImgMu.Unlock()
+	}
+
+	frameImg, err := webp.DecodeContext(ctx, bytes.NewReader(af.staticWebP), &decoder.Options{UseThreads: false})
+	if err != nil {
+		return nil, 0, err
+	}
+	canvas := compositeFrameOnCanvas(frameImg, af.canvasW, af.canvasH, af.frameX, af.frameY, af.bg, af.hasBG)
+	est := int64(af.canvasW) * int64(af.canvasH) * 4
+
+	dstW, dstH := targetDimensions(af.canvasW, af.canvasH, maxWidth)
+	if dstW == af.canvasW && dstH == af.canvasH {
+		return canvas, est, nil
+	}
+	dst := ensureNRGBABuf(wb, dstW, dstH)
+	downscaleImage(dst, canvas)
+	return dst, est, nil
+}
+
 func (m *Manager) decodeAndResize(ctx context.Context, raw []byte, maxWidth int, wb *workerBuf) (image.Image, int64, error) {
-	// Fast path for WebP: decode with on-the-fly scaling straight into reusable buffer.
+	// Fast path for WebP: decode with on-the-fly scaling straight into reusable buffer,
+	// or extract the first frame when the WebP container is animated.
 	if isWebPHeader(raw) {
-		feats, err := webp.GetFeatures(bytes.NewReader(raw))
-		if err == nil && feats.Width > 0 && feats.Height > 0 {
-			dstW, dstH := targetDimensions(feats.Width, feats.Height, maxWidth)
-			opts := &decoder.Options{
-				UseThreads: false,
-			}
-			if dstW < feats.Width || dstH < feats.Height {
-				opts.Scale = image.Rect(0, 0, dstW, dstH)
-			}
-			dst := ensureNRGBABuf(wb, dstW, dstH)
-			est := int64(dstW) * int64(dstH) * 4
-			dec, err := decoder.NewDecoderBytes(raw, opts)
+		feats, featErr := webp.GetFeatures(bytes.NewReader(raw))
+		lastErr := featErr
+
+		if featErr == nil && !feats.HasAnimation && feats.Width > 0 && feats.Height > 0 {
+			img, est, err := decodeStaticWebP(ctx, raw, feats.Width, feats.Height, maxWidth, wb)
 			if err == nil {
-				img, decErr := dec.DecodeInto(dst)
-				if decErr == nil {
-					return img, est, nil
-				}
-			}
-			if img, decErr := webp.DecodeContext(ctx, bytes.NewReader(raw), opts); decErr == nil {
 				return img, est, nil
 			}
+			lastErr = err
 		}
+
+		if (featErr == nil && feats.HasAnimation) || isAnimatedWebPHeader(raw) || lastErr != nil {
+			img, est, err := m.decodeAnimatedWebP(ctx, raw, maxWidth, wb)
+			if err == nil {
+				return img, est, nil
+			}
+			if lastErr == nil || (featErr == nil && feats.HasAnimation) {
+				lastErr = err
+			}
+		}
+
+		return nil, 0, fmt.Errorf("%w: %v", ErrUnsupportedFormat, lastErr)
 	}
 
 	// Peek dimensions cheaply; serialize very large (>4MP) decodes so concurrent workers

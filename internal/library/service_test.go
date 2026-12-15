@@ -202,3 +202,84 @@ func TestQueueScanReapplyRulesAndRegenThumbsJobs(t *testing.T) {
 		t.Fatalf("ServerInfo: err=%v info=%+v", err, info)
 	}
 }
+
+func TestQueueRegenThumbsRecordsFailureDetails(t *testing.T) {
+	svc, st, contentDir := setupTestService(t)
+	ctx := context.Background()
+
+	subDir := filepath.Join(contentDir, "Author")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	cbzPath := filepath.Join(subDir, "BrokenComic.cbz")
+	f, err := os.Create(cbzPath)
+	if err != nil {
+		t.Fatalf("create cbz: %v", err)
+	}
+	zw := zip.NewWriter(f)
+	w, _ := zw.Create("001_broken.webp")
+	_, _ = w.Write([]byte("RIFF\x10\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00"))
+	_ = zw.Close()
+	_ = f.Close()
+
+	scanID, _, err := svc.QueueScan(ctx)
+	if err != nil {
+		t.Fatalf("QueueScan: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		js, err := st.GetJob(ctx, scanID)
+		if err != nil {
+			t.Fatalf("GetJob scan: %v", err)
+		}
+		if js.State == "finished" {
+			break
+		}
+		if js.State == "failed" || time.Now().After(deadline) {
+			t.Fatalf("scan job failed: %+v", js)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	thumbID, _, err := svc.QueueRegenThumbs(ctx, false)
+	if err != nil {
+		t.Fatalf("QueueRegenThumbs: %v", err)
+	}
+	var jobNotes map[string]any
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		js, err := st.GetJob(ctx, thumbID)
+		if err != nil {
+			t.Fatalf("GetJob regen: %v", err)
+		}
+		if js.State == "finished" {
+			jobNotes = js.Notes
+			break
+		}
+		if js.State == "failed" || time.Now().After(deadline) {
+			t.Fatalf("regen job failed: %+v", js)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	if got, _ := jobNotes["failed"].(float64); got != 1 {
+		t.Fatalf("expected failed=1, got %+v", jobNotes)
+	}
+	rawFailures, ok := jobNotes["failures"].([]any)
+	if !ok || len(rawFailures) != 1 {
+		t.Fatalf("expected 1 failure detail, got %+v", jobNotes["failures"])
+	}
+	item, ok := rawFailures[0].(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected failure item type: %T", rawFailures[0])
+	}
+	if item["path"] != "Author/BrokenComic.cbz" {
+		t.Fatalf("unexpected path: %v", item["path"])
+	}
+	if page, _ := item["page"].(float64); page != 1 {
+		t.Fatalf("unexpected page: %v", item["page"])
+	}
+	if errStr, _ := item["error"].(string); errStr == "" || !bytes.Contains([]byte(errStr), []byte("001_broken.webp")) {
+		t.Fatalf("expected entry filename in error, got %q", errStr)
+	}
+}

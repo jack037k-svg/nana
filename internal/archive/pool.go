@@ -364,15 +364,15 @@ func (p *Pool) OpenPage(filePath, pagePath string) (*PageStream, error) {
 }
 
 // ReadPageByIndex reads a 1-based page into a byte slice (reusing dst if large enough).
-func (p *Pool) ReadPageByIndex(filePath string, pageIndex int, dst []byte) ([]byte, string, error) {
+func (p *Pool) ReadPageByIndex(filePath string, pageIndex int, dst []byte) ([]byte, PageMeta, error) {
 	entry, err := p.acquire(filePath)
 	if err != nil {
-		return nil, "", err
+		return nil, PageMeta{}, err
 	}
 	defer p.release(entry)
 
 	if len(entry.pages) == 0 {
-		return nil, "", ErrEmptyArchive
+		return nil, PageMeta{}, ErrEmptyArchive
 	}
 	if pageIndex < 1 {
 		pageIndex = 1
@@ -383,7 +383,7 @@ func (p *Pool) ReadPageByIndex(filePath string, pageIndex int, dst []byte) ([]by
 	meta := &entry.pages[pageIndex-1]
 	rc, pageSize, err := entry.openPageReader(meta)
 	if err != nil {
-		return nil, "", err
+		return nil, PageMeta{}, err
 	}
 	defer rc.Close()
 
@@ -397,33 +397,33 @@ func (p *Pool) ReadPageByIndex(filePath string, pageIndex int, dst []byte) ([]by
 		}
 		n, readErr := io.ReadFull(rc, dst)
 		if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
-			return dst[:n], meta.ContentType, nil
+			return dst[:n], *meta, nil
 		}
 		if readErr != nil {
-			return nil, "", readErr
+			return nil, PageMeta{}, readErr
 		}
 		// Guard against streams longer than reported size (e.g. malformed ZIP header or grown file).
 		var extra [1]byte
 		en, err := rc.Read(extra[:])
 		if en == 0 && (err == nil || errors.Is(err, io.EOF)) {
-			return dst[:n], meta.ContentType, nil
+			return dst[:n], *meta, nil
 		}
 		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, "", err
+			return nil, PageMeta{}, err
 		}
 		out := make([]byte, n+en)
 		copy(out, dst[:n])
 		copy(out[n:], extra[:en])
 		rest, err := io.ReadAll(rc)
 		if err != nil {
-			return nil, "", err
+			return nil, PageMeta{}, err
 		}
-		return append(out, rest...), meta.ContentType, nil
+		return append(out, rest...), *meta, nil
 	}
 
 	data, err := io.ReadAll(rc)
 	if err != nil {
-		return nil, "", err
+		return nil, PageMeta{}, err
 	}
-	return data, meta.ContentType, nil
+	return data, *meta, nil
 }

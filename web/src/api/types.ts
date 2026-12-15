@@ -138,6 +138,14 @@ export type JobState = 'inactive' | 'active' | 'finished' | 'failed' | 'cancelle
 
 export type JobTask = 'library_scan' | 'reapply_path_rules' | 'regen_thumbs' | 'page_thumbs';
 
+export interface JobFailureItem {
+  id: string;
+  title: string;
+  path: string;
+  page: number;
+  error: string;
+}
+
 export interface JobNotes {
   phase?: 'walking' | 'scanning' | 'processing' | 'finalizing' | string;
   total_files?: number;
@@ -147,6 +155,7 @@ export interface JobNotes {
   missing?: number;
   errors?: number;
   failed?: number;
+  failures?: JobFailureItem[];
   updated?: number;
   force?: boolean;
   [key: string]: unknown;

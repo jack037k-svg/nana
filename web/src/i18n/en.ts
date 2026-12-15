@@ -467,6 +467,10 @@ export const en = {
   'settings.jobHistoryEmpty': 'No job history yet',
   'settings.jobHistoryShowAll': 'Show all ({count})',
   'settings.jobHistoryShowLess': 'Show less',
+  'settings.jobFailuresShow': 'Show failed files ({count})',
+  'settings.jobFailuresHide': 'Hide failed files',
+  'settings.jobFailuresTruncated': 'Showing first {shown} of {total} failed items',
+  'settings.jobFailurePage': 'P.{page}',
   'settings.deviceBackupHeading': 'Device Settings Backup',
   'settings.deviceBackupDesc':
     'Export or restore this browser’s local theme, display, shelf, and reader settings as JSON',

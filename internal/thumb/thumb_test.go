@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -11,6 +12,7 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -564,4 +566,271 @@ func BenchmarkDownscaleAndEncodeWebP(b *testing.B) {
 			}
 		}
 	})
+}
+
+func makeStaticWebPForTest(t *testing.T, w, h int, lossless, withAlpha bool) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			a := uint8(255)
+			if withAlpha && x < w/2 {
+				a = 128
+			}
+			img.SetNRGBA(x, y, color.NRGBA{R: uint8((x * 3) % 256), G: uint8((y * 5) % 256), B: 180, A: a})
+		}
+	}
+	var (
+		opts *encoder.Options
+		err  error
+	)
+	if lossless {
+		opts, err = encoder.NewLosslessEncoderOptions(encoder.PresetDefault, 4)
+	} else {
+		opts, err = encoder.NewLossyEncoderOptions(encoder.PresetDefault, 80)
+	}
+	if err != nil {
+		t.Fatalf("webp opts: %v", err)
+	}
+	var buf bytes.Buffer
+	if err := webp.Encode(&buf, img, opts); err != nil {
+		t.Fatalf("webp encode: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func extractRawChunksForTest(t *testing.T, staticWebP []byte) (alphChunk, imgChunk []byte) {
+	t.Helper()
+	if !isWebPHeader(staticWebP) {
+		t.Fatalf("invalid static webp fixture")
+	}
+	cur := staticWebP[12:]
+	for len(cur) > 0 {
+		cc, _, raw, rest, ok := nextRIFFChunk(cur)
+		if !ok {
+			t.Fatalf("invalid chunk in fixture")
+		}
+		cur = rest
+		switch cc {
+		case "ALPH":
+			alphChunk = raw
+		case "VP8 ", "VP8L":
+			imgChunk = raw
+		}
+	}
+	if len(imgChunk) == 0 {
+		t.Fatalf("missing image chunk in fixture")
+	}
+	return alphChunk, imgChunk
+}
+
+func buildAnimatedWebPFixture(t *testing.T, canvasW, canvasH, frameX, frameY, frameW, frameH int, frames [][]byte, bg color.NRGBA) []byte {
+	t.Helper()
+	var body bytes.Buffer
+
+	// VP8X (10 bytes payload)
+	var vp8x [10]byte
+	vp8x[0] = 0x02 // ANIMATION_FLAG
+	writeU24LE(vp8x[4:7], canvasW-1)
+	writeU24LE(vp8x[7:10], canvasH-1)
+	body.WriteString("VP8X")
+	_ = binary.Write(&body, binary.LittleEndian, uint32(10))
+	body.Write(vp8x[:])
+
+	// ANIM (6 bytes payload: BGRA + loop count)
+	body.WriteString("ANIM")
+	_ = binary.Write(&body, binary.LittleEndian, uint32(6))
+	body.Write([]byte{bg.B, bg.G, bg.R, bg.A, 0, 0})
+
+	for _, fr := range frames {
+		alph, img := extractRawChunksForTest(t, fr)
+		var anmfPayload bytes.Buffer
+		var hdr [16]byte
+		writeU24LE(hdr[0:3], frameX/2)
+		writeU24LE(hdr[3:6], frameY/2)
+		writeU24LE(hdr[6:9], frameW-1)
+		writeU24LE(hdr[9:12], frameH-1)
+		writeU24LE(hdr[12:15], 100)
+		anmfPayload.Write(hdr[:])
+		if len(alph) > 0 {
+			anmfPayload.Write(alph)
+			if len(alph)&1 == 1 {
+				anmfPayload.WriteByte(0)
+			}
+		}
+		anmfPayload.Write(img)
+		if len(img)&1 == 1 {
+			anmfPayload.WriteByte(0)
+		}
+
+		body.WriteString("ANMF")
+		_ = binary.Write(&body, binary.LittleEndian, uint32(anmfPayload.Len()))
+		body.Write(anmfPayload.Bytes())
+		if anmfPayload.Len()&1 == 1 {
+			body.WriteByte(0)
+		}
+	}
+
+	var out bytes.Buffer
+	out.WriteString("RIFF")
+	_ = binary.Write(&out, binary.LittleEndian, uint32(4+body.Len()))
+	out.WriteString("WEBP")
+	out.Write(body.Bytes())
+	return out.Bytes()
+}
+
+func TestAnimatedWebPFirstFrameThumbnails(t *testing.T) {
+	dir := t.TempDir()
+	cbzPath := filepath.Join(dir, "anim.cbz")
+
+	// Page 1: Full-size animated lossy VP8
+	animVP8 := buildAnimatedWebPFixture(t, 800, 1200, 0, 0, 800, 1200, [][]byte{
+		makeStaticWebPForTest(t, 800, 1200, false, false),
+		makeStaticWebPForTest(t, 800, 1200, false, false),
+	}, color.NRGBA{0, 0, 0, 255})
+
+	// Page 2: Full-size animated lossless VP8L
+	animVP8L := buildAnimatedWebPFixture(t, 600, 900, 0, 0, 600, 900, [][]byte{
+		makeStaticWebPForTest(t, 600, 900, true, true),
+	}, color.NRGBA{0, 0, 0, 0})
+
+	// Page 3: Full-size animated lossy VP8 + ALPH
+	animAlpha := buildAnimatedWebPFixture(t, 600, 900, 0, 0, 600, 900, [][]byte{
+		makeStaticWebPForTest(t, 600, 900, false, true),
+	}, color.NRGBA{0, 0, 0, 0})
+
+	// Page 4: Partial offset frame on 800x1200 canvas (BGRA background check)
+	animPartial := buildAnimatedWebPFixture(t, 800, 1200, 100, 200, 400, 500, [][]byte{
+		makeStaticWebPForTest(t, 400, 500, false, false),
+	}, color.NRGBA{R: 255, G: 0, B: 0, A: 255})
+
+	// Page 5: Misflagged VP8X(0x02) without ANMF (top-level VP8 chunk)
+	staticForMisflag := makeStaticWebPForTest(t, 500, 750, false, false)
+	_, rawImg := extractRawChunksForTest(t, staticForMisflag)
+	var misflagBody bytes.Buffer
+	var vp8x [10]byte
+	vp8x[0] = 0x02 // animation flag set erroneously
+	writeU24LE(vp8x[4:7], 500-1)
+	writeU24LE(vp8x[7:10], 750-1)
+	misflagBody.WriteString("VP8X")
+	_ = binary.Write(&misflagBody, binary.LittleEndian, uint32(10))
+	misflagBody.Write(vp8x[:])
+	misflagBody.Write(rawImg)
+	if len(rawImg)&1 == 1 {
+		misflagBody.WriteByte(0)
+	}
+	var misflagged bytes.Buffer
+	misflagged.WriteString("RIFF")
+	_ = binary.Write(&misflagged, binary.LittleEndian, uint32(4+misflagBody.Len()))
+	misflagged.WriteString("WEBP")
+	misflagged.Write(misflagBody.Bytes())
+
+	// Page 6: Corrupt WebP data
+	corruptWebP := []byte("RIFF\x10\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+
+	f, err := os.Create(cbzPath)
+	if err != nil {
+		t.Fatalf("create cbz: %v", err)
+	}
+	zw := zip.NewWriter(f)
+	entries := []struct {
+		name string
+		data []byte
+	}{
+		{"01_anim_vp8.webp", animVP8},
+		{"02_anim_vp8l.webp", animVP8L},
+		{"03_anim_alpha.webp", animAlpha},
+		{"04_anim_partial.webp", animPartial},
+		{"05_misflagged.webp", misflagged.Bytes()},
+		{"06_corrupt.webp", corruptWebP},
+	}
+	for _, e := range entries {
+		w, _ := zw.Create(e.name)
+		_, _ = w.Write(e.data)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zip close: %v", err)
+	}
+	_ = f.Close()
+
+	pool := archive.NewPool(8, time.Minute)
+	defer pool.Close()
+
+	mgr, err := NewManager(filepath.Join(dir, "thumbs"), 2, 64, pool)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close()
+	ctx := context.Background()
+
+	// Cover from Page 1 (animated VP8)
+	coverPath, hash, err := mgr.EnsureCover(ctx, "animcover0000001", cbzPath, 1, false)
+	if err != nil || hash == "" {
+		t.Fatalf("EnsureCover animated VP8: err=%v hash=%q", err, hash)
+	}
+	cBytes, err := os.ReadFile(coverPath)
+	if err != nil {
+		t.Fatalf("read cover: %v", err)
+	}
+	cFeats, err := webp.GetFeatures(bytes.NewReader(cBytes))
+	if err != nil || cFeats.Width != CoverMaxWidth || cFeats.Height != 600 || cFeats.HasAnimation {
+		t.Fatalf("unexpected cover features: %+v err=%v", cFeats, err)
+	}
+
+	// Page thumbs for Pages 2, 3, 4, 5
+	for _, tc := range []struct {
+		page  int
+		wantH int
+	}{
+		{2, 360},
+		{3, 360},
+		{4, 360},
+		{5, 360},
+	} {
+		pPath, err := mgr.EnsurePageThumb(ctx, "animcover0000001", cbzPath, tc.page, false)
+		if err != nil {
+			t.Fatalf("EnsurePageThumb(%d): %v", tc.page, err)
+		}
+		pBytes, err := os.ReadFile(pPath)
+		if err != nil {
+			t.Fatalf("read page thumb(%d): %v", tc.page, err)
+		}
+		pFeats, err := webp.GetFeatures(bytes.NewReader(pBytes))
+		if err != nil || pFeats.Width != PageMaxWidth || pFeats.Height != tc.wantH || pFeats.HasAnimation {
+			t.Fatalf("page %d unexpected features: %+v err=%v", tc.page, pFeats, err)
+		}
+	}
+
+	// Verify Page 4 composited red background at top-left (0,0)
+	p4Path := mgr.PageThumbPath("animcover0000001", 4)
+	p4Bytes, _ := os.ReadFile(p4Path)
+	p4Img, err := webp.Decode(bytes.NewReader(p4Bytes), nil)
+	if err != nil {
+		t.Fatalf("decode page 4 thumb: %v", err)
+	}
+	r, g, b, _ := p4Img.At(0, 0).RGBA()
+	if r>>8 < 200 || g>>8 > 50 || b>>8 > 50 {
+		t.Fatalf("expected red background at (0,0), got rgb=(%d,%d,%d)", r>>8, g>>8, b>>8)
+	}
+
+	// Page 6: corrupt WebP should fail with ErrUnsupportedFormat + page and entry path context
+	_, err = mgr.EnsurePageThumb(ctx, "animcover0000001", cbzPath, 6, false)
+	if !errors.Is(err, ErrUnsupportedFormat) {
+		t.Fatalf("expected ErrUnsupportedFormat for corrupt webp, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "page 6 (06_corrupt.webp)") {
+		t.Fatalf("expected page and entry path in error, got %q", err.Error())
+	}
+
+	// Malformed/truncated RIFF inputs must never panic
+	for _, bad := range [][]byte{
+		nil,
+		[]byte("RIFF"),
+		[]byte("RIFF\xff\xff\xff\xffWEBPVP8X\xff\x00\x00\x00"),
+		[]byte("RIFF\x20\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00ANMF\xff\xff\xff\xff"),
+	} {
+		if _, ok := extractWebPFirstFrame(bad); ok {
+			t.Fatalf("expected malformed input to return ok=false")
+		}
+	}
 }

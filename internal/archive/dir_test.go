@@ -89,9 +89,9 @@ func TestFolderPoolInspectStreamAndCBZDownload(t *testing.T) {
 		t.Fatalf("expected ErrPageNotFound, got %v", err)
 	}
 
-	raw, ct, err := pool.ReadPageByIndex(dir, 3, make([]byte, 0, 1024))
-	if err != nil || ct != "image/jpeg" || !bytes.Equal(raw, img10) {
-		t.Fatalf("ReadPageByIndex(3) mismatch: err=%v ct=%s len=%d", err, ct, len(raw))
+	raw, meta, err := pool.ReadPageByIndex(dir, 3, make([]byte, 0, 1024))
+	if err != nil || meta.ContentType != "image/jpeg" || !bytes.Equal(raw, img10) {
+		t.Fatalf("ReadPageByIndex(3) mismatch: err=%v ct=%s len=%d", err, meta.ContentType, len(raw))
 	}
 
 	// Verify on-the-fly CBZ export produces a valid uncompressed ZIP in natural order.

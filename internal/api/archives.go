@@ -252,11 +252,12 @@ func (s *Server) serveCoverThumb(w http.ResponseWriter, r *http.Request, rec sto
 }
 
 func (s *Server) serveRawPageFallback(w http.ResponseWriter, absCBZPath string, pageIndex int) {
-	raw, ct, err := s.pool.ReadPageByIndex(absCBZPath, pageIndex, nil)
+	raw, meta, err := s.pool.ReadPageByIndex(absCBZPath, pageIndex, nil)
 	if err != nil {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	ct := meta.ContentType
 	if ct == "" {
 		ct = http.DetectContentType(raw)
 	}

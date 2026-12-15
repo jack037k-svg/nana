@@ -9,7 +9,18 @@ import (
 	"nana/internal/store"
 )
 
-const ruleBatchSize = 200
+const (
+	ruleBatchSize           = 200
+	maxThumbFailureDetails  = 50
+)
+
+type thumbFailure struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Path  string `json:"path"`
+	Page  int    `json:"page"`
+	Error string `json:"error"`
+}
 
 // CancelJob signals cancellation for a currently running tracked job.
 func (s *Service) CancelJob(jobID int64) bool {
@@ -140,6 +151,29 @@ func (s *Service) QueueRegenThumbs(ctx context.Context, force bool) (int64, bool
 		}
 
 		var done, failed atomic.Int64
+		var failMu sync.Mutex
+		var failures []thumbFailure
+		recordFailure := func(rec store.ArchiveRecord, page int, err error) {
+			s.logger.Warn("regen thumb failed",
+				"id", rec.PublicID,
+				"path", rec.RelPath,
+				"title", rec.Title,
+				"page", page,
+				"error", err,
+			)
+			failMu.Lock()
+			if len(failures) < maxThumbFailureDetails {
+				failures = append(failures, thumbFailure{
+					ID:    rec.PublicID,
+					Title: rec.Title,
+					Path:  rec.RelPath,
+					Page:  page,
+					Error: err.Error(),
+				})
+			}
+			failMu.Unlock()
+		}
+
 		total := int64(len(targets))
 		report(regenProgressNotes("processing", 0, total, 0, force), true)
 
@@ -168,16 +202,23 @@ func (s *Service) QueueRegenThumbs(ctx context.Context, force bool) (int64, bool
 						if jobCtx.Err() != nil {
 							return
 						}
+						coverPage := rec.ThumbPage
+						if coverPage < 1 {
+							coverPage = 1
+						}
 						abs, err := s.root.AbsPath(rec.RelPath)
 						if err != nil {
+							if jobCtx.Err() == nil && writeCtx.Err() == nil {
+								recordFailure(rec, coverPage, err)
+							}
 							f := failed.Add(1)
 							report(regenProgressNotes("processing", done.Load(), total, f, force), false)
 							continue
 						}
-						_, hash, err := s.thumbs.EnsureCover(jobCtx, rec.PublicID, abs, rec.ThumbPage, force)
+						_, hash, err := s.thumbs.EnsureCover(jobCtx, rec.PublicID, abs, coverPage, force)
 						if err != nil {
 							if jobCtx.Err() == nil && writeCtx.Err() == nil {
-								s.logger.Warn("regen thumb failed", "id", rec.PublicID, "error", err)
+								recordFailure(rec, coverPage, err)
 							}
 							if jobCtx.Err() != nil {
 								return
@@ -190,7 +231,7 @@ func (s *Service) QueueRegenThumbs(ctx context.Context, force bool) (int64, bool
 							select {
 							case updatesCh <- store.ThumbnailUpdate{
 								PublicID:  rec.PublicID,
-								Page:      rec.ThumbPage,
+								Page:      coverPage,
 								ThumbHash: hash,
 							}:
 							case <-jobCtx.Done():
@@ -223,6 +264,12 @@ func (s *Service) QueueRegenThumbs(ctx context.Context, force bool) (int64, bool
 		if s.thumbs != nil {
 			s.thumbs.ReleaseMemory()
 		}
-		return regenProgressNotes("", done.Load(), total, failed.Load(), force), jobCtx.Err()
+		finalNotes := regenProgressNotes("", done.Load(), total, failed.Load(), force)
+		failMu.Lock()
+		if len(failures) > 0 {
+			finalNotes["failures"] = failures
+		}
+		failMu.Unlock()
+		return finalNotes, jobCtx.Err()
 	})
 }
