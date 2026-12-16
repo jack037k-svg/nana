@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { LoaderCircle, Star } from 'lucide-react';
 import type { Archive } from '@/api/types';
@@ -7,9 +7,12 @@ import { LoadMoreFooter } from '@/components/LoadMoreFooter';
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll';
 import { useOpenArchive } from '@/hooks/useOpenArchive';
 import { useI18n } from '@/i18n';
-import { useBookmarkToggle, useContinueReading } from '@/queries/library';
+import { extractCategoryStats } from '@/lib/tags';
+import { useContinueReading, useTagStats } from '@/queries/library';
+import { useToggleFavoriteMutation } from '@/queries/mutations';
 import { useOverlays } from '@/stores/overlays';
 import { useSettings } from '@/stores/settings';
+import { CategoryChipBar } from './CategoryChipBar';
 import { HomeShelves } from './HomeShelves';
 import { LibrarySortHeader } from './LibrarySortHeader';
 import { SearchToolbar } from './SearchToolbar';
@@ -22,16 +25,18 @@ interface LibraryViewProps {
 
 export function LibraryView({ mode }: LibraryViewProps) {
   const settings = useSettings();
-  const { t, formatNumber, formatCount, translateError } = useI18n();
+  const { locale, t, formatNumber, formatCount, translateError } = useI18n();
   const navigate = useNavigate();
   const openArchive = useOpenArchive();
   const { openDetails } = useOverlays();
   const loadMoreRef = useRef<HTMLDivElement>(null);
 
-  const { bookmarkCategoryId, bookmarkedIds, toggleBookmark } = useBookmarkToggle();
+  const toggleFavorite = useToggleFavoriteMutation();
+  const { data: tagStats = [] } = useTagStats(mode === 'all');
+  const categories = useMemo(() => extractCategoryStats(tagStats, locale), [tagStats, locale]);
 
   const {
-    categoryNameParam,
+    categoryParam,
     effectiveCategory,
     filterState,
     isRandomSort,
@@ -47,9 +52,10 @@ export function LibraryView({ mode }: LibraryViewProps) {
     error,
     rerollRandom,
     handleFilterChange,
+    selectCategory,
     handleResetView,
     buildContinuation,
-  } = useLibrarySearch(mode, bookmarkCategoryId);
+  } = useLibrarySearch(mode);
 
   useInfiniteScroll(loadMoreRef, {
     enabled: Boolean(hasNextPage) && !isFetchingNextPage && !isLoading,
@@ -93,11 +99,11 @@ export function LibraryView({ mode }: LibraryViewProps) {
     [openArchive]
   );
 
-  const handleToggleBookmark = useCallback(
+  const handleToggleFavorite = useCallback(
     (arc: Archive) => {
-      void toggleBookmark(arc.id);
+      toggleFavorite.mutate({ archiveId: arc.id, favorite: !arc.isFavorite });
     },
-    [toggleBookmark]
+    [toggleFavorite]
   );
 
   const pageTitle =
@@ -105,8 +111,8 @@ export function LibraryView({ mode }: LibraryViewProps) {
       ? t('nav.history')
       : mode === 'favorites'
         ? t('nav.favorites')
-        : categoryNameParam
-          ? categoryNameParam
+        : categoryParam
+          ? categoryParam
           : t('nav.home');
 
   const listHeading = hasActiveSearchOrFilter
@@ -116,7 +122,7 @@ export function LibraryView({ mode }: LibraryViewProps) {
       : mode === 'history'
         ? t('nav.history')
         : effectiveCategory
-          ? t('library.collectionItems')
+          ? effectiveCategory
           : t('library.allBooks');
 
   const listCountLabel =
@@ -151,93 +157,84 @@ export function LibraryView({ mode }: LibraryViewProps) {
         </button>
       }
     >
-      {mode === 'favorites' && !bookmarkCategoryId ? (
-        <div className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
-          <p className="text-sm font-medium">{t('library.favoritesNotConfigured')}</p>
-          <p className="mt-1 text-xs text-[var(--fg-muted)]">
-            {t('library.favoritesNotConfiguredHint')}
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate('/categories')}
-            className="mt-4 rounded-full bg-[var(--accent)] px-5 py-2 text-sm font-semibold text-white"
-          >
-            {t('library.goToCollections')}
-          </button>
+      <SearchToolbar
+        state={filterState}
+        onChange={handleFilterChange}
+        totalCount={toolbarTotalCount}
+        hideFavoriteFilter={mode === 'favorites'}
+      />
+
+      {mode === 'all' && (
+        <CategoryChipBar
+          categories={categories}
+          activeCategory={effectiveCategory}
+          onSelect={selectCategory}
+        />
+      )}
+
+      {showHomeShelves && (
+        <HomeShelves
+          recentArchives={recentRes?.data}
+          isLoadingRecent={isLoadingRecent}
+          onOpen={handleShelfOpen}
+          onDetails={openDetails}
+        />
+      )}
+
+      <LibrarySortHeader
+        heading={listHeading}
+        countLabel={listCountLabel}
+        filterState={filterState}
+        isRandomSort={isRandomSort}
+        isRefetching={isFetching && !isFetchingNextPage}
+        showFavoritedSort={mode === 'favorites' || filterState.favoriteonly}
+        onChangeFilter={handleFilterChange}
+        onRerollRandom={rerollRandom}
+      />
+
+      {error && (
+        <div className="mb-4 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-600 dark:text-rose-400">
+          {t('library.loadError', { message: translateError(error, 'common.unknownError') })}
+        </div>
+      )}
+
+      {isLoading ? (
+        <div className="flex flex-col items-center justify-center gap-3 py-20 text-sm text-[var(--fg-muted)]">
+          <LoaderCircle className="h-7 w-7 animate-spin text-[var(--accent)]" />
+          <span>{t('library.loadingLibrary')}</span>
         </div>
       ) : (
         <>
-          <SearchToolbar
-            state={filterState}
-            onChange={handleFilterChange}
-            totalCount={toolbarTotalCount}
+          <VirtualArchiveGrid
+            archives={archives}
+            onOpen={handleGridOpen}
+            onDetails={openDetails}
+            onToggleFavorite={handleToggleFavorite}
           />
 
-          {showHomeShelves && (
-            <HomeShelves
-              recentArchives={recentRes?.data}
-              isLoadingRecent={isLoadingRecent}
-              onOpen={handleShelfOpen}
-              onDetails={openDetails}
-            />
-          )}
-
-          <LibrarySortHeader
-            heading={listHeading}
-            countLabel={listCountLabel}
-            filterState={filterState}
-            isRandomSort={isRandomSort}
-            isRefetching={isFetching && !isFetchingNextPage}
-            onChangeFilter={handleFilterChange}
-            onRerollRandom={rerollRandom}
-          />
-
-          {error && (
-            <div className="mb-4 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-600 dark:text-rose-400">
-              {t('library.loadError', { message: translateError(error, 'common.unknownError') })}
-            </div>
-          )}
-
-          {isLoading ? (
-            <div className="flex flex-col items-center justify-center gap-3 py-20 text-sm text-[var(--fg-muted)]">
-              <LoaderCircle className="h-7 w-7 animate-spin text-[var(--accent)]" />
-              <span>{t('library.loadingLibrary')}</span>
-            </div>
-          ) : (
-            <>
-              <VirtualArchiveGrid
-                archives={archives}
-                bookmarkedIds={bookmarkedIds}
-                onOpen={handleGridOpen}
-                onDetails={openDetails}
-                onToggleBookmark={handleToggleBookmark}
+          {archives.length > 0 &&
+            (hasNextPage || isFetchingNextPage ? (
+              <LoadMoreFooter
+                sentinelRef={loadMoreRef}
+                isFetchingNextPage={isFetchingNextPage}
+                hasNextPage={Boolean(hasNextPage)}
+                onLoadMore={() => void fetchNextPage()}
+                buttonLabel={
+                  knownFilteredTotal !== undefined
+                    ? t('library.loadMoreFraction', {
+                        shown: formatNumber(archives.length),
+                        total: formatCount('book', knownFilteredTotal),
+                      })
+                    : t('library.loadMoreShowing', { shown: formatCount('book', archives.length) })
+                }
               />
-
-              {archives.length > 0 &&
-                (hasNextPage || isFetchingNextPage ? (
-                  <LoadMoreFooter
-                    sentinelRef={loadMoreRef}
-                    isFetchingNextPage={isFetchingNextPage}
-                    hasNextPage={Boolean(hasNextPage)}
-                    onLoadMore={() => void fetchNextPage()}
-                    buttonLabel={
-                      knownFilteredTotal !== undefined
-                        ? t('library.loadMoreFraction', {
-                            shown: formatNumber(archives.length),
-                            total: formatCount('book', knownFilteredTotal),
-                          })
-                        : t('library.loadMoreShowing', { shown: formatCount('book', archives.length) })
-                    }
-                  />
-                ) : (
-                  <div className="mt-6 flex justify-center py-3">
-                    <p className="text-[11px] text-[var(--fg-muted)]">
-                      {t('library.allShown', { count: formatCount('book', archives.length) })}
-                    </p>
-                  </div>
-                ))}
-            </>
-          )}
+            ) : (
+              <div className="mt-6 flex justify-center py-3">
+                <p className="text-[11px] text-[var(--fg-muted)]">
+                  {t('library.allShown', { count: formatCount('book', archives.length) })}
+                </p>
+              </div>
+            ))}
         </>
       )}
     </AppShell>

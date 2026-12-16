@@ -25,9 +25,9 @@ export function SettingsPage() {
   const { t } = useI18n();
   const { notify } = useJobActions();
 
-  const { data: previewSearch } = useDisplayPreviewArchives(settings.groupByTanks);
+  const { data: previewSearch } = useDisplayPreviewArchives();
   const sampleArchiveId = useMemo(
-    () => previewSearch?.data.find((archive) => !archive.isTankoubon)?.id ?? '',
+    () => previewSearch?.data[0]?.id ?? '',
     [previewSearch]
   );
   const { data: sampleArchiveFiles } = useQuery({

@@ -261,22 +261,17 @@ func TestSearchNaturalSortCJKAndFilters(t *testing.T) {
 		t.Fatalf("hidecompleted failed: err=%v len=%d", err, len(resHide.Data))
 	}
 
-	// 6. Tankoubon grouping.
-	tankID, err := st.CreateTankoubon(ctx, "", "星降る街の図書館", "全巻", "artist:桜井ハル, fantasy")
-	if err != nil {
-		t.Fatalf("CreateTankoubon: %v", err)
+	// 6. Favorite toggle.
+	favAt, err := st.SetFavorite(ctx, ids[0], true)
+	if err != nil || favAt <= 0 {
+		t.Fatalf("SetFavorite true: err=%v favAt=%d", err, favAt)
 	}
-	for _, arcID := range ids[:3] {
-		if err := st.AddArchiveToTankoubon(ctx, tankID, arcID); err != nil {
-			t.Fatalf("AddArchiveToTankoubon: %v", err)
-		}
+	resFav, err := st.Search(ctx, SearchParams{FavoriteOnly: true})
+	if err != nil || resFav.RecordsFiltered != 1 || resFav.Data[0].ID != ids[0] {
+		t.Fatalf("favoriteonly failed: err=%v filtered=%d", err, resFav.RecordsFiltered)
 	}
-	resGrouped, err := st.Search(ctx, SearchParams{GroupByTanks: true})
-	if err != nil {
-		t.Fatalf("Search grouped: %v", err)
-	}
-	if resGrouped.RecordsFiltered != 2 {
-		t.Fatalf("expected 2 grouped entries (1 tank + 1 standalone), got %d", resGrouped.RecordsFiltered)
+	if _, err := st.SetFavorite(ctx, ids[0], false); err != nil {
+		t.Fatalf("SetFavorite false: %v", err)
 	}
 
 	// 7. Online backup via VACUUM INTO.
@@ -494,135 +489,173 @@ func TestPartialIndexQueryPlanAndTagStatsCacheIsolation(t *testing.T) {
 	}
 }
 
-func TestGroupByTanksSortingPaginationAndRandom(t *testing.T) {
+func TestFavoriteAndCategorySearchAndSort(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
 
-	inputs := make([]UpsertScanInput, 12)
-	for i := 0; i < 12; i++ {
-		inputs[i] = UpsertScanInput{
-			RelPath:     fmt.Sprintf("dir/book_%02d.cbz", i+1),
-			Fingerprint: []byte(fmt.Sprintf("tankfp%010d", i+1)),
-			FileSize:    int64(1000 * (15 - i)),
-			FileMtimeNs: int64(1700000000 + i),
-			Title:       fmt.Sprintf("Book %d", i+1),
+	inputs := []UpsertScanInput{
+		{
+			RelPath:     "comics/book_01.cbz",
+			Fingerprint: []byte("favcatfp00000001"),
+			FileSize:    1000,
+			FileMtimeNs: 1700000001,
+			Title:       "Comic Alpha",
 			Extension:   "cbz",
-			PageCount:   int64(10 + i*3),
-			AddedAt:     int64(1700000000 + i*100),
-			AutoTags:    model.ParseTags(fmt.Sprintf("artist:a%d, shared", i%3)),
-		}
+			PageCount:   20,
+			AddedAt:     1700000001,
+			AutoTags:    model.ParseTags("category:comics, artist:alpha"),
+		},
+		{
+			RelPath:     "comics/book_02.cbz",
+			Fingerprint: []byte("favcatfp00000002"),
+			FileSize:    1000,
+			FileMtimeNs: 1700000002,
+			Title:       "Comic Beta",
+			Extension:   "cbz",
+			PageCount:   20,
+			AddedAt:     1700000002,
+			AutoTags:    model.ParseTags("category:comics, artist:beta"),
+		},
+		{
+			RelPath:     "artbooks/book_03.cbz",
+			Fingerprint: []byte("favcatfp00000003"),
+			FileSize:    1000,
+			FileMtimeNs: 1700000003,
+			Title:       "Artbook Gamma",
+			Extension:   "cbz",
+			PageCount:   20,
+			AddedAt:     1700000003,
+			AutoTags:    model.ParseTags("category:artbooks, artist:alpha"),
+		},
 	}
 	ids, err := st.UpsertScannedBatch(ctx, inputs)
 	if err != nil {
 		t.Fatalf("UpsertScannedBatch: %v", err)
 	}
-	// Vary progress and last_read_at.
-	_ = st.UpdateProgress(ctx, ids[0], 5)
-	_ = st.UpdateProgress(ctx, ids[4], 8)
-	_ = st.UpdateProgress(ctx, ids[9], 3)
 
-	// Tank 1: ids[0], ids[1], ids[2] (3 vols -> 1 entry)
-	t1, _ := st.CreateTankoubon(ctx, "", "Series Alpha", "sum1", "artist:a0")
-	for _, id := range ids[:3] {
-		_ = st.AddArchiveToTankoubon(ctx, t1, id)
+	// SetFavorite idempotent on re-enable, and NotFound on missing ID.
+	if _, err := st.SetFavorite(ctx, "nonexistent", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
-	// Tank 2: ids[3], ids[4] (2 vols -> 1 entry); also add ids[0] at higher position to test precedence
-	t2, _ := st.CreateTankoubon(ctx, "", "Series Beta", "sum2", "artist:a1")
-	_ = st.AddArchiveToTankoubon(ctx, t2, ids[3])
-	_ = st.AddArchiveToTankoubon(ctx, t2, ids[4])
-	_ = st.AddArchiveToTankoubon(ctx, t2, ids[0]) // position=2 vs position=0 in t1 -> stays in t1
-
-	// Tank 3: empty tankoubon (must not appear in search results)
-	_, _ = st.CreateTankoubon(ctx, "", "Empty Series", "", "")
-
-	// Expected entries: 7 standalones (ids[5..11]) + 2 tanks (t1, t2) = 9
-	sortFields := []string{"title", "date_added", "lastread", "pages", "size"}
-	orders := []string{"asc", "desc"}
-	for _, sf := range sortFields {
-		for _, ord := range orders {
-			full, err := st.Search(ctx, SearchParams{
-				SortBy:       sf,
-				Order:        ord,
-				Limit:        -1,
-				GroupByTanks: true,
-			})
-			if err != nil {
-				t.Fatalf("Search full %s %s: %v", sf, ord, err)
-			}
-			if full.RecordsFiltered != 9 || full.RecordsTotal != 12 || len(full.Data) != 9 {
-				t.Fatalf("%s %s counts mismatch: filtered=%d total=%d len=%d", sf, ord, full.RecordsFiltered, full.RecordsTotal, len(full.Data))
-			}
-
-			// Verify page-by-page concatenation equals full result exactly.
-			var paged []string
-			for start := 0; start < 9; start += 3 {
-				pageRes, err := st.Search(ctx, SearchParams{
-					SortBy:       sf,
-					Order:        ord,
-					Start:        start,
-					Limit:        3,
-					GroupByTanks: true,
-				})
-				if err != nil {
-					t.Fatalf("Search page %s %s start=%d: %v", sf, ord, start, err)
-				}
-				if pageRes.RecordsFiltered != 9 || pageRes.RecordsTotal != 12 {
-					t.Fatalf("page metadata mismatch: %+v", pageRes)
-				}
-				for _, item := range pageRes.Data {
-					paged = append(paged, item.ID)
-				}
-			}
-			if len(paged) != len(full.Data) {
-				t.Fatalf("%s %s paged len=%d want %d", sf, ord, len(paged), len(full.Data))
-			}
-			for i := range full.Data {
-				if paged[i] != full.Data[i].ID {
-					t.Fatalf("%s %s page parity mismatch at %d: paged=%q full=%q", sf, ord, i, paged[i], full.Data[i].ID)
-				}
-			}
-		}
+	fav1, err := st.SetFavorite(ctx, ids[0], true)
+	if err != nil || fav1 <= 0 {
+		t.Fatalf("SetFavorite 0: err=%v fav1=%d", err, fav1)
+	}
+	fav1Again, err := st.SetFavorite(ctx, ids[0], true)
+	if err != nil || fav1Again != fav1 {
+		t.Fatalf("SetFavorite idempotent failed: fav1=%d again=%d err=%v", fav1, fav1Again, err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	fav2, err := st.SetFavorite(ctx, ids[2], true)
+	if err != nil || fav2 <= fav1 {
+		t.Fatalf("SetFavorite 2: err=%v fav2=%d fav1=%d", err, fav2, fav1)
 	}
 
-	// Filtered search with GroupByTanks: artist:a0 matches ids[0], ids[3], ids[6], ids[9]
-	// -> ids[0] in t1, ids[3] in t2, ids[6] & ids[9] standalone => 4 grouped entries.
-	filtRes, err := st.Search(ctx, SearchParams{
-		Filter:       "artist:a0$",
-		GroupByTanks: true,
-		Limit:        2,
-	})
+	// Sort by favorited desc returns ids[2] then ids[0].
+	favRes, err := st.Search(ctx, SearchParams{FavoriteOnly: true, SortBy: "favorited", Order: "desc"})
+	if err != nil || len(favRes.Data) != 2 || favRes.Data[0].ID != ids[2] || favRes.Data[1].ID != ids[0] {
+		t.Fatalf("favorite sort failed: err=%v data=%+v", err, favRes.Data)
+	}
+
+	// is:favorite and -is:favorite tokens
+	tokFav, err := st.Search(ctx, SearchParams{Filter: "is:favorite"})
+	if err != nil || tokFav.RecordsFiltered != 2 {
+		t.Fatalf("is:favorite failed: err=%v filtered=%d", err, tokFav.RecordsFiltered)
+	}
+	tokNotFav, err := st.Search(ctx, SearchParams{Filter: "-is:favorite"})
+	if err != nil || tokNotFav.RecordsFiltered != 1 || tokNotFav.Data[0].ID != ids[1] {
+		t.Fatalf("-is:favorite failed: err=%v filtered=%d", err, tokNotFav.RecordsFiltered)
+	}
+
+	// Category scope + filter combination
+	catRes, err := st.Search(ctx, SearchParams{Category: "COMICS", Filter: "artist:alpha$"})
+	if err != nil || catRes.RecordsFiltered != 1 || catRes.Data[0].ID != ids[0] {
+		t.Fatalf("category+filter failed: err=%v filtered=%d", err, catRes.RecordsFiltered)
+	}
+
+	// SearchRandom with Category & FavoriteOnly
+	rnd, err := st.SearchRandom(ctx, SearchParams{Category: "artbooks", FavoriteOnly: true}, 5)
+	if err != nil || rnd.RecordsTotal != 1 || rnd.Data[0].ID != ids[2] {
+		t.Fatalf("SearchRandom category+favorite failed: err=%v total=%d", err, rnd.RecordsTotal)
+	}
+}
+
+func TestLegacyBookmarkMigration(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "legacy.db")
+
+	// Create a legacy DB schema with categories, category_archives, tankoubons, tankoubon_archives, and bookmark_link,
+	// without favorited_at on archives.
+	dsn := buildDSN(dbPath, false, false)
+	rawDB, err := openPool(dsn, 16*1024*1024, 1, 1, false)
 	if err != nil {
-		t.Fatalf("filtered grouped search: %v", err)
+		t.Fatalf("openPool legacy: %v", err)
 	}
-	if filtRes.RecordsFiltered != 4 || filtRes.RecordsTotal != 12 || len(filtRes.Data) != 2 {
-		t.Fatalf("filtered grouped counts mismatch: filtered=%d total=%d len=%d", filtRes.RecordsFiltered, filtRes.RecordsTotal, len(filtRes.Data))
+	legacySQL := `
+		CREATE TABLE archives (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			public_id TEXT NOT NULL UNIQUE,
+			relpath TEXT NOT NULL UNIQUE,
+			fingerprint BLOB NOT NULL,
+			file_size INTEGER NOT NULL DEFAULT 0,
+			file_mtime_ns INTEGER NOT NULL DEFAULT 0,
+			title TEXT NOT NULL,
+			title_sort_key TEXT NOT NULL,
+			title_source TEXT NOT NULL DEFAULT 'auto',
+			summary TEXT NOT NULL DEFAULT '',
+			extension TEXT NOT NULL DEFAULT 'cbz',
+			page_count INTEGER NOT NULL DEFAULT 0,
+			progress INTEGER NOT NULL DEFAULT 0,
+			is_new INTEGER NOT NULL DEFAULT 1,
+			last_read_at INTEGER NOT NULL DEFAULT 0,
+			added_at INTEGER NOT NULL DEFAULT 0,
+			thumb_page INTEGER NOT NULL DEFAULT 1,
+			thumb_hash TEXT NOT NULL DEFAULT '',
+			missing_since INTEGER NOT NULL DEFAULT 0
+		);
+		CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, search TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0);
+		CREATE TABLE category_archives (category_id TEXT NOT NULL, archive_id INTEGER NOT NULL, added_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (category_id, archive_id));
+		CREATE TABLE tankoubons (id TEXT PRIMARY KEY, name TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', tags_raw TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0);
+		CREATE TABLE tankoubon_archives (tankoubon_id TEXT NOT NULL, archive_id INTEGER NOT NULL, position INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (tankoubon_id, archive_id));
+		CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+		INSERT INTO archives (id, public_id, relpath, fingerprint, title, title_sort_key) VALUES (1, 'pub1', 'a.cbz', X'01', 'A', 'a');
+		INSERT INTO archives (id, public_id, relpath, fingerprint, title, title_sort_key) VALUES (2, 'pub2', 'b.cbz', X'02', 'B', 'b');
+		INSERT INTO categories (id, name) VALUES ('SET_FAV', 'Favorites');
+		INSERT INTO category_archives (category_id, archive_id, added_at) VALUES ('SET_FAV', 1, 1700001234);
+		INSERT INTO app_settings (key, value) VALUES ('bookmark_link', 'SET_FAV');
+	`
+	if _, err := rawDB.ExecContext(ctx, legacySQL); err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("seed legacy DB: %v", err)
+	}
+	_ = rawDB.Close()
+
+	st, err := Open(Options{DBPath: dbPath, MaxMemoryMB: 16, ReaderConns: 1})
+	if err != nil {
+		t.Fatalf("store.Open migrated DB: %v", err)
+	}
+	defer st.Close()
+
+	arc1, err := st.GetArchive(ctx, "pub1")
+	if err != nil || !arc1.IsFavorite || arc1.FavoritedAt != 1700001234 {
+		t.Fatalf("expected pub1 migrated to favorite at 1700001234, got err=%v fav=%v at=%d", err, arc1.IsFavorite, arc1.FavoritedAt)
+	}
+	arc2, err := st.GetArchive(ctx, "pub2")
+	if err != nil || arc2.IsFavorite || arc2.FavoritedAt != 0 {
+		t.Fatalf("expected pub2 not favorited, got err=%v fav=%v", err, arc2.IsFavorite)
 	}
 
-	// SearchRandom with GroupByTanks=true: exact RecordsTotal=9, unique items, observes both tanks and standalones.
-	sawTank, sawStandalone := false, false
-	for trial := 0; trial < 20; trial++ {
-		rnd, err := st.SearchRandom(ctx, SearchParams{GroupByTanks: true}, 4)
-		if err != nil {
-			t.Fatalf("SearchRandom grouped: %v", err)
-		}
-		if rnd.RecordsTotal != 9 || len(rnd.Data) != 4 {
-			t.Fatalf("SearchRandom grouped mismatch: total=%d len=%d", rnd.RecordsTotal, len(rnd.Data))
-		}
-		seen := make(map[string]struct{}, 4)
-		for _, item := range rnd.Data {
-			if _, dup := seen[item.ID]; dup {
-				t.Fatalf("SearchRandom returned duplicate ID %q", item.ID)
-			}
-			seen[item.ID] = struct{}{}
-			if item.IsTankoubon {
-				sawTank = true
-			} else {
-				sawStandalone = true
-			}
+	// Legacy tables and bookmark_link setting must be removed.
+	for _, tbl := range []string{"categories", "category_archives", "tankoubons", "tankoubon_archives"} {
+		var exists int
+		if err := st.reader.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)`, tbl).Scan(&exists); err != nil || exists != 0 {
+			t.Fatalf("expected legacy table %s dropped, exists=%d err=%v", tbl, exists, err)
 		}
 	}
-	if !sawTank || !sawStandalone {
-		t.Fatalf("expected SearchRandom to sample both tanks and standalones (sawTank=%v sawStandalone=%v)", sawTank, sawStandalone)
+	var bmExists int
+	if err := st.reader.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM app_settings WHERE key='bookmark_link')`).Scan(&bmExists); err != nil || bmExists != 0 {
+		t.Fatalf("expected bookmark_link removed, exists=%d err=%v", bmExists, err)
 	}
 }
 
@@ -655,10 +688,6 @@ func TestConcurrentWALReadWriteAndTagStatsCancel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed batch: %v", err)
 	}
-	tankID, _ := st.CreateTankoubon(ctx, "", "Concurrent Series", "", "artist:writer_0")
-	for _, id := range ids[:5] {
-		_ = st.AddArchiveToTankoubon(ctx, tankID, id)
-	}
 
 	var wg sync.WaitGroup
 	// Readers
@@ -669,15 +698,15 @@ func TestConcurrentWALReadWriteAndTagStatsCancel(t *testing.T) {
 			for i := 0; i < 20; i++ {
 				switch (rid + i) % 5 {
 				case 0:
-					if _, err := st.Search(ctx, SearchParams{SortBy: "date_added", Order: "desc", Limit: 10, GroupByTanks: true}); err != nil {
-						t.Errorf("Search grouped: %v", err)
+					if _, err := st.Search(ctx, SearchParams{SortBy: "date_added", Order: "desc", Limit: 10}); err != nil {
+						t.Errorf("Search: %v", err)
 					}
 				case 1:
 					if _, err := st.Search(ctx, SearchParams{Filter: "writer_1", Limit: 10, SkipTotalCount: true}); err != nil {
 						t.Errorf("Search filter: %v", err)
 					}
 				case 2:
-					if _, err := st.SearchRandom(ctx, SearchParams{GroupByTanks: true}, 5); err != nil {
+					if _, err := st.SearchRandom(ctx, SearchParams{}, 5); err != nil {
 						t.Errorf("SearchRandom: %v", err)
 					}
 				case 3:
@@ -766,17 +795,6 @@ func BenchmarkStore5000(b *testing.B) {
 			batch = batch[:0]
 		}
 	}
-	// Seed 50 tankoubons x 4 volumes = 200 tank members to benchmark realistic GroupByTanks.
-	for t := 0; t < 50; t++ {
-		tid, err := st.CreateTankoubon(ctx, "", fmt.Sprintf("Tank Series %03d", t+1), "", "ファンタジー")
-		if err != nil {
-			b.Fatalf("CreateTankoubon: %v", err)
-		}
-		vols := allIDs[t*4 : t*4+4]
-		if err := st.UpdateTankoubon(ctx, tid, nil, nil, nil, &vols); err != nil {
-			b.Fatalf("UpdateTankoubon: %v", err)
-		}
-	}
 	st.Optimize(ctx)
 
 	b.Run("FlatSortDateAddedDesc", func(b *testing.B) {
@@ -786,17 +804,6 @@ func BenchmarkStore5000(b *testing.B) {
 			res, err := st.Search(ctx, SearchParams{SortBy: "date_added", Order: "desc", Limit: 100})
 			if err != nil || len(res.Data) != 100 {
 				b.Fatalf("err=%v len=%d", err, len(res.Data))
-			}
-		}
-	})
-
-	b.Run("GroupByTanksDateAddedDesc", func(b *testing.B) {
-		b.ReportAllocs()
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
-			res, err := st.Search(ctx, SearchParams{SortBy: "date_added", Order: "desc", Limit: 100, GroupByTanks: true})
-			if err != nil || len(res.Data) != 100 || res.RecordsFiltered != 4850 {
-				b.Fatalf("err=%v len=%d filtered=%d", err, len(res.Data), res.RecordsFiltered)
 			}
 		}
 	})
@@ -819,17 +826,6 @@ func BenchmarkStore5000(b *testing.B) {
 			res, err := st.SearchRandom(ctx, SearchParams{}, 10)
 			if err != nil || len(res.Data) != 10 {
 				b.Fatalf("err=%v len=%d", err, len(res.Data))
-			}
-		}
-	})
-
-	b.Run("SearchRandomGrouped10", func(b *testing.B) {
-		b.ReportAllocs()
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
-			res, err := st.SearchRandom(ctx, SearchParams{GroupByTanks: true}, 10)
-			if err != nil || len(res.Data) != 10 || res.RecordsTotal != 4850 {
-				b.Fatalf("err=%v len=%d total=%d", err, len(res.Data), res.RecordsTotal)
 			}
 		}
 	})
@@ -880,36 +876,17 @@ func TestSearchAndRandomUpperBounds(t *testing.T) {
 			AddedAt:     int64(1700000000 + i),
 		})
 	}
-	ids, err := st.UpsertScannedBatch(ctx, batch)
-	if err != nil {
+	if _, err := st.UpsertScannedBatch(ctx, batch); err != nil {
 		t.Fatalf("UpsertScannedBatch: %v", err)
 	}
-	tid, err := st.CreateTankoubon(ctx, "", "Series Bound", "", "")
-	if err != nil {
-		t.Fatalf("CreateTankoubon: %v", err)
-	}
-	if err := st.AddArchiveToTankoubon(ctx, tid, ids[0]); err != nil {
-		t.Fatalf("AddArchiveToTankoubon 0: %v", err)
-	}
-	if err := st.AddArchiveToTankoubon(ctx, tid, ids[1]); err != nil {
-		t.Fatalf("AddArchiveToTankoubon 1: %v", err)
-	}
 
-	// Excessive positive Limit is clamped to MaxSearchLimit (flat & grouped).
+	// Excessive positive Limit is clamped to MaxSearchLimit.
 	flatRes, err := st.Search(ctx, SearchParams{Limit: 999999})
 	if err != nil {
 		t.Fatalf("Search flat excessive limit: %v", err)
 	}
 	if len(flatRes.Data) != MaxSearchLimit || flatRes.RecordsFiltered != total {
 		t.Fatalf("flatRes len=%d filtered=%d, want len=%d filtered=%d", len(flatRes.Data), flatRes.RecordsFiltered, MaxSearchLimit, total)
-	}
-
-	groupedRes, err := st.Search(ctx, SearchParams{Limit: 999999, GroupByTanks: true})
-	if err != nil {
-		t.Fatalf("Search grouped excessive limit: %v", err)
-	}
-	if len(groupedRes.Data) != MaxSearchLimit || groupedRes.RecordsFiltered != total-1 {
-		t.Fatalf("groupedRes len=%d filtered=%d, want len=%d filtered=%d", len(groupedRes.Data), groupedRes.RecordsFiltered, MaxSearchLimit, total-1)
 	}
 
 	// Internal negative Limit (< 0) continues to return all matching records.
@@ -921,21 +898,13 @@ func TestSearchAndRandomUpperBounds(t *testing.T) {
 		t.Fatalf("Limit=-1 len=%d, want %d", len(allRes.Data), total)
 	}
 
-	// Excessive SearchRandom count is clamped to MaxRandomCount (flat & grouped).
+	// Excessive SearchRandom count is clamped to MaxRandomCount.
 	randFlat, err := st.SearchRandom(ctx, SearchParams{}, 999999)
 	if err != nil {
 		t.Fatalf("SearchRandom flat excessive count: %v", err)
 	}
 	if len(randFlat.Data) != MaxRandomCount || randFlat.RecordsTotal != total {
 		t.Fatalf("randFlat len=%d total=%d, want len=%d total=%d", len(randFlat.Data), randFlat.RecordsTotal, MaxRandomCount, total)
-	}
-
-	randGrouped, err := st.SearchRandom(ctx, SearchParams{GroupByTanks: true}, 999999)
-	if err != nil {
-		t.Fatalf("SearchRandom grouped excessive count: %v", err)
-	}
-	if len(randGrouped.Data) != MaxRandomCount || randGrouped.RecordsTotal != total-1 {
-		t.Fatalf("randGrouped len=%d total=%d, want len=%d total=%d", len(randGrouped.Data), randGrouped.RecordsTotal, MaxRandomCount, total-1)
 	}
 }
 

@@ -8,18 +8,16 @@ import { useSettings } from '@/stores/settings';
 
 interface VirtualArchiveGridProps {
   archives: Archive[];
-  bookmarkedIds: Set<string>;
   onOpen: (archive: Archive) => void;
   onDetails: (archive: Archive) => void;
-  onToggleBookmark?: (archive: Archive) => void;
+  onToggleFavorite?: (archive: Archive) => void;
 }
 
 export const VirtualArchiveGrid = memo(function VirtualArchiveGrid({
   archives,
-  bookmarkedIds,
   onOpen,
   onDetails,
-  onToggleBookmark,
+  onToggleFavorite,
 }: VirtualArchiveGridProps) {
   const settings = useSettings();
   const { t } = useI18n();
@@ -160,10 +158,9 @@ export const VirtualArchiveGrid = memo(function VirtualArchiveGrid({
                       key={arc.id}
                       archive={arc}
                       viewMode={settings.viewMode}
-                      isBookmarked={bookmarkedIds.has(arc.id)}
                       onOpen={onOpen}
                       onDetails={onDetails}
-                      onToggleBookmark={onToggleBookmark}
+                      onToggleFavorite={onToggleFavorite}
                     />
                   ))}
                 </div>

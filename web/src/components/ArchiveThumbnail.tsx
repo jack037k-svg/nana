@@ -5,7 +5,6 @@ import { api } from '@/api/client';
 interface ArchiveThumbnailProps {
   id: string;
   title: string;
-  isTankoubon?: boolean;
   page?: number;
   bust?: number;
   priority?: boolean;
@@ -15,13 +14,12 @@ interface ArchiveThumbnailProps {
 export const ArchiveThumbnail = memo(function ArchiveThumbnail({
   id,
   title,
-  isTankoubon,
   page,
   bust,
   priority = false,
   className = '',
 }: ArchiveThumbnailProps) {
-  const src = api.thumbnailUrl(id, { isTankoubon, page, bust });
+  const src = api.thumbnailUrl(id, { page, bust });
   const imgRef = useRef<HTMLImageElement>(null);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);

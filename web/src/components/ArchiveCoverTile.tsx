@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { BookMarked, Info, Layers } from 'lucide-react';
+import { Info, Star } from 'lucide-react';
 import type { Archive } from '@/api/types';
 import { useI18n } from '@/i18n';
 import { getProgressPercent, getReadStatus } from '@/lib/format';
@@ -7,7 +7,6 @@ import { ArchiveThumbnail } from './ArchiveThumbnail';
 
 interface ArchiveCoverTileProps {
   archive: Archive;
-  isBookmarked?: boolean;
   preview?: boolean;
   compact?: boolean;
   priority?: boolean;
@@ -17,7 +16,6 @@ interface ArchiveCoverTileProps {
 
 export const ArchiveCoverTile = memo(function ArchiveCoverTile({
   archive,
-  isBookmarked = false,
   preview = false,
   compact = false,
   priority = false,
@@ -27,7 +25,7 @@ export const ArchiveCoverTile = memo(function ArchiveCoverTile({
   const { t } = useI18n();
   const status = getReadStatus(archive);
   const pct = getProgressPercent(archive);
-  const showProgress = compact ? !archive.isTankoubon && archive.pageCount > 0 : true;
+  const showProgress = compact ? archive.pageCount > 0 : true;
 
   return (
     <div
@@ -42,7 +40,6 @@ export const ArchiveCoverTile = memo(function ArchiveCoverTile({
       <ArchiveThumbnail
         id={archive.id}
         title={archive.title}
-        isTankoubon={archive.isTankoubon}
         priority={priority}
         className="h-full w-full"
       />
@@ -54,16 +51,7 @@ export const ArchiveCoverTile = memo(function ArchiveCoverTile({
         }`}
       >
         <div className="flex min-w-0 flex-wrap gap-1">
-          {archive.isTankoubon && (
-            <span
-              className={`inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md bg-indigo-600/95 px-1.5 py-0.5 text-[10px] font-bold leading-tight text-white ${
-                compact ? '' : 'sm:gap-1 sm:text-[11px]'
-              }`}
-            >
-              <Layers className={`h-2.5 w-2.5 shrink-0 ${compact ? '' : 'sm:h-3 sm:w-3'}`} /> {t('archive.series')}
-            </span>
-          )}
-          {!archive.isTankoubon && status === 'new' && (
+          {status === 'new' && (
             <span
               className={`shrink-0 whitespace-nowrap rounded-md bg-[var(--badge-new)]/92 px-1.5 py-0.5 text-[10px] font-bold leading-tight text-white shadow-xs ${
                 compact ? '' : 'sm:px-2 sm:text-[11px]'
@@ -72,7 +60,7 @@ export const ArchiveCoverTile = memo(function ArchiveCoverTile({
               {t('archive.new')}
             </span>
           )}
-          {!archive.isTankoubon && status === 'reading' && (
+          {status === 'reading' && (
             <span
               className={`shrink-0 whitespace-nowrap rounded-md bg-[var(--badge-reading)]/92 px-1.5 py-0.5 text-[10px] font-bold leading-tight text-white shadow-xs ${
                 compact ? '' : 'sm:px-2 sm:text-[11px]'
@@ -84,9 +72,9 @@ export const ArchiveCoverTile = memo(function ArchiveCoverTile({
         </div>
 
         <div className="pointer-events-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
-          {isBookmarked && (
+          {archive.isFavorite && (
             <span className="rounded-full bg-black/60 p-1 text-amber-400">
-              <BookMarked className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+              <Star className="h-3 w-3 fill-current sm:h-3.5 sm:w-3.5" />
             </span>
           )}
           {!preview && (

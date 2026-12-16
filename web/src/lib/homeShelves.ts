@@ -17,7 +17,6 @@ export function extractContinueReading(archives: Archive[], limit = 12): Archive
   const seen = new Set<string>();
   const result: Archive[] = [];
   for (const arc of archives) {
-    if (arc.isTankoubon) continue;
     if (arc.lastReadTime <= 0) continue;
     if (arc.progress <= 0 || arc.pageCount <= 0 || arc.progress >= arc.pageCount) continue;
     if (seen.has(arc.id)) continue;

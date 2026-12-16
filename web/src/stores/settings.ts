@@ -5,13 +5,13 @@ export type { LanguageSetting, Locale };
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type ViewMode = 'grid' | 'list';
 export type ShelfThumbSize = 'sm' | 'md' | 'lg';
-export type SidebarNavId = 'favorites' | 'artists' | 'history' | 'categories' | 'tankoubons' | 'tags';
+export type SidebarNavId = 'favorites' | 'artists' | 'history' | 'tags';
 export interface SidebarNavItemConfig {
   id: SidebarNavId;
   visible: boolean;
 }
 export type TagViewMode = 'single' | 'mosaic' | 'rows';
-export type LibrarySortBy = 'random' | 'title' | 'lastread' | 'date_added' | 'artist';
+export type LibrarySortBy = 'random' | 'title' | 'lastread' | 'date_added' | 'artist' | 'favorited';
 export type SortOrder = 'asc' | 'desc';
 export type TagSortBy = 'count' | 'name' | 'random';
 export type ReadingMode =
@@ -29,8 +29,6 @@ export const DEFAULT_SIDEBAR_NAV_ITEMS: readonly SidebarNavItemConfig[] = [
   { id: 'favorites', visible: true },
   { id: 'artists', visible: true },
   { id: 'history', visible: true },
-  { id: 'categories', visible: true },
-  { id: 'tankoubons', visible: true },
   { id: 'tags', visible: true },
 ];
 
@@ -39,7 +37,7 @@ const VALID_THEMES = new Set<ThemeMode>(['system', 'light', 'dark']);
 const VALID_VIEW_MODES = new Set<ViewMode>(['grid', 'list']);
 const VALID_TAG_VIEW_MODES = new Set<TagViewMode>(['single', 'mosaic', 'rows']);
 const VALID_TAG_SORT_BY = new Set<TagSortBy>(['count', 'name', 'random']);
-const VALID_LIBRARY_SORT_BY = new Set<LibrarySortBy>(['random', 'title', 'lastread', 'date_added', 'artist']);
+const VALID_LIBRARY_SORT_BY = new Set<LibrarySortBy>(['random', 'title', 'lastread', 'date_added', 'artist', 'favorited']);
 const VALID_SORT_ORDERS = new Set<SortOrder>(['asc', 'desc']);
 const VALID_READING_MODES = new Set<ReadingMode>([
   'single-rtl',
@@ -175,7 +173,6 @@ export interface NanaSettings {
   showHomeRandom: boolean;
   showHomeNew: boolean;
   showHomeArtists: boolean;
-  groupByTanks: boolean;
   // Reader settings
   readingMode: ReadingMode;
   fitMode: FitMode;
@@ -212,7 +209,6 @@ export const DEFAULT_SETTINGS: NanaSettings = {
   showHomeRandom: true,
   showHomeNew: true,
   showHomeArtists: true,
-  groupByTanks: true,
   readingMode: 'single-ltr',
   fitMode: 'contain',
   spreadCoverOffset: true,
@@ -250,7 +246,6 @@ function normalizeSettings(raw: unknown): NanaSettings {
     showHomeRandom: pickBool(parsed.showHomeRandom, DEFAULT_SETTINGS.showHomeRandom),
     showHomeNew: pickBool(parsed.showHomeNew, DEFAULT_SETTINGS.showHomeNew),
     showHomeArtists: pickBool(parsed.showHomeArtists, DEFAULT_SETTINGS.showHomeArtists),
-    groupByTanks: pickBool(parsed.groupByTanks, DEFAULT_SETTINGS.groupByTanks),
     readingMode: pickFromSet(parsed.readingMode, VALID_READING_MODES, DEFAULT_SETTINGS.readingMode),
     fitMode: normalizeFitMode(parsed.fitMode),
     spreadCoverOffset: pickBool(parsed.spreadCoverOffset, DEFAULT_SETTINGS.spreadCoverOffset),

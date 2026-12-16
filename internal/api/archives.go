@@ -392,30 +392,22 @@ func (s *Server) handleArchiveIsNew(isNew bool) http.HandlerFunc {
 	}
 }
 
-func (s *Server) handleArchiveCategories(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	cats, err := s.store.GetArchiveCategories(r.Context(), id)
-	if err != nil {
-		writeStoreError(w, err)
-		return
+func (s *Server) handleArchiveFavorite(favorite bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		favAt, err := s.store.SetFavorite(r.Context(), id, favorite)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"operation":   "set_favorite",
+			"success":     1,
+			"id":          id,
+			"isFavorite":  favAt > 0,
+			"favoritedAt": favAt,
+		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"categories": cats,
-		"success":    1,
-	})
-}
-
-func (s *Server) handleArchiveTankoubons(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	tanks, err := s.store.GetArchiveTankoubons(r.Context(), id)
-	if err != nil {
-		writeStoreError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"tankoubons": tanks,
-		"success":    1,
-	})
 }
 
 func (s *Server) handleArchiveTocUpsert(w http.ResponseWriter, r *http.Request) {
@@ -497,7 +489,7 @@ func (s *Server) handleArchiveExtractMetadata(w http.ResponseWriter, r *http.Req
 }
 
 // handleArchiveUpload streams multipart CBZ upload directly to disk without buffering in RAM,
-// then delegates validation, commit, indexing, and optional metadata/category assignment to library.Service.
+// then delegates validation, commit, indexing, and optional metadata assignment to library.Service.
 func (s *Server) handleArchiveUpload(w http.ResponseWriter, r *http.Request) {
 	mr, err := r.MultipartReader()
 	if err != nil {
@@ -572,8 +564,6 @@ func (s *Server) handleArchiveUpload(w http.ResponseWriter, r *http.Request) {
 			meta.Tags = val
 		case "summary":
 			meta.Summary = val
-		case "category_id":
-			meta.CategoryID = val
 		}
 	}
 

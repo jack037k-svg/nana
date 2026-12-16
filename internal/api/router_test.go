@@ -307,7 +307,7 @@ func TestConcurrentSameNameUploadBackupAndMixedTraffic(t *testing.T) {
 			switch idx % 6 {
 			case 0:
 				rec := httptest.NewRecorder()
-				mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?groupby_tanks=true", nil))
+				mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search", nil))
 				if rec.Code != http.StatusOK {
 					t.Errorf("search status=%d", rec.Code)
 				}
@@ -411,20 +411,18 @@ func TestSearchAndRandomQueryLimitClamping(t *testing.T) {
 		t.Fatalf("excessive length len=%d, want 12", len(searchRes.Data))
 	}
 
-	// Excessive random count via HTTP succeeds safely (both groupby_tanks=false and true).
-	for _, grouped := range []string{"false", "true"} {
-		rec = httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search/random?count=999999999&groupby_tanks="+grouped, nil))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("random grouped=%s status=%d", grouped, rec.Code)
-		}
-		var randRes model.RandomResponse
-		if err := json.Unmarshal(rec.Body.Bytes(), &randRes); err != nil {
-			t.Fatalf("decode randRes: %v", err)
-		}
-		if len(randRes.Data) != 12 || randRes.RecordsTotal != 12 {
-			t.Fatalf("random grouped=%s len=%d total=%d, want 12", grouped, len(randRes.Data), randRes.RecordsTotal)
-		}
+	// Excessive random count via HTTP succeeds safely.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search/random?count=999999999", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("random status=%d", rec.Code)
+	}
+	var randRes model.RandomResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &randRes); err != nil {
+		t.Fatalf("decode randRes: %v", err)
+	}
+	if len(randRes.Data) != 12 || randRes.RecordsTotal != 12 {
+		t.Fatalf("random len=%d total=%d, want 12", len(randRes.Data), randRes.RecordsTotal)
 	}
 
 	// Negative random count falls back to default (10).
@@ -433,7 +431,7 @@ func TestSearchAndRandomQueryLimitClamping(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("random count=-5 status=%d", rec.Code)
 	}
-	var randRes model.RandomResponse
+	randRes = model.RandomResponse{}
 	if err := json.Unmarshal(rec.Body.Bytes(), &randRes); err != nil {
 		t.Fatalf("decode randRes count=-5: %v", err)
 	}
@@ -754,7 +752,7 @@ func TestSystemDashboardJobsCacheAndMissingAPI(t *testing.T) {
 		t.Fatalf("expected 0 missing after purge, got %d", missingResp.Total)
 	}
 
-	// Verify removed legacy alias routes return 404 and canonical regen-thumbs route works.
+	// Verify removed legacy alias and retired collection/tankoubon routes return 404.
 	for _, tc := range []struct {
 		method string
 		path   string
@@ -766,6 +764,8 @@ func TestSystemDashboardJobsCacheAndMissingAPI(t *testing.T) {
 		{http.MethodGet, "/api/minion/1/detail"},
 		{http.MethodDelete, "/api/search/cache"},
 		{http.MethodPost, "/api/regen_thumbs"},
+		{http.MethodGet, "/api/categories"},
+		{http.MethodGet, "/api/tankoubons"},
 	} {
 		rec = httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
@@ -803,5 +803,77 @@ func TestMatchesETag(t *testing.T) {
 	}
 	if matchesETag(`"other"`, `"abc"`) {
 		t.Fatal("unexpected match")
+	}
+}
+
+func TestFavoriteAndCategorySearchAPI(t *testing.T) {
+	mux, _ := setupTestAPI(t)
+
+	upload := func(filename, tags string) string {
+		t.Helper()
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		fw, err := mw.CreateFormFile("file", filename)
+		if err != nil {
+			t.Fatalf("CreateFormFile: %v", err)
+		}
+		_, _ = fw.Write(makeCBZBytes(t))
+		if tags != "" {
+			_ = mw.WriteField("tags", tags)
+		}
+		_ = mw.Close()
+		req := httptest.NewRequest(http.MethodPut, "/api/archives/upload", &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("upload %s status=%d body=%s", filename, rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		return resp.ID
+	}
+
+	id1 := upload("BookOne.cbz", "category:comics, artist:alpha")
+	id2 := upload("BookTwo.cbz", "category:artbooks, artist:beta")
+
+	// Toggle favorite ON for id1
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/archives/"+id1+"/favorite", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT favorite status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Search favoriteonly=true returns only id1
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?favoriteonly=true", nil))
+	var favRes model.SearchResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &favRes)
+	if len(favRes.Data) != 1 || favRes.Data[0].ID != id1 || !favRes.Data[0].IsFavorite || favRes.Data[0].FavoritedAt == 0 {
+		t.Fatalf("unexpected favoriteonly result: %+v", favRes.Data)
+	}
+
+	// Search category=artbooks returns only id2
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?category=artbooks", nil))
+	var catRes model.SearchResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &catRes)
+	if len(catRes.Data) != 1 || catRes.Data[0].ID != id2 {
+		t.Fatalf("unexpected category search result: %+v", catRes.Data)
+	}
+
+	// Toggle favorite OFF for id1
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/archives/"+id1+"/favorite", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE favorite status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?favoriteonly=true", nil))
+	_ = json.Unmarshal(rec.Body.Bytes(), &favRes)
+	if len(favRes.Data) != 0 {
+		t.Fatalf("expected 0 favorites after delete, got %d", len(favRes.Data))
 	}
 }

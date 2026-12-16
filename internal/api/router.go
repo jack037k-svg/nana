@@ -50,34 +50,11 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/archives/{id}/progress/{page}", s.handleArchiveProgress)
 	mux.HandleFunc("PUT /api/archives/{id}/isnew", s.handleArchiveIsNew(true))
 	mux.HandleFunc("DELETE /api/archives/{id}/isnew", s.handleArchiveIsNew(false))
-	mux.HandleFunc("GET /api/archives/{id}/categories", s.handleArchiveCategories)
-	mux.HandleFunc("GET /api/archives/{id}/tankoubons", s.handleArchiveTankoubons)
+	mux.HandleFunc("PUT /api/archives/{id}/favorite", s.handleArchiveFavorite(true))
+	mux.HandleFunc("DELETE /api/archives/{id}/favorite", s.handleArchiveFavorite(false))
 	mux.HandleFunc("PUT /api/archives/{id}/toc", s.handleArchiveTocUpsert)
 	mux.HandleFunc("DELETE /api/archives/{id}/toc", s.handleArchiveTocDelete)
 	mux.HandleFunc("POST /api/archives/{id}/extract-metadata", s.handleArchiveExtractMetadata)
-
-	// Categories & Bookmark Link
-	mux.HandleFunc("GET /api/categories", s.handleCategoriesList)
-	mux.HandleFunc("PUT /api/categories", s.handleCategoryCreate)
-	mux.HandleFunc("GET /api/categories/bookmark_link", s.handleBookmarkLinkGet)
-	mux.HandleFunc("DELETE /api/categories/bookmark_link", s.handleBookmarkLinkClear)
-	mux.HandleFunc("PUT /api/categories/bookmark_link/{id}", s.handleBookmarkLinkUpdate)
-	mux.HandleFunc("GET /api/categories/{id}", s.handleCategoryGet)
-	mux.HandleFunc("PUT /api/categories/{id}", s.handleCategoryUpdate)
-	mux.HandleFunc("DELETE /api/categories/{id}", s.handleCategoryDelete)
-	mux.HandleFunc("PUT /api/categories/{id}/{archive}", s.handleCategoryArchive(true))
-	mux.HandleFunc("DELETE /api/categories/{id}/{archive}", s.handleCategoryArchive(false))
-
-	// Tankoubons
-	mux.HandleFunc("GET /api/tankoubons", s.handleTankoubonsList)
-	mux.HandleFunc("PUT /api/tankoubons", s.handleTankoubonCreate)
-	mux.HandleFunc("GET /api/tankoubons/{id}", s.handleTankoubonGet)
-	mux.HandleFunc("GET /api/tankoubons/{id}/full", s.handleTankoubonGetFull)
-	mux.HandleFunc("PUT /api/tankoubons/{id}", s.handleTankoubonUpdate)
-	mux.HandleFunc("DELETE /api/tankoubons/{id}", s.handleTankoubonDelete)
-	mux.HandleFunc("PUT /api/tankoubons/{id}/{archive}", s.handleTankoubonArchive(true))
-	mux.HandleFunc("DELETE /api/tankoubons/{id}/{archive}", s.handleTankoubonArchive(false))
-	mux.HandleFunc("GET /api/tankoubons/{id}/thumbnail", s.handleTankoubonThumbnail)
 
 	// Database & Tag Stats
 	mux.HandleFunc("GET /api/database/stats", s.handleDatabaseStats)

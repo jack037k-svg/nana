@@ -11,14 +11,10 @@ export function useOpenArchive() {
 
   return useCallback(
     (
-      archive: Pick<Archive, 'id' | 'isTankoubon'>,
+      archive: Pick<Archive, 'id'>,
       queueSource?: Archive[],
       continuation?: ReadingQueueContinuation
     ) => {
-      if (archive.isTankoubon) {
-        navigate(`/tankoubons/${encodeURIComponent(archive.id)}`);
-        return;
-      }
       if (queueSource) {
         setReadingQueueFromArchives(queueSource, archive.id, continuation);
       }

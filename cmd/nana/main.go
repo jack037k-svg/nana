@@ -233,8 +233,7 @@ func runImportLRR(args []string, cfg config.Config, logger *slog.Logger) error {
 		"scannedFiles", report.ScannedFiles,
 		"archivesMatched", report.ArchivesMatched,
 		"archivesUnmatched", report.ArchivesUnmatched,
-		"categoriesImported", report.CategoriesImported,
-		"tankoubonsImported", report.TankoubonsImported,
+		"favoritesImported", report.FavoritesImported,
 	)
 	return nil
 }

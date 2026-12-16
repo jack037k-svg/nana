@@ -7,15 +7,8 @@ import { JobsProvider } from '@/stores/jobs';
 import { OverlayProvider, useOverlays } from '@/stores/overlays';
 
 const ReaderPage = lazy(() => import('@/features/reader/ReaderPage').then((m) => ({ default: m.ReaderPage })));
-const CategoriesPage = lazy(() => import('@/pages/CategoriesPage').then((m) => ({ default: m.CategoriesPage })));
 const SettingsPage = lazy(() => import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const TagsPage = lazy(() => import('@/pages/TagsPage').then((m) => ({ default: m.TagsPage })));
-const TankoubonListView = lazy(() =>
-  import('@/features/tankoubons/TankoubonListView').then((m) => ({ default: m.TankoubonListView }))
-);
-const TankoubonDetailView = lazy(() =>
-  import('@/features/tankoubons/TankoubonDetailView').then((m) => ({ default: m.TankoubonDetailView }))
-);
 const ArchiveDetailSheet = lazy(() =>
   import('@/features/details/ArchiveDetailSheet').then((m) => ({ default: m.ArchiveDetailSheet }))
 );
@@ -42,9 +35,6 @@ function AppShellRoot() {
           <Route path="/" element={<LibraryView mode="all" />} />
           <Route path="/favorites" element={<LibraryView mode="favorites" />} />
           <Route path="/history" element={<LibraryView mode="history" />} />
-          <Route path="/categories" element={<CategoriesPage />} />
-          <Route path="/tankoubons" element={<TankoubonListView />} />
-          <Route path="/tankoubons/:tankId" element={<TankoubonDetailView />} />
           <Route path="/artists" element={<TagsPage mode="artists" />} />
           <Route path="/tags" element={<TagsPage mode="tags" />} />
           <Route path="/settings" element={<SettingsPage />} />

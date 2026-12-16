@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router';
 import {
   BookOpen,
   Download,
-  FolderPlus,
   Hash,
   Image as ImageIcon,
   Pencil,
@@ -22,10 +21,8 @@ import { useI18n } from '@/i18n';
 import { formatBytes, formatTimestamp, getProgressPercent } from '@/lib/format';
 import { formatTagQuery } from '@/lib/tags';
 import { queryKeys } from '@/queries/keys';
-import { useBookmarkToggle } from '@/queries/library';
-import { useDeleteArchiveMutation } from '@/queries/mutations';
+import { useDeleteArchiveMutation, useToggleFavoriteMutation } from '@/queries/mutations';
 import { recordTagInteraction } from '@/stores/frequentTags';
-import { ArchiveCollectionsPanel } from './ArchiveCollectionsPanel';
 import { ArchiveMetadataEditor } from './ArchiveMetadataEditor';
 import { ArchiveRulesPanel } from './ArchiveRulesPanel';
 import { ArchiveThumbnailPicker } from './ArchiveThumbnailPicker';
@@ -42,7 +39,6 @@ export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps
   const deleteArchive = useDeleteArchiveMutation();
 
   const [editing, setEditing] = useState(false);
-  const [showCollections, setShowCollections] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showThumbPicker, setShowThumbPicker] = useState(false);
 
@@ -51,18 +47,17 @@ export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps
   const { data: freshArchive } = useQuery({
     queryKey: queryKeys.archiveDetail(archiveId),
     queryFn: () => api.getArchive(archiveId),
-    enabled: Boolean(archiveId && !archive?.isTankoubon),
+    enabled: Boolean(archiveId),
     initialData: archive ?? undefined,
   });
 
   const item = freshArchive ?? archive;
 
-  const { isBookmarked: checkBookmarked, toggleBookmark } = useBookmarkToggle(Boolean(item));
+  const toggleFavorite = useToggleFavoriteMutation();
 
   useEffect(() => {
     if (item) {
       setEditing(false);
-      setShowCollections(false);
       setShowRules(false);
       setShowThumbPicker(false);
     }
@@ -71,7 +66,7 @@ export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps
   if (!item) return null;
 
   const pct = getProgressPercent(item);
-  const isBookmarked = checkBookmarked(item.id);
+  const isFavorite = item.isFavorite;
 
   const handleDelete = () => {
     if (!window.confirm(t('detail.deleteConfirm', { title: item.title }))) return;
@@ -100,12 +95,13 @@ export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => void toggleBookmark(item.id, 'detail.bookmarkMissingPrompt')}
-              className="rounded-full bg-[var(--surface-2)] p-2.5 hover:bg-[var(--surface-3)]"
+              disabled={toggleFavorite.isPending}
+              onClick={() => toggleFavorite.mutate({ archiveId: item.id, favorite: !isFavorite })}
+              className="rounded-full bg-[var(--surface-2)] p-2.5 hover:bg-[var(--surface-3)] disabled:opacity-50"
               title={t('archive.favorite')}
               aria-label={t('archive.favorite')}
             >
-              <Star className={`h-5 w-5 ${isBookmarked ? 'fill-amber-400 text-amber-400' : ''}`} />
+              <Star className={`h-5 w-5 ${isFavorite ? 'fill-amber-400 text-amber-400' : ''}`} />
             </button>
             <button
               type="button"
@@ -145,7 +141,6 @@ export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps
         <ArchiveThumbnail
           id={item.id}
           title={item.title}
-          isTankoubon={item.isTankoubon}
           className="aspect-[2/3] w-32 shrink-0 rounded-2xl shadow-md sm:w-36"
         />
         <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
@@ -176,19 +171,6 @@ export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps
             >
               <BookOpen className="h-4 w-4" />
               {item.progress > 0 ? t('detail.continueReading') : t('detail.read')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowCollections((v) => !v)}
-              className={`rounded-2xl px-3 py-2.5 transition ${
-                showCollections
-                  ? 'bg-[var(--fg)] text-[var(--bg)]'
-                  : 'bg-[var(--surface)] text-[var(--fg)] hover:bg-[var(--surface-2)]'
-              }`}
-              title={t('detail.manageCollections')}
-              aria-label={t('detail.manageCollections')}
-            >
-              <FolderPlus className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -253,8 +235,6 @@ export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps
           </div>
         )}
       </div>
-
-      {showCollections && <ArchiveCollectionsPanel archiveId={item.id} />}
 
       {showRules && <ArchiveRulesPanel key={item.id} archive={item} />}
 

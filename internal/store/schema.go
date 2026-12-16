@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS archives (
 	added_at INTEGER NOT NULL DEFAULT 0,
 	thumb_page INTEGER NOT NULL DEFAULT 1,
 	thumb_hash TEXT NOT NULL DEFAULT '',
-	missing_since INTEGER NOT NULL DEFAULT 0
+	missing_since INTEGER NOT NULL DEFAULT 0,
+	favorited_at INTEGER NOT NULL DEFAULT 0
 );
 
 DROP INDEX IF EXISTS idx_archives_sort_title;
@@ -64,41 +65,6 @@ CREATE VIRTUAL TABLE IF NOT EXISTS archives_fts USING fts5(
 	tags_text,
 	tokenize='trigram'
 );
-
-CREATE TABLE IF NOT EXISTS categories (
-	id TEXT PRIMARY KEY,
-	name TEXT NOT NULL,
-	pinned INTEGER NOT NULL DEFAULT 0,
-	search TEXT NOT NULL DEFAULT '',
-	created_at INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS category_archives (
-	category_id TEXT NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
-	archive_id INTEGER NOT NULL REFERENCES archives(id) ON DELETE CASCADE,
-	added_at INTEGER NOT NULL DEFAULT 0,
-	PRIMARY KEY (category_id, archive_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_category_archives_arc ON category_archives(archive_id, category_id);
-
-CREATE TABLE IF NOT EXISTS tankoubons (
-	id TEXT PRIMARY KEY,
-	name TEXT NOT NULL,
-	summary TEXT NOT NULL DEFAULT '',
-	tags_raw TEXT NOT NULL DEFAULT '',
-	created_at INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS tankoubon_archives (
-	tankoubon_id TEXT NOT NULL REFERENCES tankoubons(id) ON DELETE CASCADE,
-	archive_id INTEGER NOT NULL REFERENCES archives(id) ON DELETE CASCADE,
-	position INTEGER NOT NULL DEFAULT 0,
-	PRIMARY KEY (tankoubon_id, archive_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_tankoubon_archives_arc ON tankoubon_archives(archive_id, tankoubon_id);
-CREATE INDEX IF NOT EXISTS idx_tankoubon_archives_pos ON tankoubon_archives(tankoubon_id, position, archive_id);
 
 CREATE TABLE IF NOT EXISTS archive_toc (
 	archive_id INTEGER NOT NULL REFERENCES archives(id) ON DELETE CASCADE,

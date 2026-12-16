@@ -6,9 +6,9 @@ export interface ReadingQueueContinuation {
   sortby: string;
   order: 'asc' | 'desc';
   newonly?: boolean;
+  favoriteonly?: boolean;
   untaggedonly?: boolean;
   hidecompleted?: boolean;
-  groupby_tanks?: boolean;
   nextStart: number;
   recordsFiltered: number;
   historyOnly?: boolean;
@@ -82,7 +82,7 @@ export function setReadingQueue(
   activeId: string,
   continuation?: ReadingQueueContinuation
 ) {
-  const filtered = ids.filter((id) => Boolean(id) && !id.startsWith('TANK_'));
+  const filtered = ids.filter((id) => Boolean(id));
   if (filtered.length === 0) {
     saveQueue(null);
     return;
@@ -97,7 +97,7 @@ export function setReadingQueueFromArchives(
   activeId: string,
   continuation?: ReadingQueueContinuation
 ) {
-  const ids = archives.filter((a) => !a.isTankoubon).map((a) => a.id);
+  const ids = archives.map((a) => a.id);
   setReadingQueue(ids, activeId, continuation);
 }
 
@@ -237,7 +237,6 @@ export async function resolveAdjacentArchive(
 
         const added: string[] = [];
         for (const arc of rawList) {
-          if (arc.isTankoubon) continue;
           if (activeCont.historyOnly && arc.lastReadTime <= 0) continue;
           if (existingSet.has(arc.id)) continue;
           existingSet.add(arc.id);
@@ -268,7 +267,7 @@ export async function resolveAdjacentArchive(
   }
 
   const candidates = await fetchRandom();
-  const valid = candidates.filter((a) => !a.isTankoubon && a.id !== currentId);
+  const valid = candidates.filter((a) => a.id !== currentId);
   if (valid.length === 0) return null;
 
   const picked = valid[0];

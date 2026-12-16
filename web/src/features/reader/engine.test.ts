@@ -25,13 +25,14 @@ import {
 function mockArchive(id: string, extra?: Partial<Archive>): Archive {
   return {
     id,
-    isTankoubon: false,
     title: id,
     filename: `${id}.cbz`,
     tagsRaw: '',
     tags: [],
     summary: '',
     isNew: false,
+    isFavorite: false,
+    favoritedAt: 0,
     extension: 'cbz',
     progress: 0,
     pageCount: 10,
@@ -259,7 +260,6 @@ describe('readingQueue', () => {
   it('falls back to random when no queue exists or id is not in queue', async () => {
     clearReadingQueue();
     const res = await resolveAdjacentArchive('lonely', 'prev', async () => [
-      mockArchive('TANK_123', { isTankoubon: true }),
       mockArchive('lonely'),
       mockArchive('other'),
     ]);

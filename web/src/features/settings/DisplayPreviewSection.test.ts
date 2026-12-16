@@ -50,13 +50,14 @@ describe('tabBadge', () => {
 describe('pickPreviewArchives', () => {
   const arc = (over: Partial<Archive>): Archive => ({
     id: '',
-    isTankoubon: false,
     title: '',
     filename: '',
     tagsRaw: '',
     tags: [],
     summary: '',
     isNew: false,
+    isFavorite: false,
+    favoritedAt: 0,
     extension: 'cbz',
     progress: 0,
     pageCount: 100,
@@ -66,20 +67,19 @@ describe('pickPreviewArchives', () => {
     ...over,
   });
 
-  it('prioritizes one tankoubon / reading / new / completed, then fills in order', () => {
+  it('prioritizes one reading / new / completed, then fills in order', () => {
     const archives = [
       arc({ id: 'a' }),
-      arc({ id: 'b', isTankoubon: true }),
       arc({ id: 'c', progress: 10 }),
       arc({ id: 'd', isNew: true }),
       arc({ id: 'e', progress: 100 }),
       arc({ id: 'f' }),
     ];
-    expect(pickPreviewArchives(archives).map((a) => a.id)).toEqual(['b', 'c', 'd', 'e', 'a', 'f']);
+    expect(pickPreviewArchives(archives).map((a) => a.id)).toEqual(['c', 'd', 'e', 'a', 'f']);
   });
 
   it('respects the limit and de-duplicates by id', () => {
-    const archives = [arc({ id: 'a' }), arc({ id: 'a' }), arc({ id: 'b', isTankoubon: true }), arc({ id: 'c' })];
+    const archives = [arc({ id: 'a' }), arc({ id: 'a' }), arc({ id: 'b', progress: 10 }), arc({ id: 'c' })];
     expect(pickPreviewArchives(archives, 2).map((a) => a.id)).toEqual(['b', 'a']);
     expect(pickPreviewArchives([], 14)).toEqual([]);
   });

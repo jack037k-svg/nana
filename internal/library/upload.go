@@ -16,10 +16,9 @@ import (
 
 // UploadMetadata holds optional user-supplied metadata for a newly uploaded archive.
 type UploadMetadata struct {
-	Title      string
-	Tags       string
-	Summary    string
-	CategoryID string
+	Title   string
+	Tags    string
+	Summary string
 }
 
 // CreateUploadTempFile creates a temporary file inside the content root so the final rename is atomic.
@@ -80,9 +79,6 @@ func (s *Service) CommitUploadedFile(ctx context.Context, tmpFilePath, origName 
 		if err := s.store.UpdateArchiveMetadata(ctx, pubID, titlePtr, tagsPtr, summaryPtr); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return pubID, true, err
 		}
-	}
-	if meta.CategoryID != "" {
-		_ = s.store.AddArchiveToCategory(ctx, meta.CategoryID, pubID)
 	}
 	return pubID, true, nil
 }

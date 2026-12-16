@@ -1,10 +1,8 @@
 import { t } from '@/i18n';
 import type {
   Archive,
-  BookmarkLinkResponse,
   CacheClearResult,
   CacheClearTarget,
-  Category,
   FilesResponse,
   JobsListResponse,
   MetadataExtractResponse,
@@ -16,8 +14,6 @@ import type {
   SystemStatus,
   TagPreviewsResponse,
   TagStat,
-  TankoubonFull,
-  TankoubonListResponse,
 } from './types';
 
 export class ApiError extends Error {
@@ -71,9 +67,9 @@ export interface SearchParams {
   sortby?: string;
   order?: 'asc' | 'desc';
   newonly?: boolean;
+  favoriteonly?: boolean;
   untaggedonly?: boolean;
   hidecompleted?: boolean;
-  groupby_tanks?: boolean;
 }
 
 function buildQuery(params: Record<string, string | number | boolean | undefined | null>): string {
@@ -99,9 +95,9 @@ export const api = {
         sortby: params.sortby ?? 'title',
         order: params.order ?? 'asc',
         newonly: params.newonly ? 'true' : undefined,
+        favoriteonly: params.favoriteonly ? 'true' : undefined,
         untaggedonly: params.untaggedonly ? 'true' : undefined,
         hidecompleted: params.hidecompleted ? 'true' : undefined,
-        groupby_tanks: params.groupby_tanks === false ? 'false' : 'true',
       })}`
     ),
 
@@ -110,9 +106,9 @@ export const api = {
     filter?: string;
     count?: number;
     newonly?: boolean;
+    favoriteonly?: boolean;
     untaggedonly?: boolean;
     hidecompleted?: boolean;
-    groupby_tanks?: boolean;
   }) =>
     request<RandomResponse>(
       `/api/search/random${buildQuery({
@@ -120,9 +116,9 @@ export const api = {
         filter: params.filter,
         count: params.count ?? 10,
         newonly: params.newonly ? 'true' : undefined,
+        favoriteonly: params.favoriteonly ? 'true' : undefined,
         untaggedonly: params.untaggedonly ? 'true' : undefined,
         hidecompleted: params.hidecompleted ? 'true' : undefined,
-        groupby_tanks: params.groupby_tanks === false ? 'false' : 'true',
       })}`
     ),
 
@@ -160,22 +156,23 @@ export const api = {
       method: isNew ? 'PUT' : 'DELETE',
     }),
 
-  thumbnailUrl: (id: string, opts?: { page?: number; noFallback?: boolean; isTankoubon?: boolean; bust?: number }) => {
-    const base = opts?.isTankoubon
-      ? `/api/tankoubons/${encodeURIComponent(id)}/thumbnail`
-      : `/api/archives/${encodeURIComponent(id)}/thumbnail`;
-    return `${base}${buildQuery({
+  setArchiveFavorite: (id: string, favorite: boolean) =>
+    request<OperationResponse>(`/api/archives/${encodeURIComponent(id)}/favorite`, {
+      method: favorite ? 'PUT' : 'DELETE',
+    }),
+
+  thumbnailUrl: (id: string, opts?: { page?: number; noFallback?: boolean; bust?: number }) =>
+    `/api/archives/${encodeURIComponent(id)}/thumbnail${buildQuery({
       page: opts?.page,
       no_fallback: opts?.noFallback ? 'true' : undefined,
       v: opts?.bust,
-    })}`;
-  },
+    })}`,
 
   downloadUrl: (id: string) => `/api/archives/${encodeURIComponent(id)}/download`,
 
   uploadArchive: (
     file: File,
-    opts: { title?: string; tags?: string; summary?: string; categoryId?: string },
+    opts: { title?: string; tags?: string; summary?: string },
     onProgress?: (percent: number) => void
   ): Promise<OperationResponse> =>
     new Promise((resolve, reject) => {
@@ -184,7 +181,6 @@ export const api = {
       if (opts.title) form.append('title', opts.title);
       if (opts.tags) form.append('tags', opts.tags);
       if (opts.summary) form.append('summary', opts.summary);
-      if (opts.categoryId) form.append('category_id', opts.categoryId);
 
       const xhr = new XMLHttpRequest();
       xhr.open('PUT', '/api/archives/upload');
@@ -207,52 +203,6 @@ export const api = {
       };
       xhr.onerror = () => reject(new ApiError(0, t('upload.networkError')));
       xhr.send(form);
-    }),
-
-  // Categories & Bookmarks
-  getCategories: () => request<Category[]>('/api/categories'),
-
-  createCategory: (body: { name: string; search?: string; pinned?: boolean }) =>
-    request<OperationResponse>('/api/categories', { method: 'PUT', body: JSON.stringify(body) }),
-
-  deleteCategory: (id: string) =>
-    request<OperationResponse>(`/api/categories/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-
-  addArchiveToCategory: (catId: string, archiveId: string) =>
-    request<OperationResponse>(`/api/categories/${encodeURIComponent(catId)}/${encodeURIComponent(archiveId)}`, {
-      method: 'PUT',
-    }),
-
-  removeArchiveFromCategory: (catId: string, archiveId: string) =>
-    request<OperationResponse>(`/api/categories/${encodeURIComponent(catId)}/${encodeURIComponent(archiveId)}`, {
-      method: 'DELETE',
-    }),
-
-  getBookmarkLink: () => request<BookmarkLinkResponse>('/api/categories/bookmark_link'),
-
-  setBookmarkLink: (catId: string) =>
-    request<OperationResponse>(`/api/categories/bookmark_link/${encodeURIComponent(catId)}`, { method: 'PUT' }),
-
-  // Tankoubons
-  getTankoubons: (page = 0) => request<TankoubonListResponse>(`/api/tankoubons?page=${page}`),
-
-  getTankoubonFull: (id: string, page = 0) =>
-    request<TankoubonFull>(`/api/tankoubons/${encodeURIComponent(id)}/full?page=${page}`),
-
-  createTankoubon: (name: string) =>
-    request<OperationResponse>('/api/tankoubons', { method: 'PUT', body: JSON.stringify({ name }) }),
-
-  deleteTankoubon: (id: string) =>
-    request<OperationResponse>(`/api/tankoubons/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-
-  addArchiveToTankoubon: (tankId: string, archiveId: string) =>
-    request<OperationResponse>(`/api/tankoubons/${encodeURIComponent(tankId)}/${encodeURIComponent(archiveId)}`, {
-      method: 'PUT',
-    }),
-
-  removeArchiveFromTankoubon: (tankId: string, archiveId: string) =>
-    request<OperationResponse>(`/api/tankoubons/${encodeURIComponent(tankId)}/${encodeURIComponent(archiveId)}`, {
-      method: 'DELETE',
     }),
 
   // Tags

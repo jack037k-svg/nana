@@ -1,97 +1,80 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { api } from '@/api/client';
-import type { CacheClearTarget, JobTask } from '@/api/types';
+import type { Archive, CacheClearTarget, JobTask, SearchResponse, TagPreviewsResponse } from '@/api/types';
 import { useI18n, type MessageKey } from '@/i18n';
 import { formatBytes } from '@/lib/format';
 import {
   invalidateArchiveMutations,
-  invalidateCategoryMutations,
-  invalidateTankoubonMutations,
   queryKeys,
 } from '@/queries/keys';
 import { useJobActions } from '@/stores/jobs';
 
-export function useCreateCategoryMutation() {
-  const queryClient = useQueryClient();
-  const { notify } = useJobActions();
-  const { t, translateError } = useI18n();
-
-  return useMutation({
-    mutationFn: (body: { name: string; search?: string }) => api.createCategory(body),
-    onSuccess: async () => {
-      await invalidateCategoryMutations(queryClient);
-      notify(t('categories.created'), 'success');
-    },
-    onError: (err) => {
-      notify(translateError(err, 'categories.createFailed'), 'error');
-    },
+function patchArchiveFavoriteInList(list: Archive[] | undefined, archiveId: string, isFavorite: boolean, favoritedAt: number) {
+  if (!list) return list;
+  let changed = false;
+  const next = list.map((a) => {
+    if (a.id !== archiveId) return a;
+    changed = true;
+    return { ...a, isFavorite, favoritedAt };
   });
+  return changed ? next : list;
 }
 
-export function useDeleteCategoryMutation() {
+export function useToggleFavoriteMutation() {
   const queryClient = useQueryClient();
   const { notify } = useJobActions();
   const { t, translateError } = useI18n();
 
   return useMutation({
-    mutationFn: (id: string) => api.deleteCategory(id),
-    onSuccess: async () => {
-      await invalidateCategoryMutations(queryClient);
-      notify(t('categories.deleted'));
+    mutationFn: ({ archiveId, favorite }: { archiveId: string; favorite: boolean }) =>
+      api.setArchiveFavorite(archiveId, favorite),
+    onSuccess: async (res, { archiveId, favorite }) => {
+      const isFavorite = res.isFavorite ?? favorite;
+      const favoritedAt = res.favoritedAt ?? (isFavorite ? Math.floor(Date.now() / 1000) : 0);
+
+      queryClient.setQueryData<Archive>(queryKeys.archiveDetail(archiveId), (old) =>
+        old ? { ...old, isFavorite, favoritedAt } : old
+      );
+      queryClient.setQueriesData<InfiniteData<SearchResponse>>({ queryKey: queryKeys.librarySearchRoot }, (old) =>
+        old
+          ? {
+              ...old,
+              pages: old.pages.map((p) => ({
+                ...p,
+                data: patchArchiveFavoriteInList(p.data, archiveId, isFavorite, favoritedAt) ?? p.data,
+              })),
+            }
+          : old
+      );
+      queryClient.setQueriesData<SearchResponse>({ queryKey: queryKeys.continueReading }, (old) =>
+        old ? { ...old, data: patchArchiveFavoriteInList(old.data, archiveId, isFavorite, favoritedAt) ?? old.data } : old
+      );
+      queryClient.setQueriesData<SearchResponse>({ queryKey: queryKeys.homeNewArrivals }, (old) =>
+        old ? { ...old, data: patchArchiveFavoriteInList(old.data, archiveId, isFavorite, favoritedAt) ?? old.data } : old
+      );
+      queryClient.setQueriesData<{ data: Archive[] }>({ queryKey: queryKeys.randomArchivesRoot }, (old) =>
+        old ? { ...old, data: patchArchiveFavoriteInList(old.data, archiveId, isFavorite, favoritedAt) ?? old.data } : old
+      );
+      queryClient.setQueriesData<TagPreviewsResponse>({ queryKey: queryKeys.homeArtistPreviewsRoot }, (old) => {
+        if (!old?.previews) return old;
+        const nextPreviews = { ...old.previews };
+        for (const [k, entry] of Object.entries(nextPreviews)) {
+          nextPreviews[k] = {
+            ...entry,
+            archives: patchArchiveFavoriteInList(entry.archives, archiveId, isFavorite, favoritedAt) ?? entry.archives,
+          };
+        }
+        return { ...old, previews: nextPreviews };
+      });
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.librarySearchRoot }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.archiveDetail(archiveId) }),
+      ]);
+      notify(t(isFavorite ? 'bookmark.added' : 'bookmark.removed'), isFavorite ? 'success' : 'info');
     },
     onError: (err) => {
-      notify(translateError(err, 'categories.deleteFailed'), 'error');
-    },
-  });
-}
-
-export function useSetBookmarkLinkMutation() {
-  const queryClient = useQueryClient();
-  const { notify } = useJobActions();
-  const { t, translateError } = useI18n();
-
-  return useMutation({
-    mutationFn: (id: string) => api.setBookmarkLink(id),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.bookmarkLink });
-      notify(t('categories.bookmarkSet'), 'success');
-    },
-    onError: (err) => {
-      notify(translateError(err, 'categories.bookmarkSetFailed'), 'error');
-    },
-  });
-}
-
-export function useCreateTankoubonMutation() {
-  const queryClient = useQueryClient();
-  const { notify } = useJobActions();
-  const { t, translateError } = useI18n();
-
-  return useMutation({
-    mutationFn: (name: string) => api.createTankoubon(name),
-    onSuccess: async () => {
-      await invalidateTankoubonMutations(queryClient);
-      notify(t('tankoubons.created'), 'success');
-    },
-    onError: (err) => {
-      notify(translateError(err, 'tankoubons.createFailed'), 'error');
-    },
-  });
-}
-
-export function useDeleteTankoubonMutation() {
-  const queryClient = useQueryClient();
-  const { notify } = useJobActions();
-  const { t, translateError } = useI18n();
-
-  return useMutation({
-    mutationFn: (id: string) => api.deleteTankoubon(id),
-    onSuccess: async () => {
-      await invalidateTankoubonMutations(queryClient);
-      notify(t('tankoubons.deleted'));
-    },
-    onError: (err) => {
-      notify(translateError(err, 'tankoubons.deleteFailed'), 'error');
+      notify(translateError(err, 'bookmark.failed'), 'error');
     },
   });
 }
@@ -152,61 +135,6 @@ export function useUpdateThumbnailPageMutation() {
     },
     onError: (err) => {
       notify(translateError(err, 'thumbPicker.updateFailed'), 'error');
-    },
-  });
-}
-
-export function useToggleCategoryArchiveMutation() {
-  const queryClient = useQueryClient();
-  const { notify } = useJobActions();
-  const { translateError } = useI18n();
-
-  return useMutation({
-    mutationFn: ({
-      catId,
-      archiveId,
-      included,
-    }: {
-      catId: string;
-      archiveId: string;
-      included: boolean;
-    }) =>
-      included
-        ? api.removeArchiveFromCategory(catId, archiveId)
-        : api.addArchiveToCategory(catId, archiveId),
-    onSuccess: async (_data, { archiveId }) => {
-      await invalidateArchiveMutations(queryClient, archiveId);
-    },
-    onError: (err) => {
-      notify(translateError(err, 'collectionsPanel.categoryUpdateFailed'), 'error');
-    },
-  });
-}
-
-export function useToggleTankoubonArchiveMutation() {
-  const queryClient = useQueryClient();
-  const { notify } = useJobActions();
-  const { t, translateError } = useI18n();
-
-  return useMutation({
-    mutationFn: ({
-      tankId,
-      archiveId,
-      included,
-    }: {
-      tankId: string;
-      archiveId: string;
-      included: boolean;
-    }) =>
-      included
-        ? api.removeArchiveFromTankoubon(tankId, archiveId)
-        : api.addArchiveToTankoubon(tankId, archiveId),
-    onSuccess: async (_data, { archiveId, included }) => {
-      await invalidateArchiveMutations(queryClient, archiveId);
-      notify(t(included ? 'collectionsPanel.seriesRemoved' : 'collectionsPanel.seriesAdded'));
-    },
-    onError: (err) => {
-      notify(translateError(err, 'collectionsPanel.seriesUpdateFailed'), 'error');
     },
   });
 }

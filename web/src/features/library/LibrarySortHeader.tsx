@@ -17,6 +17,7 @@ interface LibrarySortHeaderProps {
   filterState: LibraryFilterState;
   isRandomSort: boolean;
   isRefetching: boolean;
+  showFavoritedSort?: boolean;
   onChangeFilter: (patch: Partial<LibraryFilterState>) => void;
   onRerollRandom: () => void;
 }
@@ -27,11 +28,15 @@ export function LibrarySortHeader({
   filterState,
   isRandomSort,
   isRefetching,
+  showFavoritedSort = false,
   onChangeFilter,
   onRerollRandom,
 }: LibrarySortHeaderProps) {
   const settings = useSettings();
   const { t } = useI18n();
+  const sortOptions = showFavoritedSort
+    ? [{ value: 'favorited' as const, labelKey: 'sort.favorited' as const }, ...SORT_OPTIONS]
+    : SORT_OPTIONS;
 
   return (
     <div className="mb-2.5 flex items-center justify-between gap-2 sm:mb-3 sm:px-0.5">
@@ -58,7 +63,7 @@ export function LibrarySortHeader({
               aria-label={t('sort.criteriaLabel')}
               className="cursor-pointer appearance-none bg-transparent py-1 pl-2.5 pr-6 text-xs font-semibold text-[var(--fg)] focus:outline-none sm:py-1.5 sm:pl-3 sm:pr-7"
             >
-              {SORT_OPTIONS.map((opt) => (
+              {sortOptions.map((opt) => (
                 <option key={opt.value} value={opt.value} className="bg-[var(--surface)] text-[var(--fg)]">
                   {t(opt.labelKey)}
                 </option>

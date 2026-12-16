@@ -211,8 +211,8 @@ func TestImportLRRBackupSelfContained(t *testing.T) {
 	if report.ScannedFiles != 3 || report.ArchivesMatched != 3 || report.ArchivesUnmatched != 1 {
 		t.Fatalf("unexpected archive counts: %+v", report)
 	}
-	if report.CategoriesImported != 2 || report.TankoubonsImported != 1 {
-		t.Fatalf("unexpected collection counts: %+v", report)
+	if report.FavoritesImported != 1 {
+		t.Fatalf("unexpected favorites count: %+v", report)
 	}
 
 	// Verify UTF-8 repaired search, natural sort, progress, and TOC.
@@ -230,26 +230,21 @@ func TestImportLRRBackupSelfContained(t *testing.T) {
 	if vol1.Progress != 2 || vol1.IsNew || len(vol1.Toc) != 1 || vol1.Toc[0].Name != "プロローグ" {
 		t.Fatalf("unexpected imported archive metadata: progress=%d isNew=%v toc=%+v", vol1.Progress, vol1.IsNew, vol1.Toc)
 	}
-
-	// Verify dynamic category search.
-	catRes, err := st.Search(ctx, store.SearchParams{CategoryID: "SET_1000000002"})
-	if err != nil || catRes.RecordsFiltered != 2 {
-		t.Fatalf("dynamic category search failed: err=%v filtered=%d", err, catRes.RecordsFiltered)
+	if !vol1.IsFavorite || vol1.FavoritedAt == 0 {
+		t.Fatalf("expected vol1 to be favorited from static Favorites category, got isFavorite=%v favoritedAt=%d", vol1.IsFavorite, vol1.FavoritedAt)
 	}
 
-	// Verify static Favorites category auto-linked to bookmark_link.
-	bm, err := st.GetBookmarkLink(ctx)
-	if err != nil || bm != "SET_1000000001" {
-		t.Fatalf("expected bookmark_link SET_1000000001, got %q (err=%v)", bm, err)
-	}
-
-	// Verify tankoubon preserves volume ordering.
-	tank, err := st.GetTankoubon(ctx, "TANK_1000000001")
+	vol2, err := st.GetArchive(ctx, res.Data[1].ID)
 	if err != nil {
-		t.Fatalf("GetTankoubon: %v", err)
+		t.Fatalf("GetArchive vol2: %v", err)
 	}
-	if tank.Name != "星降る街の図書館" || len(tank.Archives) != 2 ||
-		tank.Archives[0] != res.Data[0].ID || tank.Archives[1] != res.Data[1].ID {
-		t.Fatalf("unexpected tankoubon state: %+v", tank)
+	if vol2.IsFavorite {
+		t.Fatalf("expected vol2 not to be favorited")
+	}
+
+	// Verify favorite-only search returns vol1.
+	favRes, err := st.Search(ctx, store.SearchParams{FavoriteOnly: true})
+	if err != nil || favRes.RecordsFiltered != 1 || favRes.Data[0].ID != vol1.ID {
+		t.Fatalf("favorite search failed: err=%v filtered=%d", err, favRes.RecordsFiltered)
 	}
 }

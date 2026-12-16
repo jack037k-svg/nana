@@ -22,9 +22,10 @@ interface SearchToolbarProps {
   state: LibraryFilterState;
   onChange: (patch: Partial<LibraryFilterState>) => void;
   totalCount?: number;
+  hideFavoriteFilter?: boolean;
 }
 
-export function SearchToolbar({ state, onChange, totalCount }: SearchToolbarProps) {
+export function SearchToolbar({ state, onChange, totalCount, hideFavoriteFilter = false }: SearchToolbarProps) {
   const { t, formatCount } = useI18n();
   const searchHistory = useSearchHistory();
   const [focused, setFocused] = useState(false);
@@ -89,7 +90,11 @@ export function SearchToolbar({ state, onChange, totalCount }: SearchToolbarProp
     inputRef.current?.blur();
   };
 
-  const activeFiltersCount = Number(state.newonly) + Number(state.untaggedonly) + Number(state.hidecompleted);
+  const activeFiltersCount =
+    Number(state.newonly) +
+    Number(!hideFavoriteFilter && state.favoriteonly) +
+    Number(state.untaggedonly) +
+    Number(state.hidecompleted);
 
   return (
     <div ref={containerRef} className="relative mb-3 sm:mb-4">
@@ -207,7 +212,13 @@ export function SearchToolbar({ state, onChange, totalCount }: SearchToolbarProp
         />
       )}
 
-      {filterOpen && <SearchFilterPanel state={state} onChange={onChange} />}
+      {filterOpen && (
+        <SearchFilterPanel
+          state={state}
+          onChange={onChange}
+          hideFavoriteFilter={hideFavoriteFilter}
+        />
+      )}
     </div>
   );
 }

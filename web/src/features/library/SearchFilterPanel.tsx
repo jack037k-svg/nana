@@ -22,9 +22,10 @@ const SHELF_SIZES: readonly [ShelfThumbSize, MessageKey][] = [
 interface SearchFilterPanelProps {
   state: LibraryFilterState;
   onChange: (patch: Partial<LibraryFilterState>) => void;
+  hideFavoriteFilter?: boolean;
 }
 
-export function SearchFilterPanel({ state, onChange }: SearchFilterPanelProps) {
+export function SearchFilterPanel({ state, onChange, hideFavoriteFilter = false }: SearchFilterPanelProps) {
   const settings = useSettings();
   const { t } = useI18n();
 
@@ -40,6 +41,17 @@ export function SearchFilterPanel({ state, onChange }: SearchFilterPanelProps) {
         >
           {t('filter.newOnly')}
         </button>
+        {!hideFavoriteFilter && (
+          <button
+            type="button"
+            onClick={() => onChange({ favoriteonly: !state.favoriteonly })}
+            className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+              state.favoriteonly ? 'bg-[var(--accent)] text-white' : 'bg-[var(--surface-2)] text-[var(--fg-muted)]'
+            }`}
+          >
+            {t('filter.favoriteOnly')}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onChange({ hidecompleted: !state.hidecompleted })}
@@ -57,15 +69,6 @@ export function SearchFilterPanel({ state, onChange }: SearchFilterPanelProps) {
           }`}
         >
           {t('filter.untaggedOnly')}
-        </button>
-        <button
-          type="button"
-          onClick={() => updateSettings({ groupByTanks: !settings.groupByTanks })}
-          className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-            settings.groupByTanks ? 'bg-[var(--fg)] text-[var(--bg)]' : 'bg-[var(--surface-2)] text-[var(--fg-muted)]'
-          }`}
-        >
-          {t('filter.groupByTanks')}
         </button>
         <button
           type="button"

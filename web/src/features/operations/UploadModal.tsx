@@ -1,11 +1,12 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { CircleCheck, FileUp, LoaderCircle, Upload, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { ModalSheet } from '@/components/ModalSheet';
 import { useI18n } from '@/i18n';
+import { extractCategoryStats, mergeUniqueTags, parseTagsString, serializeTags } from '@/lib/tags';
 import { invalidateArchiveMutations } from '@/queries/keys';
-import { useCategories } from '@/queries/library';
+import { useTagStats } from '@/queries/library';
 import { useJobActions } from '@/stores/jobs';
 
 interface UploadModalProps {
@@ -24,15 +25,15 @@ export function UploadModal({ open, onClose }: UploadModalProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
   const { notify } = useJobActions();
-  const { t, formatCount, translateError } = useI18n();
+  const { locale, t, formatCount, translateError } = useI18n();
 
   const [queue, setQueue] = useState<QueuedFile[]>([]);
-  const [categoryId, setCategoryId] = useState('');
+  const [categoryName, setCategoryName] = useState('');
   const [tags, setTags] = useState('');
   const [uploading, setUploading] = useState(false);
 
-  const { data: categories = [] } = useCategories(open);
-  const staticCategories = categories.filter((c) => !c.dynamic);
+  const { data: tagStats = [] } = useTagStats(open);
+  const categories = useMemo(() => extractCategoryStats(tagStats, locale), [tagStats, locale]);
 
   const addFiles = (files: FileList | null) => {
     if (!files) return;
@@ -49,6 +50,13 @@ export function UploadModal({ open, onClose }: UploadModalProps) {
     setUploading(true);
     let successCount = 0;
 
+    const mergedTags = serializeTags(
+      mergeUniqueTags(
+        parseTagsString(tags),
+        categoryName ? [{ namespace: 'category', text: categoryName }] : []
+      )
+    );
+
     for (let i = 0; i < queue.length; i++) {
       if (queue[i].status === 'done') continue;
       setQueue((prev) => prev.map((q, idx) => (idx === i ? { ...q, status: 'uploading', progress: 0 } : q)));
@@ -56,8 +64,7 @@ export function UploadModal({ open, onClose }: UploadModalProps) {
         await api.uploadArchive(
           queue[i].file,
           {
-            categoryId: categoryId || undefined,
-            tags: tags.trim() || undefined,
+            tags: mergedTags || undefined,
           },
           (pct) => {
             setQueue((prev) => prev.map((q, idx) => (idx === i ? { ...q, progress: pct } : q)));
@@ -138,17 +145,17 @@ export function UploadModal({ open, onClose }: UploadModalProps) {
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label className="mb-1 block text-xs font-medium text-[var(--fg-muted)]">
-            {t('upload.targetCollection')}
+            {t('upload.targetCategory')}
           </label>
           <select
-            value={categoryId}
-            onChange={(e) => setCategoryId(e.target.value)}
+            value={categoryName}
+            onChange={(e) => setCategoryName(e.target.value)}
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base sm:text-sm"
           >
             <option value="">{t('common.none')}</option>
-            {staticCategories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
+            {categories.map((c) => (
+              <option key={c.text} value={c.text}>
+                {c.text}
               </option>
             ))}
           </select>

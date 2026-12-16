@@ -42,7 +42,6 @@ export function TagCoverCard({
               key={arc.id}
               id={arc.id}
               title={arc.title}
-              isTankoubon={arc.isTankoubon}
               className={`h-full w-full ${mosaicItems.length === 3 && idx === 0 ? 'row-span-2' : ''}`}
             />
           ))}
@@ -51,7 +50,6 @@ export function TagCoverCard({
         <ArchiveThumbnail
           id={lead.id}
           title={lead.title}
-          isTankoubon={lead.isTankoubon}
           className="h-full w-full transition duration-300 group-hover:scale-[1.03]"
         />
       ) : (

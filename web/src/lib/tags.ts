@@ -155,7 +155,7 @@ export function groupTagStatsByNamespace(
     list.push(s);
     map.set(ns, list);
   }
-  const priority = ['artist', 'group', 'parody', 'series', 'character', 'language', 'date_added', 'other'];
+  const priority = ['category', 'artist', 'group', 'parody', 'series', 'character', 'language', 'date_added', 'other'];
   return Array.from(map.entries())
     .map(([namespace, tags]) => ({
       namespace,
@@ -180,6 +180,7 @@ export function groupTagStatsByNamespace(
 }
 
 const NAMESPACE_LABEL_KEYS: Record<string, MessageKey> = {
+  category: 'ns.category',
   artist: 'ns.artist',
   group: 'ns.group',
   parody: 'ns.parody',
@@ -192,6 +193,15 @@ const NAMESPACE_LABEL_KEYS: Record<string, MessageKey> = {
   date_added: 'ns.date_added',
   other: 'ns.other',
 };
+
+export function extractCategoryStats(
+  stats: readonly TagStat[],
+  locale: Locale = getCurrentLocale()
+): TagStat[] {
+  return stats
+    .filter((s) => s.namespace.trim().toLowerCase() === 'category' && s.text.trim() !== '')
+    .sort((a, b) => b.weight - a.weight || compareStrings(a.text, b.text, locale));
+}
 
 export function namespaceLabel(ns: string, locale: Locale = getCurrentLocale()): string {
   const key = NAMESPACE_LABEL_KEYS[ns];

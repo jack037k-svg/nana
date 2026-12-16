@@ -11,13 +11,14 @@ export interface TocEntry {
 
 export interface Archive {
   id: string;
-  isTankoubon: boolean;
   title: string;
   filename: string;
   tagsRaw: string;
   tags: Tag[];
   summary: string;
   isNew: boolean;
+  isFavorite: boolean;
+  favoritedAt: number;
   extension: string;
   progress: number;
   pageCount: number;
@@ -46,49 +47,6 @@ export interface PageItem {
 export interface FilesResponse {
   job: number;
   pages: PageItem[];
-}
-
-export interface Category {
-  id: string;
-  name: string;
-  pinned: boolean;
-  search: string;
-  dynamic: boolean;
-  archives: string[];
-}
-
-export interface BookmarkLinkResponse {
-  operation: string;
-  success: number;
-  category_id: string;
-}
-
-export interface Tankoubon {
-  id: string;
-  name: string;
-  summary: string;
-  tagsRaw: string;
-  tags: Tag[];
-  archives: string[];
-  progress: number;
-}
-
-export interface TankoubonListResponse {
-  result: Tankoubon[];
-  total: number;
-  filtered: number;
-}
-
-export interface TankoubonFull {
-  id: string;
-  name: string;
-  summary: string;
-  tagsRaw: string;
-  tags: Tag[];
-  archives: Archive[];
-  progress: number;
-  total: number;
-  filtered: number;
 }
 
 export interface TagStat {
@@ -230,6 +188,6 @@ export interface OperationResponse {
   cancelling?: boolean;
   purged?: number;
   id?: string;
-  category_id?: string;
-  tankoubon_id?: string;
+  isFavorite?: boolean;
+  favoritedAt?: number;
 }

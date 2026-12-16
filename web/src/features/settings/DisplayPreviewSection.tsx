@@ -37,7 +37,7 @@ export function tabBadge(
 
 /**
  * Picks a small, stable sample of real archives for the preview:
- * one tankoubon / reading / new / completed item first (so badges and
+ * one reading / new / completed item first (so badges and
  * progress bars show up like on the home shelf), then fills in
  * the original (title-sorted) order, de-duplicated by id.
  */
@@ -51,13 +51,11 @@ export function pickPreviewArchives(archives: readonly Archive[], limit = 14): A
   };
   const firstWhere = (pred: (a: Archive) => boolean) => archives.find(pred);
 
-  const tankoubon = firstWhere((a) => a.isTankoubon);
-  if (tankoubon) push(tankoubon);
-  const reading = firstWhere((a) => !a.isTankoubon && getReadStatus(a) === 'reading');
+  const reading = firstWhere((a) => getReadStatus(a) === 'reading');
   if (reading) push(reading);
-  const fresh = firstWhere((a) => !a.isTankoubon && getReadStatus(a) === 'new');
+  const fresh = firstWhere((a) => getReadStatus(a) === 'new');
   if (fresh) push(fresh);
-  const completed = firstWhere((a) => !a.isTankoubon && getReadStatus(a) === 'completed');
+  const completed = firstWhere((a) => getReadStatus(a) === 'completed');
   if (completed) push(completed);
 
   for (const archive of archives) push(archive);
@@ -185,7 +183,7 @@ export function DisplayPreviewSection() {
     { key: 'desktop', label: t('displayPreview.tabDesktop') },
   ];
 
-  const { data, isLoading } = useDisplayPreviewArchives(settings.groupByTanks);
+  const { data, isLoading } = useDisplayPreviewArchives();
   const previewArchives = useMemo(() => pickPreviewArchives(data?.data ?? []), [data]);
   const shelfArchives = previewArchives.slice(0, 8);
   const shelfWidthClass = SHELF_THUMB_WIDTH_CLASS_BY_DEVICE[settings.shelfThumbSize][tab];

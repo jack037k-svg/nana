@@ -15,21 +15,26 @@ export interface LibraryFilterState {
   sortby: LibrarySortBy;
   order: SortOrder;
   newonly: boolean;
+  favoriteonly: boolean;
   untaggedonly: boolean;
   hidecompleted: boolean;
 }
 
-export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmarkCategoryId: string) {
+export function useLibrarySearch(mode: 'all' | 'history' | 'favorites') {
   const [searchParams, setSearchParams] = useSearchParams();
   const settings = useSettings();
 
-  const categoryParam = searchParams.get('category') ?? undefined;
-  const categoryNameParam = searchParams.get('categoryName') ?? undefined;
+  const categoryParam = searchParams.get('category')?.trim() || undefined;
   const urlQuery = searchParams.get('q') ?? '';
 
   const [randomRoll, setRandomRoll] = useState(0);
+  const [favSort, setFavSort] = useState<{ sortby: LibrarySortBy; order: SortOrder }>({
+    sortby: 'favorited',
+    order: 'desc',
+  });
   const [flags, setFlags] = useState({
     newonly: false,
+    favoriteonly: false,
     untaggedonly: false,
     hidecompleted: false,
   });
@@ -37,17 +42,28 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
   const filterState: LibraryFilterState = useMemo(
     () => ({
       filter: urlQuery,
-      sortby: mode === 'history' ? 'lastread' : settings.librarySortBy,
-      order: mode === 'history' ? 'desc' : settings.librarySortOrder,
+      sortby:
+        mode === 'history'
+          ? 'lastread'
+          : mode === 'favorites'
+            ? favSort.sortby
+            : settings.librarySortBy,
+      order:
+        mode === 'history'
+          ? 'desc'
+          : mode === 'favorites'
+            ? favSort.order
+            : settings.librarySortOrder,
       ...flags,
     }),
-    [urlQuery, mode, settings.librarySortBy, settings.librarySortOrder, flags]
+    [urlQuery, mode, favSort.sortby, favSort.order, settings.librarySortBy, settings.librarySortOrder, flags]
   );
 
   const deferredFilter = useDeferredValue(filterState.filter);
   const normalizedFilter = useMemo(() => normalizeSearchFilter(deferredFilter), [deferredFilter]);
 
-  const effectiveCategory = mode === 'favorites' ? bookmarkCategoryId : categoryParam;
+  const effectiveCategory = mode === 'all' ? categoryParam : undefined;
+  const effectiveFavoriteOnly = mode === 'favorites' || filterState.favoriteonly;
   const isRandomSort = filterState.sortby === 'random';
 
   const query = useInfiniteQuery({
@@ -58,9 +74,9 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
       sortby: filterState.sortby,
       orderOrRoll: isRandomSort ? randomRoll : filterState.order,
       newonly: filterState.newonly,
+      favoriteonly: effectiveFavoriteOnly,
       untaggedonly: filterState.untaggedonly,
       hidecompleted: filterState.hidecompleted,
-      groupByTanks: settings.groupByTanks,
     }),
     initialPageParam: 0,
     queryFn: async ({ pageParam }) => {
@@ -70,9 +86,9 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
           category: effectiveCategory || undefined,
           filter: normalizedFilter || undefined,
           newonly: filterState.newonly,
+          favoriteonly: effectiveFavoriteOnly,
           untaggedonly: filterState.untaggedonly,
           hidecompleted: filterState.hidecompleted,
-          groupby_tanks: settings.groupByTanks,
         });
         return {
           data: rand.data,
@@ -87,9 +103,9 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
         sortby: filterState.sortby,
         order: filterState.order,
         newonly: filterState.newonly,
+        favoriteonly: effectiveFavoriteOnly,
         untaggedonly: filterState.untaggedonly,
         hidecompleted: filterState.hidecompleted,
-        groupby_tanks: settings.groupByTanks,
       });
     },
     getNextPageParam: (lastPage, allPages) => {
@@ -114,7 +130,7 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
       if (loadedRaw >= lastPage.recordsFiltered) return undefined;
       return loadedRaw;
     },
-    enabled: mode !== 'favorites' || Boolean(bookmarkCategoryId),
+    enabled: true,
     staleTime: isRandomSort ? 5 * 60_000 : 30_000,
   });
 
@@ -137,6 +153,7 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
   const hasActiveSearchOrFilter =
     Boolean(filterState.filter.trim()) ||
     filterState.newonly ||
+    filterState.favoriteonly ||
     filterState.untaggedonly ||
     filterState.hidecompleted;
 
@@ -153,15 +170,23 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
         else nextParams.delete('q');
         setSearchParams(nextParams, { replace: true });
       }
-      if (mode !== 'history' && ('sortby' in patch || 'order' in patch)) {
-        updateSettings({
-          librarySortBy: patch.sortby ?? filterState.sortby,
-          librarySortOrder: patch.order ?? filterState.order,
-        });
+      if ('sortby' in patch || 'order' in patch) {
+        if (mode === 'favorites') {
+          setFavSort((prev) => ({
+            sortby: patch.sortby ?? prev.sortby,
+            order: patch.order ?? prev.order,
+          }));
+        } else if (mode !== 'history') {
+          updateSettings({
+            librarySortBy: patch.sortby ?? filterState.sortby,
+            librarySortOrder: patch.order ?? filterState.order,
+          });
+        }
       }
-      if ('newonly' in patch || 'untaggedonly' in patch || 'hidecompleted' in patch) {
+      if ('newonly' in patch || 'favoriteonly' in patch || 'untaggedonly' in patch || 'hidecompleted' in patch) {
         setFlags((prev) => ({
           newonly: patch.newonly ?? prev.newonly,
+          favoriteonly: patch.favoriteonly ?? prev.favoriteonly,
           untaggedonly: patch.untaggedonly ?? prev.untaggedonly,
           hidecompleted: patch.hidecompleted ?? prev.hidecompleted,
         }));
@@ -170,8 +195,21 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
     [filterState.order, filterState.sortby, mode, searchParams, setSearchParams]
   );
 
+  const selectCategory = useCallback(
+    (name: string | null) => {
+      const next = new URLSearchParams(searchParams);
+      if (name) {
+        next.set('category', name);
+      } else {
+        next.delete('category');
+      }
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
+
   const handleResetView = useCallback(() => {
-    setFlags({ newonly: false, untaggedonly: false, hidecompleted: false });
+    setFlags({ newonly: false, favoriteonly: false, untaggedonly: false, hidecompleted: false });
     if (searchParams.toString()) {
       setSearchParams(new URLSearchParams(), { replace: true });
     }
@@ -185,9 +223,9 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
       sortby: filterState.sortby,
       order: filterState.order,
       newonly: filterState.newonly,
+      favoriteonly: effectiveFavoriteOnly,
       untaggedonly: filterState.untaggedonly,
       hidecompleted: filterState.hidecompleted,
-      groupby_tanks: settings.groupByTanks,
       nextStart: rawLoadedCount,
       recordsFiltered: firstPage?.recordsFiltered ?? rawLoadedCount,
       historyOnly: mode === 'history',
@@ -196,7 +234,6 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
 
   return {
     categoryParam,
-    categoryNameParam,
     effectiveCategory,
     filterState,
     isRandomSort,
@@ -212,13 +249,8 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites', bookmark
     error: query.error,
     rerollRandom: () => setRandomRoll((r) => r + 1),
     handleFilterChange,
+    selectCategory,
     handleResetView,
-    clearCategoryFilter: () => {
-      const next = new URLSearchParams(searchParams);
-      next.delete('category');
-      next.delete('categoryName');
-      setSearchParams(next, { replace: true });
-    },
     buildContinuation,
   };
 }

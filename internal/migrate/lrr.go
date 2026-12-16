@@ -51,11 +51,10 @@ type LRRBackupTankoubon struct {
 
 // ImportReport summarizes the outcome of a LANraragi backup import.
 type ImportReport struct {
-	ScannedFiles       int `json:"scanned_files"`
-	ArchivesMatched    int `json:"archives_matched"`
-	ArchivesUnmatched  int `json:"archives_unmatched"`
-	CategoriesImported int `json:"categories_imported"`
-	TankoubonsImported int `json:"tankoubons_imported"`
+	ScannedFiles      int `json:"scanned_files"`
+	ArchivesMatched   int `json:"archives_matched"`
+	ArchivesUnmatched int `json:"archives_unmatched"`
+	FavoritesImported int `json:"favorites_imported"`
 }
 
 // FixDoubleEncodedUTF8 repairs LANraragi Perl's double-encoded UTF-8 strings
@@ -92,7 +91,8 @@ func FixDoubleEncodedUTF8(s string) string {
 }
 
 // ImportLRRBackup scans ContentDir, maps legacy 512KB SHA-1 arcids to nana's new immutable IDs,
-// and imports metadata, categories, bookmark_link, tankoubons, and TOC from backup.json.
+// and imports metadata, favorites (from static favorite categories), and TOC from backup.json.
+// Legacy categories (other than favorite) and tankoubons are skipped.
 func ImportLRRBackup(ctx context.Context, backupPath string, st *store.Store, sc *scanner.Scanner) (ImportReport, error) {
 	var report ImportReport
 
@@ -199,66 +199,30 @@ func ImportLRRBackup(ctx context.Context, backupPath string, st *store.Store, sc
 		}
 	}
 
-	// 4. Import categories.
-	existingBookmark, _ := st.GetBookmarkLink(ctx)
+	// 4. Import favorites from static favorite categories only; skip other categories and tankoubons.
+	favoritedIDs := make(map[string]struct{})
 	for _, bc := range backup.Categories {
 		name := FixDoubleEncodedUTF8(bc.Name)
-		search := FixDoubleEncodedUTF8(bc.Search)
-		pinned := parseFlexBoolAny(bc.Pinned)
-		catID, err := st.CreateCategory(ctx, bc.CatID, name, search, pinned)
-		if err != nil {
-			return report, fmt.Errorf("import category %q: %w", name, err)
+		search := strings.TrimSpace(FixDoubleEncodedUTF8(bc.Search))
+		if search != "" || !strings.Contains(strings.ToLower(name), "favorite") {
+			continue
 		}
 		for _, oldArcID := range bc.Archives {
-			if newID, ok := oldToNewID[oldArcID]; ok {
-				if err := st.AddArchiveToCategory(ctx, catID, newID); err != nil {
-					return report, fmt.Errorf("add archive to category %s: %w", catID, err)
-				}
+			newID, ok := oldToNewID[oldArcID]
+			if !ok {
+				continue
 			}
-		}
-		if existingBookmark == "" && search == "" && strings.Contains(strings.ToLower(name), "favorite") {
-			if err := st.SetBookmarkLink(ctx, catID); err == nil {
-				existingBookmark = catID
+			if _, seen := favoritedIDs[newID]; seen {
+				continue
 			}
-		}
-		report.CategoriesImported++
-	}
-
-	// 5. Import tankoubons preserving volume order.
-	for _, bt := range backup.Tankoubons {
-		name := FixDoubleEncodedUTF8(bt.Name)
-		summary := FixDoubleEncodedUTF8(bt.Summary)
-		tags := FixDoubleEncodedUTF8(bt.Tags)
-		tankID, err := st.CreateTankoubon(ctx, bt.TankID, name, summary, tags)
-		if err != nil {
-			return report, fmt.Errorf("import tankoubon %q: %w", name, err)
-		}
-		ordered := make([]string, 0, len(bt.Archives))
-		for _, oldArcID := range bt.Archives {
-			if newID, ok := oldToNewID[oldArcID]; ok {
-				ordered = append(ordered, newID)
+			if _, err := st.SetFavorite(ctx, newID, true); err != nil {
+				return report, fmt.Errorf("set favorite %s: %w", newID, err)
 			}
+			favoritedIDs[newID] = struct{}{}
+			report.FavoritesImported++
 		}
-		if err := st.UpdateTankoubon(ctx, tankID, nil, nil, nil, &ordered); err != nil {
-			return report, fmt.Errorf("update tankoubon members %s: %w", tankID, err)
-		}
-		report.TankoubonsImported++
 	}
 
 	st.ReleaseMemory(ctx)
 	return report, nil
-}
-
-func parseFlexBoolAny(v any) bool {
-	switch x := v.(type) {
-	case bool:
-		return x
-	case float64:
-		return x != 0
-	case string:
-		s := strings.ToLower(strings.TrimSpace(x))
-		return s == "1" || s == "true"
-	default:
-		return false
-	}
 }

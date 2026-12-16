@@ -57,7 +57,7 @@ export const HomeShelves = memo(function HomeShelves({
   const { data: newArrivalsRes, isLoading: isLoadingNew } = useQuery({
     queryKey: queryKeys.homeNewArrivals,
     queryFn: () =>
-      api.search({ start: 0, length: SHELF_LIMIT, sortby: 'date_added', order: 'desc', groupby_tanks: false }),
+      api.search({ start: 0, length: SHELF_LIMIT, sortby: 'date_added', order: 'desc' }),
     staleTime: 2 * 60_000,
     enabled: settings.showHomeNew,
   });

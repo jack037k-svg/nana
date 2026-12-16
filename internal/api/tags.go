@@ -74,7 +74,6 @@ func (s *Server) handleTagPreviews(w http.ResponseWriter, r *http.Request) {
 			Limit:          limit,
 			SortBy:         "date_added",
 			Order:          "desc",
-			GroupByTanks:   false,
 			SkipTotalCount: true,
 		})
 		if err != nil {

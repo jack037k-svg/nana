@@ -23,6 +23,7 @@ const STORAGE_KEY = 'nana.tag-clicks.v1';
 const MAX_RECORDS = 200;
 
 const IGNORED_NAMESPACES = new Set([
+  'category',
   'date_added',
   'source',
   'timestamp',
@@ -140,7 +141,7 @@ export function computeFrequentTags(params: {
   };
 
   // 1. Tags from recently read archives
-  const readArchives = recentArchives.filter((a) => !a.isTankoubon && a.lastReadTime > 0).slice(0, 25);
+  const readArchives = recentArchives.filter((a) => a.lastReadTime > 0).slice(0, 25);
   readArchives.forEach((arc, idx) => {
     const recencyWeight = 1 + (25 - idx) / 25;
     for (const tag of arc.tags) {

@@ -167,13 +167,14 @@ type TocEntry struct {
 // Archive is the normalized archive representation served by nana.
 type Archive struct {
 	ID           string     `json:"id"`
-	IsTankoubon  bool       `json:"isTankoubon"`
 	Title        string     `json:"title"`
 	Filename     string     `json:"filename"`
 	TagsRaw      string     `json:"tagsRaw"`
 	Tags         []Tag      `json:"tags"`
 	Summary      string     `json:"summary"`
 	IsNew        bool       `json:"isNew"`
+	IsFavorite   bool       `json:"isFavorite"`
+	FavoritedAt  int64      `json:"favoritedAt"`
 	Extension    string     `json:"extension"`
 	Progress     int64      `json:"progress"`
 	PageCount    int64      `json:"pageCount"`
@@ -206,47 +207,6 @@ type PageItem struct {
 type FilesResponse struct {
 	Job   int        `json:"job"`
 	Pages []PageItem `json:"pages"`
-}
-
-// Category is a static or dynamic (search-based) archive collection.
-type Category struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Pinned   bool     `json:"pinned"`
-	Search   string   `json:"search"`
-	Dynamic  bool     `json:"dynamic"`
-	Archives []string `json:"archives"`
-}
-
-// Tankoubon represents a grouped book/series of archives.
-type Tankoubon struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Summary  string   `json:"summary"`
-	TagsRaw  string   `json:"tagsRaw"`
-	Tags     []Tag    `json:"tags"`
-	Archives []string `json:"archives"`
-	Progress int64    `json:"progress"`
-}
-
-// TankoubonListResponse mirrors GET /api/tankoubons.
-type TankoubonListResponse struct {
-	Result   []Tankoubon `json:"result"`
-	Total    int         `json:"total"`
-	Filtered int         `json:"filtered"`
-}
-
-// TankoubonFull mirrors GET /api/tankoubons/{id}/full.
-type TankoubonFull struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	Summary  string    `json:"summary"`
-	TagsRaw  string    `json:"tagsRaw"`
-	Tags     []Tag     `json:"tags"`
-	Archives []Archive `json:"archives"`
-	Progress int64     `json:"progress"`
-	Total    int       `json:"total"`
-	Filtered int       `json:"filtered"`
 }
 
 // TagStat mirrors /api/database/stats items.

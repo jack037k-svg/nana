@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { Info, Layers, Star } from 'lucide-react';
+import { Info, Star } from 'lucide-react';
 import type { Archive } from '@/api/types';
 import { useI18n } from '@/i18n';
 import { getProgressPercent, getReadStatus } from '@/lib/format';
@@ -9,10 +9,9 @@ import { ArchiveThumbnail } from './ArchiveThumbnail';
 interface ArchiveCardProps {
   archive: Archive;
   viewMode: 'grid' | 'list';
-  isBookmarked?: boolean;
   onOpen: (archive: Archive) => void;
   onDetails: (archive: Archive) => void;
-  onToggleBookmark?: (archive: Archive) => void;
+  onToggleFavorite?: (archive: Archive) => void;
   /** Settings preview: no click, hover lift, or details button (grid mode only). */
   preview?: boolean;
 }
@@ -20,10 +19,9 @@ interface ArchiveCardProps {
 export const ArchiveCard = memo(function ArchiveCard({
   archive,
   viewMode,
-  isBookmarked,
   onOpen,
   onDetails,
-  onToggleBookmark,
+  onToggleFavorite,
   preview = false,
 }: ArchiveCardProps) {
   const { t } = useI18n();
@@ -39,7 +37,6 @@ export const ArchiveCard = memo(function ArchiveCard({
         <ArchiveThumbnail
           id={archive.id}
           title={archive.title}
-          isTankoubon={archive.isTankoubon}
           className="h-24 w-[68px] shrink-0 rounded-xl"
         />
 
@@ -47,17 +44,17 @@ export const ArchiveCard = memo(function ArchiveCard({
           <div className="flex items-start justify-between gap-2">
             <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-[var(--fg)]">{archive.title}</h3>
             <div className="flex shrink-0 items-center gap-1">
-              {onToggleBookmark && !archive.isTankoubon && (
+              {onToggleFavorite && (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onToggleBookmark(archive);
+                    onToggleFavorite(archive);
                   }}
                   className="rounded-full p-1.5 text-[var(--fg-muted)] hover:bg-[var(--surface-2)]"
                   aria-label={t('archive.favorite')}
                 >
-                  <Star className={`h-4 w-4 ${isBookmarked ? 'fill-amber-400 text-amber-400' : ''}`} />
+                  <Star className={`h-4 w-4 ${archive.isFavorite ? 'fill-amber-400 text-amber-400' : ''}`} />
                 </button>
               )}
               <button
@@ -75,13 +72,7 @@ export const ArchiveCard = memo(function ArchiveCard({
           </div>
 
           <div className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
-            {archive.isTankoubon ? (
-              <span className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 font-medium text-[var(--accent)]">
-                <Layers className="h-3 w-3" /> {t('archive.series')}
-              </span>
-            ) : (
-              <span className="truncate">{archive.filename || archive.title}</span>
-            )}
+            <span className="truncate">{archive.filename || archive.title}</span>
           </div>
 
           <div className="mt-0.5 flex items-center justify-between gap-2">
@@ -130,7 +121,6 @@ export const ArchiveCard = memo(function ArchiveCard({
     >
       <ArchiveCoverTile
         archive={archive}
-        isBookmarked={isBookmarked}
         preview={preview}
         onDetails={onDetails}
       />

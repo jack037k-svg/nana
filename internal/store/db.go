@@ -199,11 +199,67 @@ func migrate(db *sql.DB) error {
 	if err := ensureColumn(ctx, db, "archives", "title_source", "TEXT NOT NULL DEFAULT 'auto'"); err != nil {
 		return err
 	}
+	if err := ensureColumn(ctx, db, "archives", "favorited_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if _, err := db.ExecContext(ctx, `
+		CREATE INDEX IF NOT EXISTS idx_archives_active_favorited
+		ON archives(favorited_at DESC, title_sort_key ASC, id ASC)
+		WHERE missing_since = 0 AND favorited_at > 0;
+	`); err != nil {
+		return err
+	}
+	if err := migrateLegacyBookmarksAndDropOldTables(ctx, db); err != nil {
+		return err
+	}
 	// Populate/refresh planner statistics so partial and covering indexes are chosen immediately.
 	if _, err := db.ExecContext(ctx, `PRAGMA optimize(0x10002);`); err != nil {
 		_, _ = db.ExecContext(ctx, `PRAGMA optimize;`)
 	}
 	return nil
+}
+
+func migrateLegacyBookmarksAndDropOldTables(ctx context.Context, db *sql.DB) error {
+	var hasCatArchives int
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'category_archives')`).Scan(&hasCatArchives); err != nil {
+		return err
+	}
+	if hasCatArchives != 0 {
+		var bookmarkCatID string
+		err := db.QueryRowContext(ctx, `SELECT value FROM app_settings WHERE key = 'bookmark_link'`).Scan(&bookmarkCatID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if bookmarkCatID != "" {
+			now := time.Now().Unix()
+			if _, err := db.ExecContext(ctx, `
+				UPDATE archives
+				SET favorited_at = COALESCE(
+					(SELECT CASE WHEN ca.added_at > 0 THEN ca.added_at ELSE ? END
+					 FROM category_archives ca
+					 WHERE ca.archive_id = archives.id AND ca.category_id = ?),
+					favorited_at
+				)
+				WHERE favorited_at = 0
+				  AND EXISTS (
+					SELECT 1 FROM category_archives ca
+					WHERE ca.archive_id = archives.id AND ca.category_id = ?
+				  )
+			`, now, bookmarkCatID, bookmarkCatID); err != nil {
+				return err
+			}
+		}
+	}
+
+	const dropSQL = `
+		DROP TABLE IF EXISTS category_archives;
+		DROP TABLE IF EXISTS categories;
+		DROP TABLE IF EXISTS tankoubon_archives;
+		DROP TABLE IF EXISTS tankoubons;
+		DELETE FROM app_settings WHERE key = 'bookmark_link';
+	`
+	_, err := db.ExecContext(ctx, dropSQL)
+	return err
 }
 
 func ensureColumn(ctx context.Context, db *sql.DB, table, column, definition string) error {
@@ -327,15 +383,6 @@ func newPublicID() string {
 		return fmt.Sprintf("%016x", time.Now().UnixNano())
 	}
 	return hex.EncodeToString(b[:])
-}
-
-// newPrefixedID generates a LANraragi-compatible prefixed ID (e.g. SET_..., TANK_...).
-func newPrefixedID(prefix string) string {
-	var b [6]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Sprintf("%s%d", prefix, time.Now().UnixNano())
-	}
-	return fmt.Sprintf("%s%d_%s", prefix, time.Now().Unix(), hex.EncodeToString(b[:]))
 }
 
 type queryer interface {

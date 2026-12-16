@@ -15,11 +15,11 @@ import (
 const (
 	archiveSelectCols = `id, public_id, relpath, fingerprint, file_size, file_mtime_ns,
 		title, summary, extension, page_count, progress, is_new,
-		last_read_at, added_at, thumb_page, thumb_hash, missing_since`
+		last_read_at, added_at, thumb_page, thumb_hash, missing_since, favorited_at`
 
 	archiveSelectColsAliased = `a.id, a.public_id, a.relpath, a.fingerprint, a.file_size, a.file_mtime_ns,
 		a.title, a.summary, a.extension, a.page_count, a.progress, a.is_new,
-		a.last_read_at, a.added_at, a.thumb_page, a.thumb_hash, a.missing_since`
+		a.last_read_at, a.added_at, a.thumb_page, a.thumb_hash, a.missing_since, a.favorited_at`
 )
 
 type rowScanner interface {
@@ -45,6 +45,7 @@ type ArchiveRecord struct {
 	ThumbPage   int
 	ThumbHash   string
 	MissingAt   int64
+	FavoritedAt int64
 }
 
 func scanArchiveRecord(sc rowScanner) (ArchiveRecord, error) {
@@ -54,7 +55,7 @@ func scanArchiveRecord(sc rowScanner) (ArchiveRecord, error) {
 		&rec.InternalID, &rec.PublicID, &rec.RelPath, &rec.Fingerprint,
 		&rec.FileSize, &rec.FileMtimeNs, &rec.Title, &rec.Summary,
 		&rec.Extension, &rec.PageCount, &rec.Progress, &isNewInt,
-		&rec.LastReadAt, &rec.AddedAt, &rec.ThumbPage, &rec.ThumbHash, &rec.MissingAt,
+		&rec.LastReadAt, &rec.AddedAt, &rec.ThumbPage, &rec.ThumbHash, &rec.MissingAt, &rec.FavoritedAt,
 	); err != nil {
 		return ArchiveRecord{}, err
 	}
@@ -84,13 +85,14 @@ func (r ArchiveRecord) toModel(tags []model.Tag, toc []model.TocEntry) model.Arc
 	}
 	return model.Archive{
 		ID:           r.PublicID,
-		IsTankoubon:  false,
 		Title:        r.Title,
 		Filename:     r.RelPath,
 		TagsRaw:      model.FormatTagsRaw(tags),
 		Tags:         tags,
 		Summary:      r.Summary,
 		IsNew:        r.IsNew,
+		IsFavorite:   r.FavoritedAt > 0,
+		FavoritedAt:  r.FavoritedAt,
 		Extension:    r.Extension,
 		Progress:     r.Progress,
 		PageCount:    r.PageCount,
@@ -301,6 +303,33 @@ func (s *Store) SetIsNew(ctx context.Context, publicID string, isNew bool) error
 		}
 		return nil
 	})
+}
+
+// SetFavorite sets or clears an archive's favorite status and returns the resulting favorited_at timestamp.
+func (s *Store) SetFavorite(ctx context.Context, publicID string, favorite bool) (int64, error) {
+	var favoritedAt int64
+	err := s.withWriteTx(ctx, func(tx *sql.Tx) error {
+		var cur int64
+		err := tx.QueryRowContext(ctx, `SELECT favorited_at FROM archives WHERE public_id = ? AND missing_since = 0`, publicID).Scan(&cur)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if favorite {
+			if cur > 0 {
+				favoritedAt = cur
+				return nil
+			}
+			favoritedAt = time.Now().Unix()
+		} else {
+			favoritedAt = 0
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE archives SET favorited_at = ? WHERE public_id = ? AND missing_since = 0`, favoritedAt, publicID)
+		return err
+	})
+	return favoritedAt, err
 }
 
 // UpdateThumbnailPage sets the page used as cover thumbnail and updates thumb_hash.

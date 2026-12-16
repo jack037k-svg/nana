@@ -2,8 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"strings"
 	"unicode/utf8"
 
@@ -19,16 +17,16 @@ const (
 
 // SearchParams defines query parameters for archive search.
 type SearchParams struct {
-	CategoryID     string
+	Category       string
 	Filter         string
 	Start          int
 	Limit          int // 0 uses Store.archivesPerPage; < 0 returns all
 	SortBy         string
 	Order          string // "asc" or "desc"
 	NewOnly        bool
+	FavoriteOnly   bool
 	UntaggedOnly   bool
 	HideCompleted  bool
-	GroupByTanks   bool
 	SkipTotalCount bool
 }
 
@@ -140,42 +138,25 @@ func escapeFTSPhrase(s string) string {
 	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 }
 
-func buildSearchWhere(ctx context.Context, q queryer, params SearchParams) (whereSQL string, args []any, empty bool, err error) {
+func buildSearchWhere(_ context.Context, _ queryer, params SearchParams) (whereSQL string, args []any, empty bool, err error) {
 	clauses := []string{"a.missing_since = 0"}
 
 	filterStr := strings.TrimSpace(params.Filter)
 
-	switch strings.TrimSpace(params.CategoryID) {
-	case "":
-		// No category filter.
-	case "NEW_ONLY":
-		params.NewOnly = true
-	case "UNTAGGED_ONLY":
-		params.UntaggedOnly = true
-	default:
-		var catSearch string
-		err := q.QueryRowContext(ctx, `SELECT search FROM categories WHERE id = ?`, params.CategoryID).Scan(&catSearch)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", nil, true, nil
-		}
-		if err != nil {
-			return "", nil, false, err
-		}
-		catSearch = strings.TrimSpace(catSearch)
-		if catSearch != "" {
-			if filterStr != "" {
-				filterStr = catSearch + ", " + filterStr
-			} else {
-				filterStr = catSearch
-			}
-		} else {
-			clauses = append(clauses, `EXISTS (SELECT 1 FROM category_archives ca WHERE ca.category_id = ? AND ca.archive_id = a.id)`)
-			args = append(args, params.CategoryID)
-		}
+	if cat := strings.ToLower(strings.TrimSpace(params.Category)); cat != "" {
+		clauses = append(clauses, `a.id IN (
+			SELECT at.archive_id FROM archive_tags at
+			WHERE at.source != 'suppressed'
+			  AND at.tag_id = (SELECT t.id FROM tags t WHERE t.namespace = 'category' AND t.name_lower = ?)
+		)`)
+		args = append(args, cat)
 	}
 
 	if params.NewOnly {
 		clauses = append(clauses, `a.is_new = 1`)
+	}
+	if params.FavoriteOnly {
+		clauses = append(clauses, `a.favorited_at > 0`)
 	}
 	if params.UntaggedOnly {
 		// Untagged means no tags outside basic metadata namespaces.
@@ -206,6 +187,10 @@ func buildSearchWhere(ctx context.Context, q queryer, params SearchParams) (wher
 }
 
 func buildTokenCondition(tok SearchToken) (string, []any) {
+	if tok.Namespace == "is" && (tok.Text == "favorite" || tok.Text == "favorites" || tok.Text == "fav") {
+		return `a.favorited_at > 0`, nil
+	}
+
 	if tok.Namespace != "" {
 		if tok.Exact && !tok.HasWild {
 			return `a.id IN (
@@ -270,6 +255,8 @@ func sortOrderSQL(sortBy, order string) (string, string) {
 		return "a.page_count " + dir + ", a.title_sort_key ASC, a.id ASC", "pages"
 	case "size":
 		return "a.file_size " + dir + ", a.title_sort_key ASC, a.id ASC", "size"
+	case "favorited", "favorited_at":
+		return "a.favorited_at " + dir + ", a.title_sort_key ASC, a.id ASC", "favorited"
 	default:
 		return "a.title_sort_key " + dir + ", a.id " + dir, "title"
 	}

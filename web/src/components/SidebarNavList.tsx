@@ -1,21 +1,21 @@
 import { useState } from 'react';
-import { NavLink, useNavigate } from 'react-router';
+import { NavLink, useLocation, useNavigate } from 'react-router';
 import {
   ChevronDown,
   ChevronUp,
   Clock,
   Eye,
   EyeOff,
-  FolderKanban,
+  Folder,
   GripVertical,
   Hash,
   Home,
-  Layers,
   Lock,
   Star,
   Tag,
   UserRound,
 } from 'lucide-react';
+import type { TagStat } from '@/api/types';
 import { useI18n, type MessageKey } from '@/i18n';
 import { recordTagInteraction, type FrequentTagItem } from '@/stores/frequentTags';
 import {
@@ -32,21 +32,23 @@ const CUSTOMIZABLE_NAV_META: Record<
   favorites: { to: '/favorites', labelKey: 'nav.favorites', icon: Star },
   artists: { to: '/artists', labelKey: 'nav.artists', icon: UserRound },
   history: { to: '/history', labelKey: 'nav.history', icon: Clock },
-  categories: { to: '/categories', labelKey: 'nav.categories', icon: FolderKanban },
-  tankoubons: { to: '/tankoubons', labelKey: 'nav.tankoubons', icon: Layers },
   tags: { to: '/tags', labelKey: 'nav.tags', icon: Hash },
 };
 
 interface SidebarNavListProps {
   editingNav: boolean;
+  categoryStats: TagStat[];
   frequentTags: FrequentTagItem[];
   onCloseDrawer: () => void;
 }
 
-export function SidebarNavList({ editingNav, frequentTags, onCloseDrawer }: SidebarNavListProps) {
+export function SidebarNavList({ editingNav, categoryStats, frequentTags, onCloseDrawer }: SidebarNavListProps) {
   const settings = useSettings();
-  const { t } = useI18n();
+  const { t, formatNumber } = useI18n();
   const navigate = useNavigate();
+  const location = useLocation();
+  const activeCategory =
+    location.pathname === '/' ? new URLSearchParams(location.search).get('category')?.trim() || '' : '';
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
@@ -90,13 +92,14 @@ export function SidebarNavList({ editingNav, frequentTags, onCloseDrawer }: Side
           to="/"
           end
           onClick={onCloseDrawer}
-          className={({ isActive }) =>
-            `flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-sm font-medium transition ${
-              isActive
+          className={() => {
+            const isHomeActive = location.pathname === '/' && !activeCategory;
+            return `flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-sm font-medium transition ${
+              isHomeActive
                 ? 'bg-[var(--surface-2)] font-semibold text-[var(--fg)]'
                 : 'text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]'
-            }`
-          }
+            }`;
+          }}
         >
           <span className="flex min-w-0 items-center gap-3">
             <Home className="h-4 w-4 shrink-0" />
@@ -213,6 +216,39 @@ export function SidebarNavList({ editingNav, frequentTags, onCloseDrawer }: Side
                 );
               })}
       </nav>
+
+      {/* Categories direct list */}
+      {categoryStats.length > 0 && (
+        <div className="mt-5 border-t border-[var(--border)] pt-4">
+          <div className="mb-2 flex items-center gap-1.5 px-1.5 text-[11px] font-bold tracking-wide text-[var(--fg-muted)]">
+            <Folder className="h-3.5 w-3.5" />
+            <span>{t('nav.categoriesSection')}</span>
+          </div>
+          <div className="flex flex-col gap-0.5">
+            {categoryStats.map((cat) => {
+              const selected = activeCategory.toLowerCase() === cat.text.toLowerCase();
+              return (
+                <button
+                  key={cat.text}
+                  type="button"
+                  onClick={() => {
+                    onCloseDrawer();
+                    navigate(selected ? '/' : `/?category=${encodeURIComponent(cat.text)}`);
+                  }}
+                  className={`flex items-center justify-between gap-2 rounded-2xl px-3 py-2 text-left text-sm font-medium transition ${
+                    selected
+                      ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                      : 'text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]'
+                  }`}
+                >
+                  <span className="min-w-0 truncate">{cat.text}</span>
+                  <span className="shrink-0 text-[11px] tabular-nums opacity-70">{formatNumber(cat.weight)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Frequently viewed tags */}
       {frequentTags.length > 0 && (

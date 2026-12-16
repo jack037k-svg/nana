@@ -17,8 +17,8 @@ export function fetchContinuationPage(cont: ReadingQueueContinuation): Promise<S
     sortby: cont.sortby,
     order: cont.order,
     newonly: cont.newonly,
+    favoriteonly: cont.favoriteonly,
     untaggedonly: cont.untaggedonly,
     hidecompleted: cont.hidecompleted,
-    groupby_tanks: cont.groupby_tanks,
   });
 }

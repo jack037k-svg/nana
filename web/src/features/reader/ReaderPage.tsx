@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { LoaderCircle, Pause } from 'lucide-react';
 import { useI18n } from '@/i18n';
-import { useBookmarkToggle } from '@/queries/library';
+import { useToggleFavoriteMutation } from '@/queries/mutations';
 import { useOverlays } from '@/stores/overlays';
 import { useSettings, type ReadingMode } from '@/stores/settings';
 import { EndPageOverlay } from './EndPageOverlay';
@@ -23,7 +23,7 @@ export function ReaderPage() {
   const settings = useSettings();
   const { t, translateError } = useI18n();
   const { isDetailOpen, openDetails } = useOverlays();
-  const { isBookmarked, toggleBookmark } = useBookmarkToggle();
+  const toggleFavorite = useToggleFavoriteMutation();
 
   const [showThumbs, setShowThumbs] = useState(false);
   const [thumbBust, setThumbBust] = useState(0);
@@ -197,7 +197,7 @@ export function ReaderPage() {
         archive={nav.archive}
         hudVisible={hud.hudVisible}
         hudFadingOut={hud.hudFadingOut}
-        isBookmarked={isBookmarked(id)}
+        isBookmarked={Boolean(nav.archive?.isFavorite)}
         isFullscreen={nav.isFullscreen}
         onBack={() => navigate(-1)}
         onOpenDetails={() => {
@@ -210,7 +210,8 @@ export function ReaderPage() {
         }}
         onToggleBookmark={() => {
           if (autoScroll.autoScrollActive) hud.bumpHudIdleTimer();
-          void toggleBookmark(id, 'reader.bookmarkMissingPrompt');
+          if (!nav.archive) return;
+          toggleFavorite.mutate({ archiveId: id, favorite: !nav.archive.isFavorite });
         }}
         onToggleFullscreen={nav.toggleFullscreen}
       />

@@ -13,13 +13,14 @@ import {
 function makeArchive(id: string, overrides: Partial<Archive> = {}): Archive {
   return {
     id,
-    isTankoubon: false,
     title: `Title ${id}`,
     filename: `${id}.cbz`,
     tagsRaw: '',
     tags: [],
     summary: '',
     isNew: false,
+    isFavorite: false,
+    favoritedAt: 0,
     extension: 'cbz',
     progress: 0,
     pageCount: 10,

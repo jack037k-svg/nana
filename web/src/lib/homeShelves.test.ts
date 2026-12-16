@@ -5,13 +5,14 @@ import { extractContinueReading, extractNewArrivals, pickRandomArtistTags } from
 function makeArchive(id: string, overrides: Partial<Archive> = {}): Archive {
   return {
     id,
-    isTankoubon: false,
     title: `Archive ${id}`,
     filename: `${id}.cbz`,
     tagsRaw: '',
     tags: [],
     summary: '',
     isNew: false,
+    isFavorite: false,
+    favoritedAt: 0,
     extension: 'cbz',
     progress: 0,
     pageCount: 20,
@@ -31,12 +32,11 @@ function makeSeededRng(seed: number): () => number {
 }
 
 describe('extractContinueReading', () => {
-  it('filters only in-progress non-tankoubon archives and respects limit', () => {
+  it('filters only in-progress archives and respects limit', () => {
     const items = [
       makeArchive('a1', { lastReadTime: 300, progress: 5, pageCount: 20 }),
       makeArchive('a2', { lastReadTime: 250, progress: 20, pageCount: 20 }), // completed
       makeArchive('a3', { lastReadTime: 200, progress: 0, pageCount: 20 }), // unread
-      makeArchive('t1', { isTankoubon: true, lastReadTime: 400, progress: 3, pageCount: 10 }), // tank
       makeArchive('a4', { lastReadTime: 150, progress: 1, pageCount: 15 }),
       makeArchive('a5', { lastReadTime: 100, progress: 8, pageCount: 12 }),
     ];

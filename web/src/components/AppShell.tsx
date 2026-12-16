@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Check, Menu, SlidersHorizontal, X } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { useIsDesktop } from '@/lib/breakpoints';
+import { extractCategoryStats } from '@/lib/tags';
 import { useContinueReading, useServerInfo, useTagStats } from '@/queries/library';
 import { computeFrequentTags, useTagClicks } from '@/stores/frequentTags';
 import { SidebarActionRail } from './SidebarActionRail';
@@ -36,6 +37,11 @@ export function AppShell({ title, onTitleClick, headerRight, children }: AppShel
         locale,
       }),
     [recentForTags?.data, sidebarTagStats, tagClicks, locale]
+  );
+
+  const categoryStats = useMemo(
+    () => extractCategoryStats(sidebarTagStats ?? [], locale),
+    [sidebarTagStats, locale]
   );
 
   const closeDrawer = () => {
@@ -89,6 +95,7 @@ export function AppShell({ title, onTitleClick, headerRight, children }: AppShel
 
         <SidebarNavList
           editingNav={editingNav}
+          categoryStats={categoryStats}
           frequentTags={frequentTags}
           onCloseDrawer={closeDrawer}
         />

@@ -21,16 +21,16 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		limit = store.MaxSearchLimit
 	}
 	params := store.SearchParams{
-		CategoryID:    strings.TrimSpace(q.Get("category")),
+		Category:      strings.TrimSpace(q.Get("category")),
 		Filter:        strings.TrimSpace(q.Get("filter")),
 		Start:         start,
 		Limit:         limit,
 		SortBy:        strings.TrimSpace(q.Get("sortby")),
 		Order:         strings.TrimSpace(q.Get("order")),
 		NewOnly:       queryBool(r, "newonly", false),
+		FavoriteOnly:  queryBool(r, "favoriteonly", false),
 		UntaggedOnly:  queryBool(r, "untaggedonly", false),
 		HideCompleted: queryBool(r, "hidecompleted", false),
-		GroupByTanks:  queryBool(r, "groupby_tanks", true),
 	}
 
 	res, err := s.store.Search(r.Context(), params)
@@ -44,12 +44,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSearchRandom(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	params := store.SearchParams{
-		CategoryID:    strings.TrimSpace(q.Get("category")),
+		Category:      strings.TrimSpace(q.Get("category")),
 		Filter:        strings.TrimSpace(q.Get("filter")),
 		NewOnly:       queryBool(r, "newonly", false),
+		FavoriteOnly:  queryBool(r, "favoriteonly", false),
 		UntaggedOnly:  queryBool(r, "untaggedonly", false),
 		HideCompleted: queryBool(r, "hidecompleted", false),
-		GroupByTanks:  queryBool(r, "groupby_tanks", true),
 	}
 	count := queryInt(r, "count", 10)
 	if count <= 0 {
