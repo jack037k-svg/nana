@@ -58,10 +58,22 @@ jobs:
       - name: Verify committed OpenAPI spec is up to date
         run: go test ./internal/api -run TestOpenAPISpecSnapshot -count=1
 
-      - name: Vet and test all Go packages
+      # internal/web embeds the built SPA (all:dist), which is gitignored and
+      # absent in a clean checkout, so `go vet ./...` cannot compile without
+      # a placeholder bundle. The embedded smoke test skips when no JS asset
+      # is present; real bundles are built by the Docker image build.
+      - name: Create placeholder frontend bundle
         run: |
-          go vet ./...
-          go test ./...
+          mkdir -p internal/web/dist
+          if [ ! -f internal/web/dist/index.html ]; then
+            printf '<!doctype html><title>nana-ci-placeholder</title>\n' > internal/web/dist/index.html
+          fi
+
+      - name: Vet all Go packages
+        run: go vet ./...
+
+      - name: Test all Go packages
+        run: go test ./...
 
   spectral:
     runs-on: ubuntu-latest
