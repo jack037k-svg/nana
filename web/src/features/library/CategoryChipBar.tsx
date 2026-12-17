@@ -42,7 +42,7 @@ export function CategoryChipBar({ categories, activeCategory, onSelect }: Catego
           >
             <span>{cat.text}</span>
             <span className={`tabular-nums text-[11px] ${selected ? 'text-white/85' : 'opacity-65'}`}>
-              {formatNumber(cat.weight)}
+              {formatNumber(cat.count)}
             </span>
           </button>
         );

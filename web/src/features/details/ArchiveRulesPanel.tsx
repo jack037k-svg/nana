@@ -22,12 +22,8 @@ export function ArchiveRulesPanel({ archive }: ArchiveRulesPanelProps) {
     setLoading(true);
     try {
       const res = await api.extractArchiveMetadata(archive.id, false);
-      if (res.success === 1 && res.data) {
-        setPreview(res.data);
-        notify(t('pluginPanel.extractedPreview'), 'info');
-      } else {
-        notify(translateError(res.error, 'pluginPanel.extractFailed'), 'error');
-      }
+      setPreview(res);
+      notify(t('pluginPanel.extractedPreview'), 'info');
     } catch (err) {
       notify(translateError(err, 'pluginPanel.extractFailed'), 'error');
     } finally {

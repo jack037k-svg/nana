@@ -209,27 +209,24 @@ type FilesResponse struct {
 	Pages []PageItem `json:"pages"`
 }
 
-// TagStat mirrors /api/database/stats items.
+// TagStat carries tag frequencies for GET /api/v1/tags.
 type TagStat struct {
 	Namespace string `json:"namespace"`
 	Text      string `json:"text"`
 	Weight    int    `json:"weight"`
 }
 
-// ServerInfo mirrors GET /api/info.
+// ServerInfo backs GET /api/v1/server-info.
 type ServerInfo struct {
 	Name                 string `json:"name"`
-	Motd                 string `json:"motd"`
 	Version              string `json:"version"`
-	VersionName          string `json:"version_name"`
 	TotalArchives        int64  `json:"total_archives"`
 	TotalPagesRead       int64  `json:"total_pages_read"`
 	ServerTracksProgress bool   `json:"server_tracks_progress"`
-	NoFunMode            bool   `json:"nofun_mode"`
 	ArchivesPerPage      int    `json:"archives_per_page"`
 }
 
-// JobStatus mirrors GET /api/jobs/{jobid}.
+// JobStatus is the internal job record returned by the jobs store.
 type JobStatus struct {
 	ID        int64          `json:"id"`
 	Task      string         `json:"task"`
@@ -281,10 +278,9 @@ type CacheClearResult struct {
 
 // MetadataExtractPreview represents the result of re-evaluating path metadata rules on an archive.
 type MetadataExtractPreview struct {
-	Title      string `json:"title"`
-	TagsRaw    string `json:"tagsRaw"`
-	Tags       []Tag  `json:"tags"`
-	RelPath    string `json:"relPath"`
-	NewTags    string `json:"new_tags,omitempty"`
-	Matched    bool   `json:"matched"`
+	Title   string `json:"title"`
+	TagsRaw string `json:"tagsRaw"`
+	Tags    []Tag  `json:"tags"`
+	RelPath string `json:"relPath"`
+	Matched bool   `json:"matched"`
 }

@@ -9,7 +9,7 @@ interface PopularTagEntry {
   key: string;
   namespace: string;
   text: string;
-  weight?: number;
+  count?: number;
 }
 
 interface SearchDropdownPanelProps {
@@ -78,7 +78,7 @@ export function SearchDropdownPanel({
                       key={`${s.namespace ?? ''}:${s.text}`}
                       namespace={s.namespace}
                       text={s.text}
-                      count={s.weight}
+                      count={s.count}
                       highlight={token}
                       selected={appliedKeys.has(key)}
                       active={activeIdx === idx}
@@ -162,7 +162,7 @@ export function SearchDropdownPanel({
                         key={tag.key}
                         namespace={tag.namespace || null}
                         text={tag.text}
-                        count={tag.weight}
+                        count={tag.count}
                         selected={appliedKeys.has(key)}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => onSelectTag(tag.namespace || null, tag.text)}

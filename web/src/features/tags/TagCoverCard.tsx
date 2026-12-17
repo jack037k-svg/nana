@@ -59,7 +59,7 @@ export function TagCoverCard({
       )}
 
       <span className="pointer-events-none absolute right-1.5 top-1.5 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs sm:right-2 sm:top-2 sm:text-[11px]">
-        {formatCount('book', stat.weight)}
+        {formatCount('book', stat.count)}
       </span>
 
       <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-2.5 pb-2 pt-8 text-white sm:px-3 sm:pb-2.5 sm:pt-10">

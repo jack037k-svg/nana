@@ -30,7 +30,6 @@ interface UseReaderNavigationOptions {
   isDetailOpen: boolean;
   onCloseThumbs: () => void;
   onCloseQuickSettings: () => void;
-  onThumbBust: () => void;
   onArchiveChange: () => void;
 }
 
@@ -44,13 +43,12 @@ export function useReaderNavigation({
   isDetailOpen,
   onCloseThumbs,
   onCloseQuickSettings,
-  onThumbBust,
   onArchiveChange,
 }: UseReaderNavigationOptions) {
   const navigate = useNavigate();
   const settings = useSettings();
   const { t, translateError } = useI18n();
-  const { notify, trackJob } = useJobActions();
+  const { notify } = useJobActions();
 
   const [currentPage, setCurrentPage] = useState(1);
   const [jumpNonce, setJumpNonce] = useState(0);
@@ -133,19 +131,6 @@ export function useReaderNavigation({
   });
 
   const { isFullscreen, toggleFullscreen } = useReaderFullscreen(settings.autoFullscreen);
-
-  // Queue page thumbnail generation when opening the quick thumb strip
-  useEffect(() => {
-    if (!showThumbs || !archiveId) return;
-    api
-      .queuePageThumbnails(archiveId)
-      .then((res) => {
-        if (res.job) {
-          trackJob(res.job, 'page_thumbs', onThumbBust);
-        }
-      })
-      .catch(() => {});
-  }, [showThumbs, archiveId, trackJob, onThumbBust]);
 
   const goEpisode = useCallback(
     async (dir: 'prev' | 'next', opts?: { fromAutoScroll?: boolean }) => {

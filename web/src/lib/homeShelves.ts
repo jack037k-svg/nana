@@ -63,8 +63,8 @@ export function pickRandomArtistTags(
     const key = name.toLowerCase();
     const existing = artistMap.get(key);
     if (existing) {
-      if (stat.weight > existing.totalCount) {
-        existing.totalCount = stat.weight;
+      if (stat.count > existing.totalCount) {
+        existing.totalCount = stat.count;
       }
       continue;
     }
@@ -72,7 +72,7 @@ export function pickRandomArtistTags(
       key,
       name,
       query: formatTagQuery('artist', name),
-      totalCount: stat.weight,
+      totalCount: stat.count,
     });
   }
 

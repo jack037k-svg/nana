@@ -1,0 +1,6 @@
+extends: spectral:oas
+rules:
+  info-contact: off
+  info-description: error
+  operation-description: error
+  tag-description: off

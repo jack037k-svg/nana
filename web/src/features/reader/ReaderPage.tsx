@@ -26,7 +26,6 @@ export function ReaderPage() {
   const toggleFavorite = useToggleFavoriteMutation();
 
   const [showThumbs, setShowThumbs] = useState(false);
-  const [thumbBust, setThumbBust] = useState(0);
   const [showQuickSettings, setShowQuickSettings] = useState(false);
 
   const effectiveMode: ReadingMode = settings.readingMode;
@@ -39,7 +38,6 @@ export function ReaderPage() {
   const handleArchiveChange = useCallback(() => setShowThumbs(false), []);
   const handleCloseThumbs = useCallback(() => setShowThumbs(false), []);
   const handleCloseQuickSettings = useCallback(() => setShowQuickSettings(false), []);
-  const handleThumbBust = useCallback(() => setThumbBust((b) => b + 1), []);
 
   const nav = useReaderNavigation({
     archiveId: id,
@@ -51,7 +49,6 @@ export function ReaderPage() {
     isDetailOpen,
     onCloseThumbs: handleCloseThumbs,
     onCloseQuickSettings: handleCloseQuickSettings,
-    onThumbBust: handleThumbBust,
     onArchiveChange: handleArchiveChange,
   });
 
@@ -259,7 +256,6 @@ export function ReaderPage() {
         pages={nav.pages}
         visiblePages={nav.visiblePages}
         currentPage={nav.currentPage}
-        thumbBust={thumbBust}
         rtl={nav.rtl}
         onSelectPage={nav.jumpToPage}
         onScrubCommit={nav.jumpToPage}

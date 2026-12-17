@@ -55,11 +55,11 @@ describe('extractNewArrivals', () => {
 describe('pickRandomArtistTags', () => {
   it('prefers artists with 2+ works over 1-work artists', () => {
     const stats: TagStat[] = [
-      { namespace: 'artist', text: 'Alpha', weight: 3 },
-      { namespace: 'artist', text: 'Beta', weight: 2 },
-      { namespace: 'artist', text: 'Gamma', weight: 5 },
-      { namespace: 'artist', text: 'SoloOne', weight: 1 },
-      { namespace: 'group', text: 'NotArtist', weight: 10 },
+      { namespace: 'artist', text: 'Alpha', count: 3 },
+      { namespace: 'artist', text: 'Beta', count: 2 },
+      { namespace: 'artist', text: 'Gamma', count: 5 },
+      { namespace: 'artist', text: 'SoloOne', count: 1 },
+      { namespace: 'group', text: 'NotArtist', count: 10 },
     ];
 
     const picked = pickRandomArtistTags(stats, 3, makeSeededRng(42));
@@ -70,9 +70,9 @@ describe('pickRandomArtistTags', () => {
 
   it('falls back to 1-work artists when fewer than 3 multi-work artists exist', () => {
     const stats: TagStat[] = [
-      { namespace: 'artist', text: 'Multi', weight: 4 },
-      { namespace: 'artist', text: 'Solo1', weight: 1 },
-      { namespace: 'artist', text: 'Solo2', weight: 1 },
+      { namespace: 'artist', text: 'Multi', count: 4 },
+      { namespace: 'artist', text: 'Solo1', count: 1 },
+      { namespace: 'artist', text: 'Solo2', count: 1 },
     ];
 
     const picked = pickRandomArtistTags(stats, 3, makeSeededRng(7));
@@ -83,8 +83,8 @@ describe('pickRandomArtistTags', () => {
 
   it('deduplicates case-insensitive artist tags and quotes names with spaces', () => {
     const stats: TagStat[] = [
-      { namespace: 'artist', text: 'Sora Takahashi', weight: 2 },
-      { namespace: 'artist', text: 'sora takahashi', weight: 5 },
+      { namespace: 'artist', text: 'Sora Takahashi', count: 2 },
+      { namespace: 'artist', text: 'sora takahashi', count: 5 },
     ];
 
     const picked = pickRandomArtistTags(stats, 3, makeSeededRng(1));

@@ -1,67 +1,136 @@
 package api
 
 import (
+	"context"
 	"net/http"
-	"strings"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"nana/internal/store"
 )
 
-func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	start := queryInt(r, "start", 0)
-	if start < 0 {
-		start = 0
-	}
-	limit := queryInt(r, "length", 0)
-	if limit < 0 {
-		limit = 0
-	}
-	if limit > store.MaxSearchLimit {
-		limit = store.MaxSearchLimit
-	}
-	params := store.SearchParams{
-		Category:      strings.TrimSpace(q.Get("category")),
-		Filter:        strings.TrimSpace(q.Get("filter")),
-		Start:         start,
-		Limit:         limit,
-		SortBy:        strings.TrimSpace(q.Get("sortby")),
-		Order:         strings.TrimSpace(q.Get("order")),
-		NewOnly:       queryBool(r, "newonly", false),
-		FavoriteOnly:  queryBool(r, "favoriteonly", false),
-		UntaggedOnly:  queryBool(r, "untaggedonly", false),
-		HideCompleted: queryBool(r, "hidecompleted", false),
-	}
-
-	res, err := s.store.Search(r.Context(), params)
-	if err != nil {
-		writeStoreError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
+type archiveListInput struct {
+	Filter        string `query:"filter" doc:"Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search." example:"artist:テスト作家, -fantasy" maxLength:"2000"`
+	Category      string `query:"category" doc:"Category tag value to restrict to (matched as category:<value>)" maxLength:"200"`
+	Offset        int    `query:"offset" doc:"Pagination offset (0-based)" default:"0" minimum:"0"`
+	Limit         int    `query:"limit" doc:"Page size; 0 uses the server default" minimum:"0" maximum:"1000"`
+	Sort          string `query:"sort" doc:"Sort field" enum:"title,dateAdded,lastRead,pageCount,size,favoritedAt,artist" default:"title"`
+	Order         string `query:"order" doc:"Sort direction" enum:"asc,desc" default:"asc"`
+	NewOnly       bool   `query:"newOnly" doc:"Only archives marked new"`
+	FavoriteOnly  bool   `query:"favoriteOnly" doc:"Only favorited archives"`
+	UntaggedOnly  bool   `query:"untaggedOnly" doc:"Only archives without visible tags"`
+	HideCompleted bool   `query:"hideCompleted" doc:"Exclude archives read to the last page"`
 }
 
-func (s *Server) handleSearchRandom(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+type archiveListOutput struct {
+	Body struct {
+		Items  []archiveDTO `json:"items" doc:"Archives matching the criteria"`
+		Total  int          `json:"total" doc:"Total number of archives matching the criteria"`
+		Offset int          `json:"offset" doc:"Offset that was applied"`
+		Limit  int          `json:"limit" doc:"Page size that was applied"`
+	}
+}
+
+func sortInternal(public string) string {
+	switch public {
+	case "dateAdded":
+		return "date_added"
+	case "lastRead":
+		return "lastread"
+	case "pageCount":
+		return "pages"
+	case "size":
+		return "size"
+	case "favoritedAt":
+		return "favorited"
+	case "artist":
+		return "artist"
+	default:
+		return "title"
+	}
+}
+
+func (s *Server) listArchives(ctx context.Context, in *archiveListInput) (*archiveListOutput, error) {
+	limit := in.Limit
+	if limit == 0 {
+		limit = s.store.ArchivesPerPage()
+	}
 	params := store.SearchParams{
-		Category:      strings.TrimSpace(q.Get("category")),
-		Filter:        strings.TrimSpace(q.Get("filter")),
-		NewOnly:       queryBool(r, "newonly", false),
-		FavoriteOnly:  queryBool(r, "favoriteonly", false),
-		UntaggedOnly:  queryBool(r, "untaggedonly", false),
-		HideCompleted: queryBool(r, "hidecompleted", false),
+		Category:      in.Category,
+		Filter:        in.Filter,
+		Start:         in.Offset,
+		Limit:         limit,
+		SortBy:        sortInternal(in.Sort),
+		Order:         in.Order,
+		NewOnly:       in.NewOnly,
+		FavoriteOnly:  in.FavoriteOnly,
+		UntaggedOnly:  in.UntaggedOnly,
+		HideCompleted: in.HideCompleted,
 	}
-	count := queryInt(r, "count", 10)
-	if count <= 0 {
-		count = 10
-	}
-	if count > store.MaxRandomCount {
-		count = store.MaxRandomCount
-	}
-	res, err := s.store.SearchRandom(r.Context(), params, count)
+	res, err := s.store.Search(ctx, params)
 	if err != nil {
-		writeStoreError(w, err)
-		return
+		return nil, storeProblem(err, "")
 	}
-	writeJSON(w, http.StatusOK, res)
+	out := &archiveListOutput{}
+	out.Body.Items = toArchiveDTOs(res.Data)
+	out.Body.Total = res.RecordsFiltered
+	out.Body.Offset = in.Offset
+	out.Body.Limit = limit
+	return out, nil
+}
+
+type archiveRandomInput struct {
+	Category      string `query:"category" doc:"Category tag value to restrict to" maxLength:"200"`
+	Filter        string `query:"filter" doc:"Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search." maxLength:"2000"`
+	Count         int    `query:"count" doc:"Number of random archives to return" default:"10" minimum:"1" maximum:"500"`
+	NewOnly       bool   `query:"newOnly" doc:"Only archives marked new"`
+	FavoriteOnly  bool   `query:"favoriteOnly" doc:"Only favorited archives"`
+	UntaggedOnly  bool   `query:"untaggedOnly" doc:"Only archives without visible tags"`
+	HideCompleted bool   `query:"hideCompleted" doc:"Exclude archives read to the last page"`
+}
+
+type archiveRandomOutput struct {
+	Body struct {
+		Items []archiveDTO `json:"items" doc:"Randomly selected archives"`
+		Total int          `json:"total" doc:"Total number of archives matching the criteria"`
+	}
+}
+
+func (s *Server) randomArchives(ctx context.Context, in *archiveRandomInput) (*archiveRandomOutput, error) {
+	params := store.SearchParams{
+		Category:      in.Category,
+		Filter:        in.Filter,
+		NewOnly:       in.NewOnly,
+		FavoriteOnly:  in.FavoriteOnly,
+		UntaggedOnly:  in.UntaggedOnly,
+		HideCompleted: in.HideCompleted,
+	}
+	res, err := s.store.SearchRandom(ctx, params, in.Count)
+	if err != nil {
+		return nil, storeProblem(err, "")
+	}
+	out := &archiveRandomOutput{}
+	out.Body.Items = toArchiveDTOs(res.Data)
+	out.Body.Total = res.RecordsTotal
+	return out, nil
+}
+
+func (s *Server) registerSearch(api huma.API) {
+	huma.Register(api, huma.Operation{
+		OperationID: "listArchives",
+		Method:      http.MethodGet,
+		Path:        "/archives",
+		Summary:     "List and search archives",
+		Tags:        []string{"Archives"},
+		Description: "List and search archives with filtering, sorting, and offset-based pagination. The filter is a comma-separated AND expression; prefix a term with - to negate and suffix it with $ for an exact match.",
+	}, s.listArchives)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "randomArchives",
+		Method:      http.MethodGet,
+		Path:        "/archives/random",
+		Summary:     "Get random archives matching criteria",
+		Tags:        []string{"Archives"},
+		Description: "Return a random sample of archives matching the given filter criteria.",
+	}, s.randomArchives)
 }

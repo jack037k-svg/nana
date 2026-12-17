@@ -30,13 +30,13 @@ export function AppShell({ title, onTitleClick, headerRight, children }: AppShel
   const frequentTags = useMemo(
     () =>
       computeFrequentTags({
-        recentArchives: recentForTags?.data,
+        recentArchives: recentForTags?.items,
         tagStats: sidebarTagStats,
         clickCounts: tagClicks,
         limit: 10,
         locale,
       }),
-    [recentForTags?.data, sidebarTagStats, tagClicks, locale]
+    [recentForTags?.items, sidebarTagStats, tagClicks, locale]
   );
 
   const categoryStats = useMemo(
@@ -88,7 +88,7 @@ export function AppShell({ title, onTitleClick, headerRight, children }: AppShel
           </div>
           {info && (
             <div className="pt-0.5 text-[11px] tabular-nums text-[var(--fg-muted)]">
-              {t('nav.totalBooks', { count: formatCount('book', info.total_archives) })}
+              {t('nav.totalBooks', { count: formatCount('book', info.totalArchives) })}
             </div>
           )}
         </div>

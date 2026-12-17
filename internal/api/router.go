@@ -3,6 +3,9 @@ package api
 import (
 	"net/http"
 
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
+
 	"nana/internal/archive"
 	"nana/internal/library"
 	"nana/internal/store"
@@ -15,6 +18,7 @@ type Server struct {
 	pool   *archive.Pool
 	thumbs *thumb.Manager
 	lib    *library.Service
+	api    huma.API
 }
 
 // NewServer creates a new standalone API server.
@@ -27,54 +31,87 @@ func NewServer(st *store.Store, pool *archive.Pool, thumbs *thumb.Manager, lib *
 	}
 }
 
-// Register attaches all /api/* routes to mux.
+const apiDescription = `nana comic library API.
+
+Authentication: none. This API trusts the network it is exposed on and must only be served on a trusted LAN or VPN (or behind an authenticating reverse proxy).
+
+Conventions: all timestamps are Unix seconds (int64). Arrays are always present (never null).`
+
+// Register attaches all /api/v1 routes to mux via Huma.
 func (s *Server) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/health", s.handleHealth)
-	mux.HandleFunc("GET /api/info", s.handleInfo)
+	installProblemFactory()
 
-	// Search
-	mux.HandleFunc("GET /api/search", s.handleSearch)
-	mux.HandleFunc("GET /api/search/random", s.handleSearchRandom)
+	config := huma.DefaultConfig("nana API", "1.0.0")
+	config.Info.Description = apiDescription
+	config.Tags = []*huma.Tag{
+		{Name: "Archives", Description: "Library archives, pages, thumbnails, downloads and metadata"},
+		{Name: "Tags", Description: "Tag statistics and previews"},
+		{Name: "Jobs", Description: "Background job status and control"},
+		{Name: "Library", Description: "Library operations such as scanning and missing-archive handling"},
+		{Name: "System", Description: "Health, server information and maintenance"},
+	}
+	config.CreateHooks = nil
+	config.SchemasPath = ""
+	// No interactive docs page: the built-in renderers load their UI from a
+	// CDN, which is useless on an offline LAN. The committed
+	// api/openapi.yaml (also served live) is the documentation.
+	config.DocsPath = ""
+	config.RejectUnknownQueryParameters = true
 
-	// Archives
-	mux.HandleFunc("PUT /api/archives/upload", s.handleArchiveUpload)
-	mux.HandleFunc("GET /api/archives/{id}", s.handleArchiveGet)
-	mux.HandleFunc("PUT /api/archives/{id}", s.handleArchiveUpdate)
-	mux.HandleFunc("DELETE /api/archives/{id}", s.handleArchiveDelete)
-	mux.HandleFunc("GET /api/archives/{id}/files", s.handleArchiveFiles)
-	mux.HandleFunc("POST /api/archives/{id}/files/thumbnails", s.handleArchivePageThumbnails)
-	mux.HandleFunc("GET /api/archives/{id}/page", s.handleArchivePage)
-	mux.HandleFunc("GET /api/archives/{id}/thumbnail", s.handleArchiveThumbnail)
-	mux.HandleFunc("PUT /api/archives/{id}/thumbnail", s.handleArchiveUpdateThumbnail)
-	mux.HandleFunc("GET /api/archives/{id}/download", s.handleArchiveDownload)
-	mux.HandleFunc("PUT /api/archives/{id}/progress/{page}", s.handleArchiveProgress)
-	mux.HandleFunc("PUT /api/archives/{id}/isnew", s.handleArchiveIsNew(true))
-	mux.HandleFunc("DELETE /api/archives/{id}/isnew", s.handleArchiveIsNew(false))
-	mux.HandleFunc("PUT /api/archives/{id}/favorite", s.handleArchiveFavorite(true))
-	mux.HandleFunc("DELETE /api/archives/{id}/favorite", s.handleArchiveFavorite(false))
-	mux.HandleFunc("PUT /api/archives/{id}/toc", s.handleArchiveTocUpsert)
-	mux.HandleFunc("DELETE /api/archives/{id}/toc", s.handleArchiveTocDelete)
-	mux.HandleFunc("POST /api/archives/{id}/extract-metadata", s.handleArchiveExtractMetadata)
+	api := humago.NewWithPrefix(mux, "/api/v1", config)
+	s.api = api
 
-	// Database & Tag Stats
-	mux.HandleFunc("GET /api/database/stats", s.handleDatabaseStats)
-	mux.HandleFunc("POST /api/tags/previews", s.handleTagPreviews)
+	s.registerHealth(api)
+	s.registerArchives(api)
+	s.registerSearch(api)
+	s.registerTags(api)
+	s.registerSystem(api)
 
-	// Library Operations, Jobs, System Status & Backup
-	mux.HandleFunc("POST /api/library/scan", s.handleLibraryScan)
-	mux.HandleFunc("POST /api/library/reapply-rules", s.handleLibraryReapplyRules)
-	mux.HandleFunc("POST /api/library/regen-thumbs", s.handleRegenThumbs)
-	mux.HandleFunc("GET /api/library/missing", s.handleLibraryMissingList)
-	mux.HandleFunc("DELETE /api/library/missing/{id}", s.handleLibraryMissingDelete)
-	mux.HandleFunc("POST /api/library/missing/purge", s.handleLibraryMissingPurge)
-	mux.HandleFunc("GET /api/system/status", s.handleSystemStatus)
-	mux.HandleFunc("POST /api/system/cache/clear", s.handleSystemCacheClear)
-	mux.HandleFunc("GET /api/system/backup", s.handleSystemBackup)
-	mux.HandleFunc("GET /api/jobs", s.handleJobsList)
-	mux.HandleFunc("GET /api/jobs/{jobid}", s.handleJobStatus)
-	mux.HandleFunc("POST /api/jobs/{jobid}/cancel", s.handleJobCancel)
+	applySpecFixups(api)
 }
 
-func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+// applySpecFixups patches the generated OpenAPI document for the two places where
+// runtime behavior cannot be expressed through Huma input structs:
+// the streaming upload operation and the custom error code.
+func applySpecFixups(api huma.API) {
+	oapi := api.OpenAPI()
+	if oapi == nil {
+		return
+	}
+	if item, ok := oapi.Paths["/archives"]; ok && item != nil && item.Post != nil {
+		item.Post.RequestBody = &huma.RequestBody{
+			Required: true,
+			Content: map[string]*huma.MediaType{
+				"multipart/form-data": {Schema: &huma.Schema{
+					Type:     "object",
+					Required: []string{"file"},
+					Properties: map[string]*huma.Schema{
+						"file":    {Type: "string", Format: "binary", Description: "CBZ/ZIP archive file (.cbz or .zip)"},
+						"title":   {Type: "string", Description: "Optional title override"},
+						"tags":    {Type: "string", Description: "Optional comma-separated tags (namespace:text entries)"},
+						"summary": {Type: "string", Description: "Optional summary"},
+					},
+				}},
+			},
+		}
+	}
+	type schemaMapper interface {
+		Map() map[string]*huma.Schema
+	}
+	if reg, ok := oapi.Components.Schemas.(schemaMapper); ok {
+		sch, ok := reg.Map()["Problem"]
+		if !ok {
+			sch, ok = reg.Map()["ErrorModel"]
+		}
+		if ok && sch != nil {
+			if sch.Properties == nil {
+				sch.Properties = map[string]*huma.Schema{}
+			}
+			sch.Properties["code"] = &huma.Schema{
+				Type:        "string",
+				Enum:        problemCodes,
+				Description: "Stable machine-readable error code",
+			}
+		}
+	}
 }

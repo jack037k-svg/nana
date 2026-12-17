@@ -47,6 +47,18 @@ Then open `http://<host>:8080/` in your browser.
 | `NANA_SQLITE_MAX_MEM_MB` | `32` | Per-connection SQLite memory cap (MB) |
 | `NANA_STATIC_DIR` | (empty) | When set, serves static frontend files from this directory instead of the embedded bundle |
 
+## API (v1)
+
+The HTTP API is served under `/api/v1` and described by an OpenAPI 3.1 document:
+
+- Canonical spec (committed): `api/openapi.yaml` — regenerate from the Huma operation types with `go test ./internal/api -run TestOpenAPISpecSnapshot -update-spec` (never edit by hand).
+- Live spec: `GET /api/v1/openapi.yaml` (JSON variant: `/api/v1/openapi.json`). There is no interactive docs UI.
+- Frontend types: `web/src/api/generated/openapi.d.ts`, regenerated with `pnpm --dir web generate:api`.
+
+There is no built-in authentication: serve the API only on a trusted LAN or VPN, or behind an authenticating reverse proxy. All timestamps are Unix seconds (`int64`).
+
+The former unversioned `/api/*` endpoints have been removed; API clients must use the `/api/v1/*` paths and response shapes documented above.
+
 ## Migrating from LANraragi
 
 Use a `backup.json` exported from the LANraragi admin panel to bulk-import titles, tags, summaries, categories, favorites, and Tankoubons (double-encoded UTF-8 strings from LANraragi are automatically repaired):

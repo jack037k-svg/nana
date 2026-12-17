@@ -30,14 +30,14 @@ export function LibraryManagementSection() {
   const purgeAll = usePurgeMissingAllMutation();
 
   const missingItems = missingData?.items ?? [];
-  const missingCount = status?.missing_archives ?? missingItems.length;
+  const missingCount = status?.missingArchives ?? missingItems.length;
 
   const isReapplying =
-    (launchJob.isPending && launchJob.variables?.task === 'reapply_path_rules') ||
-    isTaskRunning('reapply_path_rules');
+    (launchJob.isPending && launchJob.variables?.task === 'reapplyPathRules') ||
+    isTaskRunning('reapplyPathRules');
   const isRegenThumbs =
-    (launchJob.isPending && launchJob.variables?.task === 'regen_thumbs') ||
-    isTaskRunning('regen_thumbs');
+    (launchJob.isPending && launchJob.variables?.task === 'regenThumbs') ||
+    isTaskRunning('regenThumbs');
 
   const handleRefreshAll = async () => {
     await Promise.all([refetchStatus(), refetchMissing(), refreshJobs()]);
@@ -46,8 +46,7 @@ export function LibraryManagementSection() {
   const handleReapplyRules = () => {
     if (isReapplying) return;
     launchJob.mutate({
-      task: 'reapply_path_rules',
-      fallbackSuccessKey: 'settings.reapplyRulesDone',
+      task: 'reapplyPathRules',
     });
   };
 
@@ -55,16 +54,15 @@ export function LibraryManagementSection() {
     if (isRegenThumbs) return;
     if (force && !window.confirm(t('settings.regenAllThumbsConfirm'))) return;
     launchJob.mutate({
-      task: 'regen_thumbs',
+      task: 'regenThumbs',
       force,
-      fallbackSuccessKey: 'settings.regenThumbsRequested',
     });
   };
 
   const handleClearCache = (target: CacheClearTarget) => {
     if (clearCache.isPending) return;
-    if (target === 'page_thumbs') {
-      const sizeLabel = formatBytes(status?.page_cache_bytes ?? 0);
+    if (target === 'pageThumbs') {
+      const sizeLabel = formatBytes(status?.pageCacheBytes ?? 0);
       if (!window.confirm(t('settings.clearPageCacheConfirm', { size: sizeLabel }))) return;
     }
     clearCache.mutate(target);
@@ -124,7 +122,7 @@ export function LibraryManagementSection() {
         isReapplying={isReapplying}
         isRegenThumbs={isRegenThumbs}
         clearingCache={clearCache.isPending}
-        onRescan={() => void rescan('settings.rescanStarted')}
+        onRescan={() => void rescan()}
         onReapplyRules={handleReapplyRules}
         onRegenThumbs={handleRegenThumbs}
         onClearCache={handleClearCache}
@@ -134,7 +132,7 @@ export function LibraryManagementSection() {
         items={missingItems}
         rescanning={rescanning}
         purging={purgeOne.isPending || purgeAll.isPending}
-        onRescan={() => void rescan('settings.rescanStarted')}
+        onRescan={() => void rescan()}
         onPurgeOne={handlePurgeOne}
         onPurgeAll={handlePurgeAll}
       />

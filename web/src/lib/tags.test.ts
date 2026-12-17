@@ -52,9 +52,9 @@ describe('date_added tag formatting', () => {
 
   it('sorts date_added group newest-first by timestamp', () => {
     const groups = groupTagStatsByNamespace([
-      { namespace: 'date_added', text: '1736467200', weight: 1 },
-      { namespace: 'date_added', text: '1796800000', weight: 1 },
-      { namespace: 'date_added', text: '1741564800', weight: 3 },
+      { namespace: 'date_added', text: '1736467200', count: 1 },
+      { namespace: 'date_added', text: '1796800000', count: 1 },
+      { namespace: 'date_added', text: '1741564800', count: 3 },
     ]);
     expect(groups).toHaveLength(1);
     expect(groups[0].tags.map((t) => t.text)).toEqual(['1796800000', '1741564800', '1736467200']);
@@ -106,10 +106,10 @@ describe('tag draft parsing/serialization', () => {
 
 describe('filterTagStatCandidates', () => {
   const stats = [
-    { namespace: 'series', text: '週末グルメ紀行', weight: 73 },
-    { namespace: '', text: 'グルメ', weight: 301 },
-    { namespace: 'artist', text: '黒田ケンジ', weight: 128 },
-    { namespace: 'series', text: '週末グルメ紀行 京都編', weight: 12 },
+    { namespace: 'series', text: '週末グルメ紀行', count: 73 },
+    { namespace: '', text: 'グルメ', count: 301 },
+    { namespace: 'artist', text: '黒田ケンジ', count: 128 },
+    { namespace: 'series', text: '週末グルメ紀行 京都編', count: 12 },
   ];
 
   it('matches by substring and sorts by weight desc', () => {

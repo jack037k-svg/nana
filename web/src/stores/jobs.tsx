@@ -22,12 +22,7 @@ export interface JobsStateValue {
 export interface JobsActionsValue {
   notify: (message: string, tone?: ToastItem['tone']) => void;
   dismissToast: (id: string) => void;
-  trackJob: (
-    jobId: number,
-    task: JobTask,
-    onDone?: () => void,
-    opts?: { alreadyRunning?: boolean; force?: boolean }
-  ) => void;
+  trackJob: (jobId: number, task: JobTask, onDone?: () => void) => void;
   cancelJob: (jobId: number) => Promise<void>;
   refreshJobs: () => Promise<void>;
 }
@@ -70,7 +65,7 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
       syncInFlightRef.current = true;
       try {
         const res = await api.listJobs(JOBS_HISTORY_LIMIT);
-        const list = res.jobs ?? [];
+        const list = res.items ?? [];
         const prevActive = knownActiveRef.current;
         const nextActive = new Set<number>();
         const finishedIds: number[] = [];
@@ -83,9 +78,9 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
           if (prevActive.has(job.id)) {
             finishedIds.push(job.id);
             if (notifyTransitions) {
-              const label = t(getJobLabelKey(job.task, job.notes));
+              const label = t(getJobLabelKey(job.task, job.force));
               if (job.state === 'finished') {
-                const summary = formatJobSummary(job.task, job.notes);
+                const summary = formatJobSummary(job.task, job.progress);
                 notify(
                   summary
                     ? t('job.completedWithSummary', { label, summary })
@@ -167,21 +162,11 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
   }, [activeJobs.length, syncJobs]);
 
   const trackJob = useCallback(
-    (
-      jobId: number,
-      task: JobTask,
-      onDone?: () => void,
-      opts?: { alreadyRunning?: boolean; force?: boolean }
-    ) => {
+    (jobId: number, task: JobTask, onDone?: () => void) => {
       if (!jobId) return;
-      const labelKey = getJobLabelKey(task, opts?.force ? { force: true } : undefined);
 
       if (onDone) callbacksRef.current.set(jobId, onDone);
       knownActiveRef.current.add(jobId);
-
-      if (opts?.alreadyRunning) {
-        notify(t('job.alreadyRunning', { label: t(labelKey) }), 'info');
-      }
 
       const now = Math.floor(Date.now() / 1000);
       setRecentJobs((prev) => {
@@ -190,9 +175,11 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
           id: jobId,
           task,
           state: 'active',
-          notes: opts?.force ? { force: true } : null,
-          created_at: now,
-          updated_at: now,
+          phase: '',
+          progress: { processed: 0, total: 0, failed: 0, skipped: 0, missing: 0, errors: 0, updated: 0 },
+          failures: [],
+          createdAt: now,
+          updatedAt: now,
         };
         return [optimistic, ...prev].slice(0, JOBS_HISTORY_LIMIT);
       });

@@ -1,4 +1,4 @@
-import type { JobNotes, JobStatus } from '@/api/types';
+import type { JobProgress, JobStatus } from '@/api/types';
 import { formatCount, formatNumber, translate, type Locale, type MessageKey } from '@/i18n';
 import { getCurrentLocale } from '@/stores/settings';
 
@@ -9,20 +9,20 @@ export interface JobProgressInfo {
   determinate: boolean;
 }
 
-function asNonNegativeInt(value: unknown): number {
+function asNonNegativeInt(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return 0;
   return Math.floor(value);
 }
 
-export function getJobLabelKey(task: string, notes?: JobNotes | null): MessageKey {
+export function getJobLabelKey(task: string, force?: boolean): MessageKey {
   switch (task) {
-    case 'library_scan':
+    case 'libraryScan':
       return 'job.libraryScan';
-    case 'reapply_path_rules':
+    case 'reapplyPathRules':
       return 'job.reapplyRules';
-    case 'regen_thumbs':
-      return notes?.force ? 'job.regenAllThumbs' : 'job.regenThumbs';
-    case 'page_thumbs':
+    case 'regenThumbs':
+      return force ? 'job.regenAllThumbs' : 'job.regenThumbs';
+    case 'pageThumbs':
       return 'job.pageThumbs';
     default:
       return 'job.libraryScan';
@@ -44,16 +44,13 @@ export function getJobPhaseKey(phase?: string): MessageKey | null {
   }
 }
 
-export function getJobProgress(job: Pick<JobStatus, 'task' | 'notes'>): JobProgressInfo {
-  const notes = job.notes;
-  if (!notes) {
-    return { processed: 0, total: 0, percent: null, determinate: false };
-  }
-  const total = asNonNegativeInt(notes.total);
-  const failed = asNonNegativeInt(notes.failed);
-  const errors = asNonNegativeInt(notes.errors);
-  const rawProcessed = asNonNegativeInt(notes.processed);
-  const progressed = job.task === 'regen_thumbs' ? rawProcessed + failed : rawProcessed + errors;
+export function getJobProgress(job: Pick<JobStatus, 'task' | 'progress'>): JobProgressInfo {
+  const progress = job.progress;
+  const total = asNonNegativeInt(progress?.total);
+  const failed = asNonNegativeInt(progress?.failed);
+  const errors = asNonNegativeInt(progress?.errors);
+  const rawProcessed = asNonNegativeInt(progress?.processed);
+  const progressed = job.task === 'regenThumbs' ? rawProcessed + failed : rawProcessed + errors;
 
   if (total <= 0) {
     return { processed: rawProcessed, total: 0, percent: null, determinate: false };
@@ -70,17 +67,17 @@ export function getJobProgress(job: Pick<JobStatus, 'task' | 'notes'>): JobProgr
 
 export function formatJobSummary(
   task: string,
-  notes?: JobNotes | null,
+  progress?: JobProgress | null,
   locale: Locale = getCurrentLocale()
 ): string {
-  if (!notes) return '';
+  if (!progress) return '';
   const parts: string[] = [];
 
-  if (task === 'library_scan') {
-    const processed = asNonNegativeInt(notes.processed);
-    const skipped = asNonNegativeInt(notes.skipped);
-    const missing = asNonNegativeInt(notes.missing);
-    const errors = asNonNegativeInt(notes.errors);
+  if (task === 'libraryScan') {
+    const processed = asNonNegativeInt(progress.processed);
+    const skipped = asNonNegativeInt(progress.skipped);
+    const missing = asNonNegativeInt(progress.missing);
+    const errors = asNonNegativeInt(progress.errors);
     if (processed > 0) {
       parts.push(translate(locale, 'job.summaryProcessed', { count: formatCount('item', processed, locale) }));
     }
@@ -99,15 +96,15 @@ export function formatJobSummary(
     return parts.join(' / ');
   }
 
-  if (task === 'reapply_path_rules') {
-    const updated = asNonNegativeInt(notes.updated ?? notes.processed);
+  if (task === 'reapplyPathRules') {
+    const updated = asNonNegativeInt(progress.updated ?? progress.processed);
     return translate(locale, 'job.summaryUpdated', { count: formatCount('item', updated, locale) });
   }
 
-  if (task === 'regen_thumbs') {
-    const processed = asNonNegativeInt(notes.processed);
-    const total = asNonNegativeInt(notes.total);
-    const failed = asNonNegativeInt(notes.failed);
+  if (task === 'regenThumbs') {
+    const processed = asNonNegativeInt(progress.processed);
+    const total = asNonNegativeInt(progress.total);
+    const failed = asNonNegativeInt(progress.failed);
     if (total === 0 && processed === 0 && failed === 0) {
       return translate(locale, 'job.summaryNoChanges');
     }

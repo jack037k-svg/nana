@@ -51,7 +51,7 @@ export function SearchToolbar({ state, onChange, totalCount, hideFavoriteFilter 
     enabled: focused,
     token: activeToken.token,
     isTyping: activeToken.isTyping,
-    recentArchives: recentArchivesRes?.data,
+    recentArchives: recentArchivesRes?.items,
   });
 
   const closeSearchPanel = (commitHistory: boolean) => {

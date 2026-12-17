@@ -184,7 +184,7 @@ export function DisplayPreviewSection() {
   ];
 
   const { data, isLoading } = useDisplayPreviewArchives();
-  const previewArchives = useMemo(() => pickPreviewArchives(data?.data ?? []), [data]);
+  const previewArchives = useMemo(() => pickPreviewArchives(data?.items ?? []), [data]);
   const shelfArchives = previewArchives.slice(0, 8);
   const shelfWidthClass = SHELF_THUMB_WIDTH_CLASS_BY_DEVICE[settings.shelfThumbSize][tab];
 

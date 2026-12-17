@@ -77,9 +77,9 @@ export function MaintenanceActionsCard({
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <span>{t('settings.genMissingThumbs')}</span>
-              {status && status.missing_covers_count > 0 && (
+              {status && status.missingCoversCount > 0 && (
                 <span className="rounded-full bg-[var(--accent)]/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--accent)]">
-                  {formatNumber(status.missing_covers_count)}
+                  {formatNumber(status.missingCoversCount)}
                 </span>
               )}
             </div>
@@ -130,29 +130,29 @@ export function MaintenanceActionsCard({
           <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
             <button
               type="button"
-              disabled={clearingCache || (status !== undefined && status.page_cache_count === 0)}
-              onClick={() => onClearCache('page_thumbs')}
+              disabled={clearingCache || (status !== undefined && status.pageCacheCount === 0)}
+              onClick={() => onClearCache('pageThumbs')}
               className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-3.5 py-2 text-xs font-semibold transition hover:bg-[var(--surface-3)] disabled:opacity-50"
             >
               <Eraser className="h-3.5 w-3.5" />
               {t('settings.clearPageCacheButton')}
-              {status && status.page_cache_bytes > 0 && (
+              {status && status.pageCacheBytes > 0 && (
                 <span className="text-[11px] text-[var(--fg-muted)]">
-                  ({formatBytes(status.page_cache_bytes)})
+                  ({formatBytes(status.pageCacheBytes)})
                 </span>
               )}
             </button>
             <button
               type="button"
-              disabled={clearingCache || (status !== undefined && status.orphan_thumbs_count === 0)}
-              onClick={() => onClearCache('orphan_thumbs')}
+              disabled={clearingCache || (status !== undefined && status.orphanThumbsCount === 0)}
+              onClick={() => onClearCache('orphanThumbs')}
               className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-3.5 py-2 text-xs font-semibold transition hover:bg-[var(--surface-3)] disabled:opacity-50"
             >
               <Trash2 className="h-3.5 w-3.5" />
               {t('settings.pruneOrphansButton')}
-              {status && status.orphan_thumbs_count > 0 && (
+              {status && status.orphanThumbsCount > 0 && (
                 <span className="text-[11px] text-[var(--fg-muted)]">
-                  ({formatNumber(status.orphan_thumbs_count)})
+                  ({formatNumber(status.orphanThumbsCount)})
                 </span>
               )}
             </button>
@@ -172,8 +172,8 @@ export function MaintenanceActionsCard({
           >
             <Database className="h-3.5 w-3.5" />
             {t('settings.sqliteBackup')}
-            {status && status.db_bytes > 0 && (
-              <span className="text-[11px] text-[var(--fg-muted)]">({formatBytes(status.db_bytes)})</span>
+            {status && status.dbBytes > 0 && (
+              <span className="text-[11px] text-[var(--fg-muted)]">({formatBytes(status.dbBytes)})</span>
             )}
           </a>
         </div>

@@ -210,7 +210,7 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
                     key={`${item.stat.namespace ?? ''}:${item.stat.text}`}
                     item={item}
                     works={works}
-                    totalCount={entry ? entry.total : item.stat.weight}
+                    totalCount={entry ? entry.total : item.stat.count}
                     loading={loadingTagQueries.has(item.tagQuery)}
                     onOpenTag={() => openTagSearch(item.stat)}
                     onOpenWork={(arc) => openWorkFromRow(item.stat, works, arc)}

@@ -91,7 +91,7 @@ func decodeJobNotes(notesRaw string) map[string]any {
 	return nil
 }
 
-// GetJob returns a job's status in the format expected by GET /api/jobs/{jobid}.
+// GetJob returns a job's status by ID.
 func (s *Store) GetJob(ctx context.Context, jobID int64) (model.JobStatus, error) {
 	var st model.JobStatus
 	var notesRaw string
@@ -106,6 +106,16 @@ func (s *Store) GetJob(ctx context.Context, jobID int64) (model.JobStatus, error
 	}
 	st.Notes = decodeJobNotes(notesRaw)
 	return st, nil
+}
+
+// CountJobs returns the total number of retained jobs.
+func (s *Store) CountJobs(ctx context.Context) (int, error) {
+	var n int
+	err := s.reader.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs`).Scan(&n)
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // ListJobs returns recent jobs ordered newest first.

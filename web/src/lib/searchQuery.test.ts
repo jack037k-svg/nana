@@ -65,9 +65,9 @@ describe('searchQuery utilities', () => {
   });
 
   it('extracts applied canonical tag keys regardless of negation, quotes, or $', () => {
-    const keys = getAppliedTagKeys('language:japanese$, -"full color"$, artist:桜井ハル$');
+    const keys = getAppliedTagKeys('language:japanese$, -"full color"$, artist:テスト作家$');
     expect(keys.has('language:japanese')).toBe(true);
     expect(keys.has(':full color')).toBe(true);
-    expect(keys.has('artist:桜井ハル')).toBe(true);
+    expect(keys.has('artist:テスト作家')).toBe(true);
   });
 });

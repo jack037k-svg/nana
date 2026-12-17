@@ -6,7 +6,6 @@ interface ArchiveThumbnailProps {
   id: string;
   title: string;
   page?: number;
-  bust?: number;
   priority?: boolean;
   className?: string;
 }
@@ -15,11 +14,10 @@ export const ArchiveThumbnail = memo(function ArchiveThumbnail({
   id,
   title,
   page,
-  bust,
   priority = false,
   className = '',
 }: ArchiveThumbnailProps) {
-  const src = api.thumbnailUrl(id, { page, bust });
+  const src = api.thumbnailUrl(id, { page });
   const imgRef = useRef<HTMLImageElement>(null);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);

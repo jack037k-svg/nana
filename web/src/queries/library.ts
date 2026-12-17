@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client';
-import { useI18n, type MessageKey } from '@/i18n';
+import { useI18n } from '@/i18n';
 import { useJobActions, useJobsState } from '@/stores/jobs';
 import { queryKeys } from './keys';
 
@@ -76,22 +76,14 @@ export function useRescanLibrary() {
   const { t, translateError } = useI18n();
   const [submitting, setSubmitting] = useState(false);
 
-  const rescanning = submitting || isTaskRunning('library_scan');
+  const rescanning = submitting || isTaskRunning('libraryScan');
 
-  const rescan = useCallback(
-    async (fallbackMessageKey: MessageKey = 'library.rescanned') => {
+  const rescan = useCallback(async () => {
       if (rescanning) return;
       setSubmitting(true);
       try {
         const res = await api.scanLibrary();
-        if (res.job) {
-          trackJob(res.job, 'library_scan', undefined, {
-            alreadyRunning: Boolean(res.already_running),
-          });
-        } else {
-          await queryClient.invalidateQueries();
-          notify(t(fallbackMessageKey), 'success');
-        }
+        trackJob(res.id, 'libraryScan');
       } catch (err) {
         notify(translateError(err, 'library.rescanFailed'), 'error');
       } finally {

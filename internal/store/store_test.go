@@ -46,7 +46,7 @@ func TestArchiveLifecycleAndTagProtection(t *testing.T) {
 		PageCount:   20,
 		AddedAt:     1700000000,
 		AutoTags: []model.Tag{
-			{Raw: "artist:桜井ハル", Namespace: "artist", Text: "桜井ハル"},
+			{Raw: "artist:テスト作家", Namespace: "artist", Text: "テスト作家"},
 			{Raw: "fantasy", Namespace: "", Text: "fantasy"},
 		},
 	}})
@@ -56,7 +56,7 @@ func TestArchiveLifecycleAndTagProtection(t *testing.T) {
 	pubID := ids[0]
 
 	// User removes auto tag "fantasy" and adds manual tag "mystery".
-	newTags := "artist:桜井ハル, mystery, date_added:1700000000"
+	newTags := "artist:テスト作家, mystery, date_added:1700000000"
 	if err := st.UpdateArchiveMetadata(ctx, pubID, nil, &newTags, nil); err != nil {
 		t.Fatalf("UpdateArchiveMetadata: %v", err)
 	}
@@ -79,8 +79,8 @@ func TestArchiveLifecycleAndTagProtection(t *testing.T) {
 		PageCount:   20,
 		AddedAt:     1700000500,
 		AutoTags: []model.Tag{
-			{Raw: "artist:桜井ハル", Namespace: "artist", Text: "桜井ハル"},
-			{Raw: "fantasy", Namespace: "", Text: "fantasy"},       // suppressed -> must NOT reappear
+			{Raw: "artist:テスト作家", Namespace: "artist", Text: "テスト作家"},
+			{Raw: "fantasy", Namespace: "", Text: "fantasy"},          // suppressed -> must NOT reappear
 			{Raw: "folder:moved", Namespace: "folder", Text: "moved"}, // new auto tag -> should appear
 		},
 	}})
@@ -109,7 +109,7 @@ func TestArchiveLifecycleAndTagProtection(t *testing.T) {
 	if has("fantasy") {
 		t.Fatalf("suppressed auto tag 'fantasy' unexpectedly reappeared: %v", arc.Tags)
 	}
-	if !has("mystery") || !has("folder:moved") || !has("artist:桜井ハル") {
+	if !has("mystery") || !has("folder:moved") || !has("artist:テスト作家") {
 		t.Fatalf("unexpected tags after move: %v", arc.Tags)
 	}
 }
@@ -193,17 +193,17 @@ func TestSearchNaturalSortCJKAndFilters(t *testing.T) {
 		{
 			RelPath: "vol1.cbz", Fingerprint: []byte("0000000000000001"), Title: "星降る街の図書館 第1巻",
 			Extension: "cbz", PageCount: 10, AddedAt: 1700000001,
-			AutoTags: model.ParseTags("artist:桜井ハル, language:japanese, fantasy, 日常"),
+			AutoTags: model.ParseTags("artist:テスト作家, language:japanese, fantasy, 日常"),
 		},
 		{
 			RelPath: "vol10.cbz", Fingerprint: []byte("0000000000000010"), Title: "星降る街の図書館 第10巻",
 			Extension: "cbz", PageCount: 10, AddedAt: 1700000010,
-			AutoTags: model.ParseTags("artist:桜井ハル, language:japanese, fantasy, sci-fi"),
+			AutoTags: model.ParseTags("artist:テスト作家, language:japanese, fantasy, sci-fi"),
 		},
 		{
 			RelPath: "vol2.cbz", Fingerprint: []byte("0000000000000002"), Title: "星降る街の図書館 第2巻",
 			Extension: "cbz", PageCount: 7, AddedAt: 1700000002,
-			AutoTags: model.ParseTags("artist:桜井ハル, language:japanese, SF"),
+			AutoTags: model.ParseTags("artist:テスト作家, language:japanese, SF"),
 		},
 		{
 			RelPath: "poems.cbz", Fingerprint: []byte("0000000000000003"), Title: "詩",
@@ -244,7 +244,7 @@ func TestSearchNaturalSortCJKAndFilters(t *testing.T) {
 	}
 
 	// 3. Exact tag + negation.
-	resNeg, err := st.Search(ctx, SearchParams{Filter: "artist:桜井ハル$, -sci-fi$"})
+	resNeg, err := st.Search(ctx, SearchParams{Filter: "artist:テスト作家$, -sci-fi$"})
 	if err != nil || len(resNeg.Data) != 2 {
 		t.Fatalf("exact + negation failed: err=%v len=%d", err, len(resNeg.Data))
 	}

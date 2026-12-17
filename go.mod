@@ -3,6 +3,7 @@ module nana
 go 1.27
 
 require (
+	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/kolesa-team/go-webp/v2 v2.1.0
 	github.com/ncruces/go-sqlite3 v0.39.0

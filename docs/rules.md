@@ -19,7 +19,7 @@ This document is the complete specification for `rules.json`, which `nana` uses 
 - **When Changes Take Effect**:
   - Applying changes to `rules.json` requires **restarting the server** (there is no hot reload).
   - After restart, newly added or modified archives automatically use the updated rules.
-  - To bulk-apply updated rules to existing archives, run **Settings → Reapply Path Rules** in the Web UI or call `POST /api/library/reapply-rules`.
+  - To bulk-apply updated rules to existing archives, run **Settings → Reapply Path Rules** in the Web UI or call `POST /api/v1/library/reapply-rules`.
 
 ---
 
@@ -521,14 +521,16 @@ Combines `comics/<artist>/...` (folder = artist) and `artbooks/[artist] ...` (fi
    - Or call the API directly:
      ```bash
      # Preview only (does not modify DB)
-     curl -X POST "http://localhost:8080/api/archives/<ARCHIVE_ID>/extract-metadata"
+     curl -X POST "http://localhost:8080/api/v1/archives/<ARCHIVE_ID>/extract-metadata" \
+       -H "Content-Type: application/json" -d '{"apply": false}'
 
      # Apply immediately to one archive (updates auto title and auto tags)
-     curl -X POST "http://localhost:8080/api/archives/<ARCHIVE_ID>/extract-metadata?apply=true"
+     curl -X POST "http://localhost:8080/api/v1/archives/<ARCHIVE_ID>/extract-metadata" \
+       -H "Content-Type: application/json" -d '{"apply": true}'
      ```
 4. **Bulk-Apply to the Entire Library**:
    - Run **Settings → Reapply Path Rules** in the Web UI, or:
      ```bash
-     curl -X POST "http://localhost:8080/api/library/reapply-rules"
+     curl -X POST "http://localhost:8080/api/v1/library/reapply-rules"
      ```
-   - Track the returned `job` ID via `GET /api/jobs/<JOB_ID>`.
+   - Track the returned job via `GET /api/v1/jobs/<JOB_ID>` (the response carries the job `id`).

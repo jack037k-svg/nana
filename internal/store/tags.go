@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -12,7 +13,7 @@ import (
 
 const sqlInChunkSize = 500
 
-// TagStats returns tag frequencies for GET /api/database/stats.
+// TagStats returns tag frequencies for GET /api/v1/tags.
 // Results are cached in memory and only invalidated on archive/tag structural changes
 // (not on reading progress, TOC, or job updates). Concurrent misses are coalesced via singleflight.
 func (s *Store) TagStats(ctx context.Context, minWeight int) ([]model.TagStat, error) {
@@ -422,6 +423,205 @@ func int64InClause(ids []int64) (string, []any) {
 		args[i] = id
 	}
 	return b.String(), args
+}
+
+// ArchiveTagDelta describes tag additions/removals for one archive in a batch update.
+type ArchiveTagDelta struct {
+	PublicID string
+	Add      []model.Tag
+	Remove   []model.Tag
+}
+
+// BatchUpdateArchiveTags applies per-archive tag additions/removals atomically.
+// Add semantics: absent -> manual insert, suppressed -> manual, manual/auto -> unchanged.
+// Remove semantics: manual -> delete, auto -> suppressed, suppressed/absent -> unchanged.
+// These mirror replaceUserTagsTx so single and batch updates behave identically.
+func (s *Store) BatchUpdateArchiveTags(ctx context.Context, updates []ArchiveTagDelta) (int, error) {
+	if len(updates) == 0 {
+		return 0, fmt.Errorf("%w: at least one update is required", ErrInvalidInput)
+	}
+	seenIDs := make(map[string]struct{}, len(updates))
+	for _, u := range updates {
+		if strings.TrimSpace(u.PublicID) == "" {
+			return 0, fmt.Errorf("%w: archive id is required", ErrInvalidInput)
+		}
+		if _, dup := seenIDs[u.PublicID]; dup {
+			return 0, fmt.Errorf("%w: duplicate archive id %q", ErrInvalidInput, u.PublicID)
+		}
+		seenIDs[u.PublicID] = struct{}{}
+		if err := validateTagDelta(u); err != nil {
+			return 0, err
+		}
+	}
+
+	err := s.withTagWriteTx(ctx, func(tx *sql.Tx) error {
+		idsByPublic := make(map[string]int64, len(updates))
+		for _, u := range updates {
+			var internalID int64
+			err := tx.QueryRowContext(ctx, `SELECT id FROM archives WHERE public_id = ? AND missing_since = 0`, u.PublicID).Scan(&internalID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			if err != nil {
+				return err
+			}
+			idsByPublic[u.PublicID] = internalID
+		}
+
+		tagCache := make(map[string]int64, 128)
+		for _, u := range updates {
+			internalID := idsByPublic[u.PublicID]
+			changed, err := applyTagDeltaTx(ctx, tx, internalID, u, tagCache)
+			if err != nil {
+				return err
+			}
+			if changed {
+				if err := syncArchiveFTSTx(ctx, tx, internalID); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(updates), nil
+}
+
+func validateTagDelta(u ArchiveTagDelta) error {
+	if len(u.Add) == 0 && len(u.Remove) == 0 {
+		return fmt.Errorf("%w: at least one of add or remove is required for archive %q", ErrInvalidInput, u.PublicID)
+	}
+	keys := make(map[string]string, len(u.Add)+len(u.Remove))
+	for _, t := range u.Add {
+		key, err := validateBatchTag(t)
+		if err != nil {
+			return err
+		}
+		keys[key] = "add"
+	}
+	for _, t := range u.Remove {
+		key, err := validateBatchTag(t)
+		if err != nil {
+			return err
+		}
+		if prev, ok := keys[key]; ok && prev == "add" {
+			return fmt.Errorf("%w: tag %q is in both add and remove for archive %q", ErrInvalidInput, model.FormatTag(t.Namespace, t.Text), u.PublicID)
+		}
+		keys[key] = "remove"
+	}
+	return nil
+}
+
+func validateBatchTag(t model.Tag) (string, error) {
+	if strings.TrimSpace(t.Text) == "" {
+		return "", fmt.Errorf("%w: tag text is required", ErrInvalidInput)
+	}
+	if strings.EqualFold(strings.TrimSpace(t.Namespace), "date_added") {
+		return "", fmt.Errorf("%w: tag namespace %q is reserved", ErrInvalidInput, "date_added")
+	}
+	return model.TagKey(t.Namespace, t.Text), nil
+}
+
+func applyTagDeltaTx(ctx context.Context, tx *sql.Tx, archiveID int64, u ArchiveTagDelta, tagCache map[string]int64) (bool, error) {
+	changed := false
+
+	for _, t := range dedupeTags(u.Remove) {
+		tagID, found, err := findTagIDTx(ctx, tx, t)
+		if err != nil {
+			return false, err
+		}
+		if !found {
+			continue
+		}
+		src, exists, err := archiveTagSourceTx(ctx, tx, archiveID, tagID)
+		if err != nil {
+			return false, err
+		}
+		if !exists {
+			continue
+		}
+		switch src {
+		case "manual":
+			if _, err := tx.ExecContext(ctx, `DELETE FROM archive_tags WHERE archive_id = ? AND tag_id = ?`, archiveID, tagID); err != nil {
+				return false, err
+			}
+			changed = true
+		case "auto":
+			if _, err := tx.ExecContext(ctx, `UPDATE archive_tags SET source = 'suppressed' WHERE archive_id = ? AND tag_id = ?`, archiveID, tagID); err != nil {
+				return false, err
+			}
+			changed = true
+		}
+	}
+
+	for _, t := range dedupeTags(u.Add) {
+		tagID, err := ensureTagIDTx(ctx, tx, t, tagCache)
+		if err != nil {
+			return false, err
+		}
+		src, exists, err := archiveTagSourceTx(ctx, tx, archiveID, tagID)
+		if err != nil {
+			return false, err
+		}
+		switch {
+		case !exists:
+			if _, err := tx.ExecContext(ctx, `INSERT INTO archive_tags (archive_id, tag_id, source) VALUES (?, ?, 'manual')`, archiveID, tagID); err != nil {
+				return false, err
+			}
+			changed = true
+		case src == "suppressed":
+			if _, err := tx.ExecContext(ctx, `UPDATE archive_tags SET source = 'manual' WHERE archive_id = ? AND tag_id = ?`, archiveID, tagID); err != nil {
+				return false, err
+			}
+			changed = true
+		}
+	}
+	return changed, nil
+}
+
+func dedupeTags(tags []model.Tag) []model.Tag {
+	if len(tags) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(tags))
+	out := make([]model.Tag, 0, len(tags))
+	for _, t := range tags {
+		k := model.TagKey(t.Namespace, t.Text)
+		if _, ok := seen[k]; ok {
+			continue
+		}
+		seen[k] = struct{}{}
+		out = append(out, t)
+	}
+	return out
+}
+
+func findTagIDTx(ctx context.Context, tx *sql.Tx, tag model.Tag) (int64, bool, error) {
+	ns := strings.ToLower(strings.TrimSpace(tag.Namespace))
+	nameLower := strings.ToLower(strings.TrimSpace(tag.Text))
+	var id int64
+	err := tx.QueryRowContext(ctx, `SELECT id FROM tags WHERE namespace = ? AND name_lower = ?`, ns, nameLower).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return id, true, nil
+}
+
+func archiveTagSourceTx(ctx context.Context, tx *sql.Tx, archiveID, tagID int64) (string, bool, error) {
+	var src string
+	err := tx.QueryRowContext(ctx, `SELECT source FROM archive_tags WHERE archive_id = ? AND tag_id = ?`, archiveID, tagID).Scan(&src)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return src, true, nil
 }
 
 func stringInClause(vals []string) (string, []any) {

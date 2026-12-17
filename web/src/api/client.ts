@@ -1,13 +1,15 @@
 import { t } from '@/i18n';
+import createClient from 'openapi-fetch';
+import type { operations, paths } from './generated/openapi';
 import type {
   Archive,
   CacheClearResult,
   CacheClearTarget,
   FilesResponse,
+  JobStatus,
   JobsListResponse,
-  MetadataExtractResponse,
+  MetadataExtractPreview,
   MissingArchivesResponse,
-  OperationResponse,
   RandomResponse,
   SearchResponse,
   ServerInfo,
@@ -18,45 +20,30 @@ import type {
 
 export class ApiError extends Error {
   status: number;
+  code?: string;
   payload: unknown;
   constructor(status: number, message: string, payload?: unknown) {
     super(message);
     this.status = status;
     this.payload = payload;
+    if (payload && typeof payload === 'object' && 'code' in payload) {
+      const code = (payload as { code: unknown }).code;
+      if (typeof code === 'string') this.code = code;
+    }
   }
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      Accept: 'application/json',
-      ...(init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
-      ...init?.headers,
-    },
-  });
+const http = createClient<paths>({ baseUrl: '/api/v1' });
 
-  const text = await res.text();
-  let json: unknown = undefined;
-  if (text) {
-    try {
-      json = JSON.parse(text);
-    } catch {
-      json = text;
-    }
+// Unwrap an openapi-fetch result: data on success (undefined for 204),
+// ApiError carrying the RFC 9457 problem (detail + code) on failure.
+async function call<T>(result: Promise<{ data?: unknown; error?: unknown; response: Response }>): Promise<T> {
+  const { data, error, response } = await result;
+  if (!response.ok) {
+    const payload = error as { detail?: string } | undefined;
+    throw new ApiError(response.status, payload?.detail ?? t('api.errorStatus', { status: response.status }), payload);
   }
-
-  if (!res.ok) {
-    const errMsg =
-      typeof json === 'object' && json !== null && 'error' in json && typeof (json as { error: unknown }).error === 'string'
-        ? (json as { error: string }).error
-        : t('api.errorStatus', { status: res.status });
-    throw new ApiError(res.status, errMsg, json);
-  }
-  if (json === undefined) {
-    throw new ApiError(res.status, t('api.errorStatus', { status: res.status }));
-  }
-  return json as T;
+  return data as T;
 }
 
 export interface SearchParams {
@@ -82,23 +69,55 @@ function buildQuery(params: Record<string, string | number | boolean | undefined
   return s ? `?${s}` : '';
 }
 
+type ArchiveSort = NonNullable<NonNullable<operations['listArchives']['parameters']['query']>['sort']>;
+
+// Internal UI sort names -> public v1 sort enum values.
+function mapSort(sortby?: string): ArchiveSort {
+  switch (sortby) {
+    case 'lastread':
+    case 'last_read':
+      return 'lastRead';
+    case 'date_added':
+    case 'added_at':
+      return 'dateAdded';
+    case 'favorited':
+    case 'favorited_at':
+      return 'favoritedAt';
+    case 'pages':
+    case 'pagecount':
+      return 'pageCount';
+    case 'size':
+      return 'size';
+    case 'artist':
+      return 'artist';
+    default:
+      return 'title';
+  }
+}
+
+const V1 = '/api/v1';
+
 export const api = {
-  getInfo: () => request<ServerInfo>('/api/info'),
+  getInfo: () => call<ServerInfo>(http.GET('/server-info')),
 
   search: (params: SearchParams) =>
-    request<SearchResponse>(
-      `/api/search${buildQuery({
-        category: params.category,
-        filter: params.filter,
-        start: params.start ?? 0,
-        length: params.length,
-        sortby: params.sortby ?? 'title',
-        order: params.order ?? 'asc',
-        newonly: params.newonly ? 'true' : undefined,
-        favoriteonly: params.favoriteonly ? 'true' : undefined,
-        untaggedonly: params.untaggedonly ? 'true' : undefined,
-        hidecompleted: params.hidecompleted ? 'true' : undefined,
-      })}`
+    call<SearchResponse>(
+      http.GET('/archives', {
+        params: {
+          query: {
+            category: params.category,
+            filter: params.filter,
+            offset: params.start ?? 0,
+            limit: params.length ?? 0,
+            sort: mapSort(params.sortby),
+            order: params.order ?? 'asc',
+            newOnly: params.newonly || undefined,
+            favoriteOnly: params.favoriteonly || undefined,
+            untaggedOnly: params.untaggedonly || undefined,
+            hideCompleted: params.hidecompleted || undefined,
+          },
+        },
+      })
     ),
 
   searchRandom: (params: {
@@ -110,71 +129,73 @@ export const api = {
     untaggedonly?: boolean;
     hidecompleted?: boolean;
   }) =>
-    request<RandomResponse>(
-      `/api/search/random${buildQuery({
-        category: params.category,
-        filter: params.filter,
-        count: params.count ?? 10,
-        newonly: params.newonly ? 'true' : undefined,
-        favoriteonly: params.favoriteonly ? 'true' : undefined,
-        untaggedonly: params.untaggedonly ? 'true' : undefined,
-        hidecompleted: params.hidecompleted ? 'true' : undefined,
-      })}`
+    call<RandomResponse>(
+      http.GET('/archives/random', {
+        params: {
+          query: {
+            category: params.category,
+            filter: params.filter,
+            count: params.count ?? 10,
+            newOnly: params.newonly || undefined,
+            favoriteOnly: params.favoriteonly || undefined,
+            untaggedOnly: params.untaggedonly || undefined,
+            hideCompleted: params.hidecompleted || undefined,
+          },
+        },
+      })
     ),
 
   // Archives
-  getArchive: (id: string) => request<Archive>(`/api/archives/${encodeURIComponent(id)}`),
+  getArchive: (id: string) => call<Archive>(http.GET('/archives/{id}', { params: { path: { id } } })),
 
   updateArchive: (id: string, body: { title?: string; tags?: string; summary?: string }) =>
-    request<OperationResponse>(`/api/archives/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: JSON.stringify(body),
-    }),
+    call<Archive>(
+      http.PATCH('/archives/{id}', {
+        params: { path: { id } },
+        body: {
+          ...(body.title !== undefined ? { title: body.title } : {}),
+          ...(body.tags !== undefined
+            ? { tags: body.tags === '' ? [] : body.tags.split(',').map((s) => s.trim()).filter(Boolean) }
+            : {}),
+          ...(body.summary !== undefined ? { summary: body.summary } : {}),
+        },
+      })
+    ),
 
-  deleteArchive: (id: string) =>
-    request<OperationResponse>(`/api/archives/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  deleteArchive: (id: string) => call<void>(http.DELETE('/archives/{id}', { params: { path: { id } } })),
 
   getArchiveFiles: (id: string, force = false) =>
-    request<FilesResponse>(`/api/archives/${encodeURIComponent(id)}/files${force ? '?force=true' : ''}`),
-
-  queuePageThumbnails: (id: string, force = false) =>
-    request<OperationResponse>(`/api/archives/${encodeURIComponent(id)}/files/thumbnails${force ? '?force=true' : ''}`, {
-      method: 'POST',
-    }),
+    call<FilesResponse>(
+      http.GET('/archives/{id}/pages', { params: { path: { id }, query: { force: force || undefined } } })
+    ),
 
   updateThumbnailPage: (id: string, page: number) =>
-    request<OperationResponse>(`/api/archives/${encodeURIComponent(id)}/thumbnail`, {
-      method: 'PUT',
-      body: JSON.stringify({ page }),
-    }),
+    call<{ archiveId: string; page: number }>(
+      http.PUT('/archives/{id}/thumbnail', { params: { path: { id } }, body: { page } })
+    ),
 
   updateProgress: (id: string, page: number) =>
-    request<OperationResponse>(`/api/archives/${encodeURIComponent(id)}/progress/${page}`, { method: 'PUT' }),
+    call<Archive>(http.PATCH('/archives/{id}', { params: { path: { id } }, body: { progress: page } })),
 
   setIsNew: (id: string, isNew: boolean) =>
-    request<OperationResponse>(`/api/archives/${encodeURIComponent(id)}/isnew`, {
-      method: isNew ? 'PUT' : 'DELETE',
-    }),
+    call<Archive>(http.PATCH('/archives/{id}', { params: { path: { id } }, body: { isNew } })),
 
   setArchiveFavorite: (id: string, favorite: boolean) =>
-    request<OperationResponse>(`/api/archives/${encodeURIComponent(id)}/favorite`, {
-      method: favorite ? 'PUT' : 'DELETE',
-    }),
+    call<Archive>(http.PATCH('/archives/{id}', { params: { path: { id } }, body: { isFavorite: favorite } })),
 
-  thumbnailUrl: (id: string, opts?: { page?: number; noFallback?: boolean; bust?: number }) =>
-    `/api/archives/${encodeURIComponent(id)}/thumbnail${buildQuery({
+  thumbnailUrl: (id: string, opts?: { page?: number; noFallback?: boolean }) =>
+    `${V1}/archives/${encodeURIComponent(id)}/thumbnail${buildQuery({
       page: opts?.page,
-      no_fallback: opts?.noFallback ? 'true' : undefined,
-      v: opts?.bust,
+      noFallback: opts?.noFallback ? 'true' : undefined,
     })}`,
 
-  downloadUrl: (id: string) => `/api/archives/${encodeURIComponent(id)}/download`,
+  downloadUrl: (id: string) => `${V1}/archives/${encodeURIComponent(id)}/download`,
 
   uploadArchive: (
     file: File,
     opts: { title?: string; tags?: string; summary?: string },
     onProgress?: (percent: number) => void
-  ): Promise<OperationResponse> =>
+  ): Promise<Archive> =>
     new Promise((resolve, reject) => {
       const form = new FormData();
       form.append('file', file);
@@ -183,7 +204,7 @@ export const api = {
       if (opts.summary) form.append('summary', opts.summary);
 
       const xhr = new XMLHttpRequest();
-      xhr.open('PUT', '/api/archives/upload');
+      xhr.open('POST', `${V1}/archives`);
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable && onProgress) {
           onProgress(Math.round((e.loaded / e.total) * 100));
@@ -191,11 +212,11 @@ export const api = {
       };
       xhr.onload = () => {
         try {
-          const parsed = JSON.parse(xhr.responseText || '{}') as OperationResponse;
+          const parsed = JSON.parse(xhr.responseText || '{}') as Archive & { detail?: string };
           if (xhr.status >= 200 && xhr.status < 300) {
             resolve(parsed);
           } else {
-            reject(new ApiError(xhr.status, parsed.error || t('upload.failedStatus', { status: xhr.status }), parsed));
+            reject(new ApiError(xhr.status, parsed.detail || t('upload.failedStatus', { status: xhr.status }), parsed));
           }
         } catch {
           reject(new ApiError(xhr.status, t('upload.failedStatus', { status: xhr.status })));
@@ -206,51 +227,42 @@ export const api = {
     }),
 
   // Tags
-  getTagStats: (minweight = 1) => request<TagStat[]>(`/api/database/stats?minweight=${minweight}`),
+  getTagStats: (minCount = 1) => call<TagStat[]>(http.GET('/tags', { params: { query: { minCount } } })),
 
   getTagPreviews: (tags: string[], limit = 12) =>
-    request<TagPreviewsResponse>('/api/tags/previews', {
-      method: 'POST',
-      body: JSON.stringify({ tags, limit }),
-    }),
+    call<TagPreviewsResponse>(http.POST('/tags/previews', { body: { tags, limit } })),
 
   // Library Operations & Metadata Rules
   extractArchiveMetadata: (id: string, apply = false) =>
-    request<MetadataExtractResponse>(
-      `/api/archives/${encodeURIComponent(id)}/extract-metadata${apply ? '?apply=true' : ''}`,
-      { method: 'POST' }
+    call<MetadataExtractPreview>(
+      http.POST('/archives/{id}/extract-metadata', { params: { path: { id } }, body: { apply } })
     ),
 
-  scanLibrary: () => request<OperationResponse>('/api/library/scan', { method: 'POST' }),
+  scanLibrary: () => call<JobStatus>(http.POST('/library/scan')),
 
-  reapplyPathRules: () => request<OperationResponse>('/api/library/reapply-rules', { method: 'POST' }),
+  reapplyPathRules: () => call<JobStatus>(http.POST('/library/reapply-rules')),
 
   regenThumbs: (force = false) =>
-    request<OperationResponse>(`/api/library/regen-thumbs${force ? '?force=1' : ''}`, { method: 'POST' }),
+    call<JobStatus>(http.POST('/library/regen-thumbs', { params: { query: { force: force || undefined } } })),
 
-  listJobs: (limit = 20) => request<JobsListResponse>(`/api/jobs?limit=${limit}`),
+  listJobs: (limit = 20, offset = 0) =>
+    call<JobsListResponse>(http.GET('/jobs', { params: { query: { limit, offset } } })),
 
   cancelJob: (jobId: number) =>
-    request<OperationResponse>(`/api/jobs/${jobId}/cancel`, { method: 'POST' }),
+    call<JobStatus>(http.POST('/jobs/{jobId}/cancel', { params: { path: { jobId } } })),
 
-  getSystemStatus: () => request<SystemStatus>('/api/system/status'),
+  getSystemStatus: () => call<SystemStatus>(http.GET('/system/status')),
 
   clearSystemCache: (target: CacheClearTarget) =>
-    request<CacheClearResult>('/api/system/cache/clear', {
-      method: 'POST',
-      body: JSON.stringify({ target }),
-    }),
+    call<CacheClearResult>(http.POST('/system/cache/clear', { body: { target } })),
 
-  getMissingArchives: () => request<MissingArchivesResponse>('/api/library/missing'),
+  getMissingArchives: () => call<MissingArchivesResponse>(http.GET('/missing-archives')),
 
   deleteMissingArchive: (id: string) =>
-    request<OperationResponse>(`/api/library/missing/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    call<void>(http.DELETE('/missing-archives/{id}', { params: { path: { id } } })),
 
   purgeMissingArchives: (opts: { all?: boolean; ids?: string[] }) =>
-    request<OperationResponse>('/api/library/missing/purge', {
-      method: 'POST',
-      body: JSON.stringify(opts),
-    }),
+    call<{ purged: number }>(http.POST('/missing-archives/purge', { body: opts })),
 
-  backupDownloadUrl: () => '/api/system/backup',
+  backupDownloadUrl: () => `${V1}/system/backup`,
 };

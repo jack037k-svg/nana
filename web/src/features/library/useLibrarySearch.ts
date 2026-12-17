@@ -91,9 +91,10 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites') {
           hidecompleted: filterState.hidecompleted,
         });
         return {
-          data: rand.data,
-          recordsFiltered: rand.data.length < RANDOM_PAGE_SIZE ? rand.data.length : -1,
-          recordsTotal: rand.recordsTotal,
+          items: rand.items,
+          total: rand.total,
+          offset: 0,
+          limit: rand.items.length,
         };
       }
       return api.search({
@@ -110,24 +111,24 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites') {
     },
     getNextPageParam: (lastPage, allPages) => {
       if (isRandomSort) {
-        if (lastPage.data.length < RANDOM_PAGE_SIZE) return undefined;
+        if (lastPage.items.length < RANDOM_PAGE_SIZE) return undefined;
         if (allPages.length > 1) {
           const priorIds = new Set<string>();
           for (let i = 0; i < allPages.length - 1; i++) {
-            for (const item of allPages[i].data) priorIds.add(item.id);
+            for (const item of allPages[i].items) priorIds.add(item.id);
           }
-          const addedNew = lastPage.data.some((item) => !priorIds.has(item.id));
+          const addedNew = lastPage.items.some((item) => !priorIds.has(item.id));
           if (!addedNew) return undefined;
         }
         return allPages.length;
       }
 
-      if (lastPage.data.length === 0) return undefined;
-      if (mode === 'history' && lastPage.data.some((a) => a.lastReadTime <= 0)) {
+      if (lastPage.items.length === 0) return undefined;
+      if (mode === 'history' && lastPage.items.some((a) => a.lastReadTime <= 0)) {
         return undefined;
       }
-      const loadedRaw = allPages.reduce((sum, p) => sum + p.data.length, 0);
-      if (loadedRaw >= lastPage.recordsFiltered) return undefined;
+      const loadedRaw = allPages.reduce((sum, p) => sum + p.items.length, 0);
+      if (loadedRaw >= lastPage.total) return undefined;
       return loadedRaw;
     },
     enabled: true,
@@ -136,7 +137,7 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites') {
 
   const firstPage = query.data?.pages[0];
   const rawLoadedCount = useMemo(
-    () => (query.data?.pages ?? []).reduce((sum, p) => sum + p.data.length, 0),
+    () => (query.data?.pages ?? []).reduce((sum, p) => sum + p.items.length, 0),
     [query.data]
   );
 
@@ -144,7 +145,7 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites') {
     () =>
       flattenUniqueById(
         query.data?.pages,
-        (page) => page.data,
+        (page) => page.items,
         mode === 'history' ? (item) => item.lastReadTime > 0 : undefined
       ),
     [query.data, mode]
@@ -158,9 +159,7 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites') {
     filterState.hidecompleted;
 
   const knownFilteredTotal =
-    !isRandomSort && mode !== 'history' && firstPage && firstPage.recordsFiltered >= 0
-      ? firstPage.recordsFiltered
-      : undefined;
+    !isRandomSort && mode !== 'history' && firstPage ? firstPage.total : undefined;
 
   const handleFilterChange = useCallback(
     (patch: Partial<LibraryFilterState>) => {
@@ -227,7 +226,7 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites') {
       untaggedonly: filterState.untaggedonly,
       hidecompleted: filterState.hidecompleted,
       nextStart: rawLoadedCount,
-      recordsFiltered: firstPage?.recordsFiltered ?? rawLoadedCount,
+      total: firstPage?.total ?? rawLoadedCount,
       historyOnly: mode === 'history',
     };
   };

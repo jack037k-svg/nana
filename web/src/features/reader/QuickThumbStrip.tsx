@@ -10,7 +10,6 @@ interface QuickThumbStripProps {
   pages: PageItem[];
   visiblePages: number[];
   currentPage: number;
-  thumbBust: number;
   rtl: boolean;
   onSelectPage: (page: number) => void;
   onScrubCommit: (page: number) => void;
@@ -23,7 +22,6 @@ export function QuickThumbStrip({
   pages,
   visiblePages,
   currentPage,
-  thumbBust,
   rtl,
   onSelectPage,
   onScrubCommit,
@@ -50,7 +48,6 @@ export function QuickThumbStrip({
     archiveId,
     totalPages,
     currentPage,
-    thumbBust,
     onSelectPage,
     onScrubCommit,
     onClose,
@@ -95,7 +92,7 @@ export function QuickThumbStrip({
           const active = previewPage != null ? p.index === previewPage : visiblePages.includes(p.index);
           const src = fallbackPages[p.index]
             ? p.url
-            : api.thumbnailUrl(archiveId, { page: p.index, bust: thumbBust || undefined });
+            : api.thumbnailUrl(archiveId, { page: p.index });
           return (
             <button
               key={p.index}

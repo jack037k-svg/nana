@@ -165,7 +165,7 @@ export function computeFrequentTags(params: {
     const seen = new Set(ranked.map((r) => r.key));
     const popular = [...tagStats]
       .filter((s) => s.text.trim() !== '' && !isIgnoredTagNamespace(s.namespace))
-      .sort((a, b) => b.weight - a.weight || compareStrings(a.text, b.text, locale));
+      .sort((a, b) => b.count - a.count || compareStrings(a.text, b.text, locale));
 
     for (const stat of popular) {
       if (ranked.length >= limit) break;

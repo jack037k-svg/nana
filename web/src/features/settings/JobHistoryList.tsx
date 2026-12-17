@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { CheckCircle2, ChevronDown, ChevronUp, LoaderCircle, Square, XCircle } from 'lucide-react';
-import type { JobFailureItem, JobStatus } from '@/api/types';
+import type { JobStatus } from '@/api/types';
 import { useI18n } from '@/i18n';
 import { formatTimestamp } from '@/lib/format';
 import { formatJobDuration, formatJobSummary, getJobLabelKey } from '@/lib/jobFormat';
@@ -40,23 +40,6 @@ function JobStateBadge({ state }: { state: JobStatus['state'] }) {
   }
 }
 
-function parseJobFailures(raw: unknown): JobFailureItem[] {
-  if (!Array.isArray(raw)) return [];
-  const out: JobFailureItem[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue;
-    const obj = item as Record<string, unknown>;
-    const path = typeof obj.path === 'string' ? obj.path : '';
-    const title = typeof obj.title === 'string' ? obj.title : '';
-    const error = typeof obj.error === 'string' ? obj.error : '';
-    const id = typeof obj.id === 'string' ? obj.id : '';
-    const page = typeof obj.page === 'number' && Number.isFinite(obj.page) && obj.page > 0 ? Math.floor(obj.page) : 1;
-    if (!path && !title && !error) continue;
-    out.push({ id, title, path, page, error });
-  }
-  return out;
-}
-
 export function JobHistoryList({ recentJobs }: { recentJobs: JobStatus[] }) {
   const { locale, t, formatNumber, translateError } = useI18n();
   const [showAll, setShowAll] = useState(false);
@@ -91,15 +74,15 @@ export function JobHistoryList({ recentJobs }: { recentJobs: JobStatus[] }) {
       ) : (
         <div className="divide-y divide-[var(--border)] rounded-2xl border border-[var(--border)] bg-[var(--bg)]/40">
           {visibleHistory.map((job) => {
-            const label = t(getJobLabelKey(job.task, job.notes));
-            const summary = formatJobSummary(job.task, job.notes, locale);
-            const duration = formatJobDuration(job.created_at, job.updated_at, locale);
+            const label = t(getJobLabelKey(job.task, job.force));
+            const summary = formatJobSummary(job.task, job.progress, locale);
+            const duration = formatJobDuration(job.createdAt, job.updatedAt, locale);
             const errMsg = job.error ? translateError(job.error, 'common.unknownError') : '';
-            const failures = parseJobFailures(job.notes?.failures);
+            const failures = job.failures ?? [];
             const isFailuresOpen = Boolean(expandedFailures[job.id]);
             const totalFailed =
-              typeof job.notes?.failed === 'number' && Number.isFinite(job.notes.failed)
-                ? Math.floor(job.notes.failed)
+              typeof job.progress?.failed === 'number' && Number.isFinite(job.progress.failed)
+                ? Math.floor(job.progress.failed)
                 : failures.length;
             return (
               <div key={job.id} className="flex flex-col gap-1 px-3.5 py-2.5">
@@ -109,7 +92,7 @@ export function JobHistoryList({ recentJobs }: { recentJobs: JobStatus[] }) {
                     <JobStateBadge state={job.state} />
                   </div>
                   <div className="flex items-center gap-2 text-[11px] tabular-nums text-[var(--fg-muted)]">
-                    <span>{formatTimestamp(job.created_at, locale)}</span>
+                    <span>{formatTimestamp(job.createdAt, locale)}</span>
                     <span>·</span>
                     <span>{duration}</span>
                   </div>

@@ -285,8 +285,8 @@ describe('frequentTags', () => {
         'artist:bob': { namespace: 'artist', text: 'bob', count: 3, lastUsedAt: 1000 },
       },
       tagStats: [
-        { namespace: 'source', text: 'http://example.com', weight: 99 },
-        { namespace: '', text: 'popular', weight: 20 },
+        { namespace: 'source', text: 'http://example.com', count: 99 },
+        { namespace: '', text: 'popular', count: 20 },
       ],
       limit: 5,
     });

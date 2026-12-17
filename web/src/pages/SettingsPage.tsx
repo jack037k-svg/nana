@@ -27,7 +27,7 @@ export function SettingsPage() {
 
   const { data: previewSearch } = useDisplayPreviewArchives();
   const sampleArchiveId = useMemo(
-    () => previewSearch?.data[0]?.id ?? '',
+    () => previewSearch?.items[0]?.id ?? '',
     [previewSearch]
   );
   const { data: sampleArchiveFiles } = useQuery({

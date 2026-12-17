@@ -40,7 +40,7 @@ export function TagAllDirectory({
                 className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-xs font-medium transition hover:bg-[var(--accent)] hover:text-white"
               >
                 <span>{displayLabel}</span>
-                <span className="opacity-65">{stat.weight}</span>
+                <span className="opacity-65">{stat.count}</span>
               </button>
             ))}
             {g.items.length > 120 && (

@@ -9,7 +9,6 @@ interface UseThumbStripControllerOptions {
   archiveId: string;
   totalPages: number;
   currentPage: number;
-  thumbBust: number;
   onSelectPage: (page: number) => void;
   onScrubCommit: (page: number) => void;
   onClose: () => void;
@@ -20,7 +19,6 @@ export function useThumbStripController({
   archiveId,
   totalPages,
   currentPage,
-  thumbBust,
   onSelectPage,
   onScrubCommit,
   onClose,
@@ -65,9 +63,10 @@ export function useThumbStripController({
     });
   }, []);
 
+  // Retry failed thumbnails when the strip (re)opens or the archive changes.
   useEffect(() => {
     setFallbackPages({});
-  }, [archiveId, thumbBust]);
+  }, [archiveId, open]);
 
   useEffect(() => {
     return () => {

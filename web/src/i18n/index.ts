@@ -236,11 +236,29 @@ const PREFIX_API_ERROR_KEYS: readonly [string, MessageKey][] = [
   ['backup failed:', 'api.err.backupFailed'],
 ];
 
+const CODE_API_ERROR_KEYS: Record<string, MessageKey> = {
+  validation_failed: 'api.err.validationFailed',
+  invalid_request: 'api.err.invalidJson',
+  not_found: 'api.err.notFound',
+  archive_not_found: 'api.err.notFound',
+  job_not_found: 'api.err.notFound',
+  job_not_running: 'api.err.jobNotRunning',
+  payload_too_large: 'api.err.payloadTooLarge',
+  unsupported_media_type: 'api.err.unsupportedFileType',
+};
+
 export function translateErrorMessage(
   err: unknown,
   fallbackKey: MessageKey,
   locale: Locale = getCurrentLocale()
 ): string {
+  if (err && typeof err === 'object' && 'code' in err && typeof err.code === 'string') {
+    const codeKey = CODE_API_ERROR_KEYS[err.code];
+    // invalid_request falls through to detail-string matching below first,
+    // so specific messages (missing file, unsupported type, ...) stay precise.
+    if (codeKey && err.code !== 'invalid_request') return translate(locale, codeKey);
+    if (err.code === 'internal_error') return translate(locale, fallbackKey);
+  }
   const raw = err instanceof Error ? err.message.trim() : typeof err === 'string' ? err.trim() : '';
   if (!raw) {
     return translate(locale, fallbackKey);
@@ -255,6 +273,9 @@ export function translateErrorMessage(
       const base = translate(locale, key);
       return detail ? `${base}: ${detail}` : base;
     }
+  }
+  if (err && typeof err === 'object' && 'code' in err && err.code === 'invalid_request') {
+    return translate(locale, 'api.err.invalidJson');
   }
   return raw;
 }

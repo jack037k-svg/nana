@@ -30,7 +30,7 @@ export function useTagSuggestions({
     const map = new Map<string, number>();
     if (!enabled) return map;
     for (const stat of tagStats ?? []) {
-      map.set(normalizeTagKey(stat.namespace, stat.text), stat.weight);
+      map.set(normalizeTagKey(stat.namespace, stat.text), stat.count);
     }
     return map;
   }, [enabled, tagStats]);
@@ -51,7 +51,7 @@ export function useTagSuggestions({
       locale,
     }).map((item) => ({
       ...item,
-      weight: tagWeightMap.get(normalizeTagKey(item.namespace, item.text)),
+      count: tagWeightMap.get(normalizeTagKey(item.namespace, item.text)),
     }));
   }, [enabled, isTyping, recentArchives, tagStats, tagClicks, tagWeightMap, locale]);
 

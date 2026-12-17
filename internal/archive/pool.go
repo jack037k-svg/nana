@@ -363,6 +363,34 @@ func (p *Pool) OpenPage(filePath, pagePath string) (*PageStream, error) {
 	}, nil
 }
 
+// OpenPageByIndex opens a page by its 1-based sorted index for zero-copy streaming.
+// Unlike ReadPageByIndex it never buffers the page in memory, and unlike OpenPage
+// it addresses pages positionally, so duplicate entry paths remain reachable.
+func (p *Pool) OpenPageByIndex(filePath string, index int) (*PageStream, error) {
+	entry, err := p.acquire(filePath)
+	if err != nil {
+		return nil, err
+	}
+	if index < 1 || index > len(entry.pages) {
+		p.release(entry)
+		return nil, ErrPageNotFound
+	}
+	meta := &entry.pages[index-1]
+	rc, size, err := entry.openPageReader(meta)
+	if err != nil {
+		p.release(entry)
+		return nil, err
+	}
+	return &PageStream{
+		rc:          rc,
+		pool:        p,
+		entry:       entry,
+		ContentType: meta.ContentType,
+		Size:        size,
+		Path:        meta.Path,
+	}, nil
+}
+
 // ReadPageByIndex reads a 1-based page into a byte slice (reusing dst if large enough).
 func (p *Pool) ReadPageByIndex(filePath string, pageIndex int, dst []byte) ([]byte, PageMeta, error) {
 	entry, err := p.acquire(filePath)

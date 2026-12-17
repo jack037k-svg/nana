@@ -93,11 +93,11 @@ export const HomeShelves = memo(function HomeShelves({
     }
   }, [settings.showHomeContinue, recentArchives, continueItems.length]);
 
-  const randomItems = randomRes?.data ?? [];
+  const randomItems = randomRes?.items ?? [];
 
   const newArrivals = useMemo(
-    () => extractNewArrivals(newArrivalsRes?.data ?? [], SHELF_LIMIT),
-    [newArrivalsRes?.data]
+    () => extractNewArrivals(newArrivalsRes?.items ?? [], SHELF_LIMIT),
+    [newArrivalsRes?.items]
   );
 
   const openArtistSearch = (artistName: string) => {

@@ -220,13 +220,7 @@ func (s *Store) UpdateArchiveMetadata(ctx context.Context, publicID string, titl
 
 		if tagsRaw != nil {
 			parsed := model.ParseTags(*tagsRaw)
-			for _, t := range parsed {
-				if t.Namespace == "date_added" {
-					if ts, parseErr := strconv.ParseInt(strings.TrimSpace(t.Text), 10, 64); parseErr == nil && ts > 0 {
-						newAddedAt = ts
-					}
-				}
-			}
+			newAddedAt = addedAtFromTags(parsed, curAddedAt)
 			if err := replaceUserTagsTx(ctx, tx, internalID, parsed, nil); err != nil {
 				return err
 			}
@@ -241,6 +235,123 @@ func (s *Store) UpdateArchiveMetadata(ctx context.Context, publicID string, titl
 		}
 
 		return syncArchiveFTSTx(ctx, tx, internalID)
+	})
+}
+
+// addedAtFromTags derives added_at from a date_added tag (if present and valid),
+// matching the raw-string tag path in UpdateArchiveMetadata.
+func addedAtFromTags(tags []model.Tag, curAddedAt int64) int64 {
+	newAddedAt := curAddedAt
+	for _, t := range tags {
+		if t.Namespace == "date_added" {
+			if ts, parseErr := strconv.ParseInt(strings.TrimSpace(t.Text), 10, 64); parseErr == nil && ts > 0 {
+				newAddedAt = ts
+			}
+		}
+	}
+	return newAddedAt
+}
+
+// ArchivePatch describes an atomic partial update of one archive.
+// Pointer fields left nil are unchanged; Tags only applies when HasTags is true
+// (an empty non-nil replacement clears visible tags).
+type ArchivePatch struct {
+	Title      *string
+	Summary    *string
+	Tags       []model.Tag
+	HasTags    bool
+	Progress   *int64
+	IsNew      *bool
+	IsFavorite *bool
+}
+
+// PatchArchive applies an ArchivePatch in a single transaction:
+// metadata/tags, then progress (which clears is_new), then an explicit is_new,
+// then favorite. The whole patch is rolled back on any error.
+func (s *Store) PatchArchive(ctx context.Context, publicID string, p ArchivePatch) error {
+	return s.execWriteTx(ctx, p.HasTags, func(tx *sql.Tx) error {
+		var internalID, curAddedAt, curFavoritedAt int64
+		var curTitle, curTitleSource, curSummary string
+		err := tx.QueryRowContext(ctx, `SELECT id, title, title_source, summary, added_at, favorited_at FROM archives WHERE public_id = ? AND missing_since = 0`, publicID).
+			Scan(&internalID, &curTitle, &curTitleSource, &curSummary, &curAddedAt, &curFavoritedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+
+		touchFTS := false
+		if p.Title != nil || p.Summary != nil || p.HasTags {
+			newTitle := curTitle
+			newTitleSource := curTitleSource
+			if p.Title != nil {
+				if trimmed := strings.TrimSpace(*p.Title); trimmed != "" {
+					newTitle = trimmed
+					if newTitle != curTitle {
+						newTitleSource = "manual"
+					}
+				}
+			}
+			newSummary := curSummary
+			if p.Summary != nil {
+				newSummary = *p.Summary
+			}
+			newAddedAt := curAddedAt
+			if p.HasTags {
+				newAddedAt = addedAtFromTags(p.Tags, curAddedAt)
+				if err := replaceUserTagsTx(ctx, tx, internalID, p.Tags, nil); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE archives
+				SET title = ?, title_sort_key = ?, title_source = ?, summary = ?, added_at = ?
+				WHERE id = ?
+			`, newTitle, model.NaturalSortKey(newTitle), newTitleSource, newSummary, newAddedAt, internalID); err != nil {
+				return err
+			}
+			touchFTS = true
+		}
+
+		if p.Progress != nil {
+			page := *p.Progress
+			if page < 0 {
+				page = 0
+			}
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE archives SET progress = ?, last_read_at = ?, is_new = 0 WHERE id = ?
+			`, page, time.Now().Unix(), internalID); err != nil {
+				return err
+			}
+		}
+		if p.IsNew != nil {
+			flag := int64(0)
+			if *p.IsNew {
+				flag = 1
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE archives SET is_new = ? WHERE id = ?`, flag, internalID); err != nil {
+				return err
+			}
+		}
+		if p.IsFavorite != nil {
+			favoritedAt := int64(0)
+			if *p.IsFavorite && curFavoritedAt > 0 {
+				favoritedAt = curFavoritedAt
+			} else if *p.IsFavorite {
+				favoritedAt = time.Now().Unix()
+			}
+			if favoritedAt != curFavoritedAt {
+				if _, err := tx.ExecContext(ctx, `UPDATE archives SET favorited_at = ? WHERE id = ?`, favoritedAt, internalID); err != nil {
+					return err
+				}
+			}
+		}
+
+		if touchFTS {
+			return syncArchiveFTSTx(ctx, tx, internalID)
+		}
+		return nil
 	})
 }
 

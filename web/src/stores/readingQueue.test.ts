@@ -41,16 +41,17 @@ describe('readingQueue pagination continuation', () => {
       sortby: 'title',
       order: 'asc',
       nextStart: 2,
-      recordsFiltered: 4,
+      total: 4,
     });
 
     const fetchRandom = vi.fn(async () => [makeArchive('rand1')]);
     const fetchNextPage = vi.fn(async (cont) => {
       expect(cont.nextStart).toBe(2);
       return {
-        data: [makeArchive('a3'), makeArchive('a4')],
-        recordsFiltered: 4,
-        recordsTotal: 4,
+        items: [makeArchive('a3'), makeArchive('a4')],
+        total: 4,
+        offset: 0,
+        limit: 2,
       };
     });
 
@@ -74,15 +75,16 @@ describe('readingQueue pagination continuation', () => {
       sortby: 'lastread',
       order: 'desc',
       nextStart: 1,
-      recordsFiltered: 10,
+      total: 10,
       historyOnly: true,
     });
 
     const fetchRandom = vi.fn(async () => [makeArchive('rand2')]);
     const fetchNextPage = vi.fn(async () => ({
-      data: [makeArchive('unread1', { lastReadTime: 0 })],
-      recordsFiltered: 10,
-      recordsTotal: 10,
+      items: [makeArchive('unread1', { lastReadTime: 0 })],
+      total: 10,
+        offset: 0,
+        limit: 2,
     }));
 
     const res = await resolveAdjacentArchive('h1', 'next', fetchRandom, fetchNextPage);
@@ -136,9 +138,10 @@ describe('ensureAdjacentCommitted', () => {
     setReadingQueueFromArchives([makeArchive('a1'), makeArchive('a2'), makeArchive('a3')], 'a2');
     const fetchRandom = vi.fn(async () => [makeArchive('r1')]);
     const fetchNextPage = vi.fn(async () => ({
-      data: [makeArchive('a4')],
-      recordsFiltered: 4,
-      recordsTotal: 4,
+      items: [makeArchive('a4')],
+      total: 4,
+        offset: 0,
+        limit: 2,
     }));
 
     const res = await ensureAdjacentCommitted('a2', { fetchRandom, fetchNextPage });
@@ -162,13 +165,14 @@ describe('ensureAdjacentCommitted', () => {
       sortby: 'title',
       order: 'asc',
       nextStart: 2,
-      recordsFiltered: 4,
+      total: 4,
     });
     const fetchRandom = vi.fn(async () => [makeArchive('r1')]);
     const fetchNextPage = vi.fn(async () => ({
-      data: [makeArchive('a3'), makeArchive('a4')],
-      recordsFiltered: 4,
-      recordsTotal: 4,
+      items: [makeArchive('a3'), makeArchive('a4')],
+      total: 4,
+        offset: 0,
+        limit: 2,
     }));
 
     const res = await ensureAdjacentCommitted('a2', { fetchRandom, fetchNextPage });
@@ -182,13 +186,14 @@ describe('ensureAdjacentCommitted', () => {
       sortby: 'title',
       order: 'asc',
       nextStart: 2,
-      recordsFiltered: 2,
+      total: 2,
     });
     const fetchRandom = vi.fn(async () => [makeArchive('r1')]);
     const fetchNextPage = vi.fn(async () => ({
-      data: [] as Archive[],
-      recordsFiltered: 2,
-      recordsTotal: 2,
+      items: [] as Archive[],
+      total: 2,
+      offset: 0,
+      limit: 0,
     }));
 
     const res = await ensureAdjacentCommitted('a2', { fetchRandom, fetchNextPage });

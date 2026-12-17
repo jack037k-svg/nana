@@ -170,7 +170,7 @@ export function TagChipEditor({ value, onChange }: TagChipEditorProps) {
   };
 
   const renderCandidateChip = (
-    stat: TagStat | { namespace: string; text: string; weight?: number },
+    stat: TagStat | { namespace: string; text: string; count?: number },
     opts: { active?: boolean }
   ) => {
     const key = normalizeTagKey(stat.namespace, stat.text);
@@ -179,7 +179,7 @@ export function TagChipEditor({ value, onChange }: TagChipEditorProps) {
         key={`${stat.namespace ?? ''}:${stat.text}`}
         namespace={stat.namespace || null}
         text={stat.text}
-        count={stat.weight}
+        count={stat.count}
         highlight={highlightNeedle}
         selected={appliedKeys.has(key)}
         active={opts.active}

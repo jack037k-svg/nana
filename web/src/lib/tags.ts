@@ -132,7 +132,7 @@ export function filterTagStatCandidates(
       const fullDisplay = t.namespace ? `${t.namespace}:${display}` : display;
       return full.toLowerCase().includes(needle) || fullDisplay.toLowerCase().includes(needle);
     })
-    .sort((a, b) => b.weight - a.weight || compareStrings(a.text, b.text, locale))
+    .sort((a, b) => b.count - a.count || compareStrings(a.text, b.text, locale))
     .slice(0, limit);
 }
 
@@ -165,9 +165,9 @@ export function groupTagStatsByNamespace(
               const na = /^\d{9,13}$/.test(a.text.trim()) ? Number(a.text.trim()) : -1;
               const nb = /^\d{9,13}$/.test(b.text.trim()) ? Number(b.text.trim()) : -1;
               if (nb !== na) return nb - na;
-              return b.weight - a.weight || compareStrings(a.text, b.text, locale);
+              return b.count - a.count || compareStrings(a.text, b.text, locale);
             })
-          : tags.sort((a, b) => b.weight - a.weight || compareStrings(a.text, b.text, locale)),
+          : tags.sort((a, b) => b.count - a.count || compareStrings(a.text, b.text, locale)),
     }))
     .sort((a, b) => {
       const ia = priority.indexOf(a.namespace);
@@ -200,7 +200,7 @@ export function extractCategoryStats(
 ): TagStat[] {
   return stats
     .filter((s) => s.namespace.trim().toLowerCase() === 'category' && s.text.trim() !== '')
-    .sort((a, b) => b.weight - a.weight || compareStrings(a.text, b.text, locale));
+    .sort((a, b) => b.count - a.count || compareStrings(a.text, b.text, locale));
 }
 
 export function namespaceLabel(ns: string, locale: Locale = getCurrentLocale()): string {

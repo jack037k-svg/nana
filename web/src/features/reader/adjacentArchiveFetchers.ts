@@ -5,7 +5,7 @@ import type { ReadingQueueContinuation } from '@/stores/readingQueue';
 /** Random archive candidates used for prev/next fallback resolution. */
 export async function fetchRandomArchives(): Promise<Archive[]> {
   const rand = await api.searchRandom({ count: 6 });
-  return rand.data;
+  return rand.items;
 }
 
 /** Fetches the next page of the library list that built the reading queue. */

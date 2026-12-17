@@ -174,7 +174,7 @@ export function LibraryView({ mode }: LibraryViewProps) {
 
       {showHomeShelves && (
         <HomeShelves
-          recentArchives={recentRes?.data}
+          recentArchives={recentRes?.items}
           isLoadingRecent={isLoadingRecent}
           onOpen={handleShelfOpen}
           onDetails={openDetails}

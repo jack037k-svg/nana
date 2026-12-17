@@ -51,7 +51,7 @@ func TestPathSegmentRules(t *testing.T) {
 		t.Fatalf("NewExtractor: %v", err)
 	}
 
-	res := ext.Extract("fantasy/桜井ハル/星降る街の図書館 第1巻.cbz")
+	res := ext.Extract("fantasy/テスト作家/星降る街の図書館 第1巻.cbz")
 	if res.Title != "星降る街の図書館 第1巻" {
 		t.Fatalf("unexpected title: %q", res.Title)
 	}
@@ -60,7 +60,7 @@ func TestPathSegmentRules(t *testing.T) {
 		if tg.Raw == "category:fantasy" {
 			foundCat = true
 		}
-		if tg.Raw == "artist:桜井ハル" {
+		if tg.Raw == "artist:テスト作家" {
 			foundArtist = true
 		}
 	}

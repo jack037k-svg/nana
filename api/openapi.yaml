@@ -1,0 +1,1974 @@
+components:
+  schemas:
+    ArchiveDTO:
+      additionalProperties: false
+      properties:
+        extension:
+          description: Archive extension such as cbz, zip, or dir for image folders
+          examples:
+            - cbz
+          type: string
+        favoritedAt:
+          description: Favorite timestamp in Unix seconds (0 when not favorited)
+          examples:
+            - 1700000000
+          format: int64
+          type: integer
+        filename:
+          description: Path relative to the content root
+          type: string
+        id:
+          description: Public archive identifier
+          type: string
+        isFavorite:
+          description: Whether the archive is favorited
+          type: boolean
+        isNew:
+          description: Whether the archive is marked new
+          type: boolean
+        lastReadTime:
+          description: Last read timestamp in Unix seconds (0 when never read)
+          format: int64
+          type: integer
+        pageCount:
+          description: Number of image pages
+          format: int64
+          type: integer
+        progress:
+          description: "Reading progress: current page number (0 when unread)"
+          format: int64
+          type: integer
+        size:
+          description: Archive file size in bytes
+          format: int64
+          type: integer
+        summary:
+          description: Archive summary
+          type: string
+        tags:
+          description: Visible tags (auto-derived and manual)
+          items:
+            $ref: "#/components/schemas/Tag"
+          type:
+            - array
+            - "null"
+        tagsRaw:
+          description: Derived comma-separated tag list (namespace:text entries)
+          type: string
+        title:
+          description: Archive title
+          type: string
+        toc:
+          description: Table-of-contents entries
+          items:
+            $ref: "#/components/schemas/TocEntry"
+          type:
+            - array
+            - "null"
+      required:
+        - id
+        - title
+        - filename
+        - tagsRaw
+        - tags
+        - summary
+        - isNew
+        - isFavorite
+        - favoritedAt
+        - extension
+        - progress
+        - pageCount
+        - lastReadTime
+        - size
+        - toc
+      type: object
+    ArchiveListOutputBody:
+      additionalProperties: false
+      properties:
+        items:
+          description: Archives matching the criteria
+          items:
+            $ref: "#/components/schemas/ArchiveDTO"
+          type:
+            - array
+            - "null"
+        limit:
+          description: Page size that was applied
+          format: int64
+          type: integer
+        offset:
+          description: Offset that was applied
+          format: int64
+          type: integer
+        total:
+          description: Total number of archives matching the criteria
+          format: int64
+          type: integer
+      required:
+        - items
+        - total
+        - offset
+        - limit
+      type: object
+    ArchiveRandomOutputBody:
+      additionalProperties: false
+      properties:
+        items:
+          description: Randomly selected archives
+          items:
+            $ref: "#/components/schemas/ArchiveDTO"
+          type:
+            - array
+            - "null"
+        total:
+          description: Total number of archives matching the criteria
+          format: int64
+          type: integer
+      required:
+        - items
+        - total
+      type: object
+    BatchTagUpdateItem:
+      additionalProperties: false
+      properties:
+        add:
+          description: Tags to add (namespace:text)
+          items:
+            type: string
+          maxItems: 100
+          type:
+            - array
+            - "null"
+        id:
+          description: Archive public ID
+          minLength: 1
+          type: string
+        remove:
+          description: Tags to remove (namespace:text)
+          items:
+            type: string
+          maxItems: 100
+          type:
+            - array
+            - "null"
+      required:
+        - id
+      type: object
+    BatchTagsInputBody:
+      additionalProperties: false
+      properties:
+        updates:
+          description: Per-archive tag deltas
+          items:
+            $ref: "#/components/schemas/BatchTagUpdateItem"
+          maxItems: 500
+          minItems: 1
+          type:
+            - array
+            - "null"
+      required:
+        - updates
+      type: object
+    BatchTagsOutputBody:
+      additionalProperties: false
+      properties:
+        updated:
+          description: Number of archives updated
+          format: int64
+          type: integer
+      required:
+        - updated
+      type: object
+    CacheClearInputBody:
+      additionalProperties: false
+      properties:
+        target:
+          description: Cache to clear
+          enum:
+            - pageThumbs
+            - orphanThumbs
+          type: string
+      required:
+        - target
+      type: object
+    CacheClearResultDTO:
+      additionalProperties: false
+      properties:
+        freedBytes:
+          description: Bytes freed
+          format: int64
+          type: integer
+        removedFiles:
+          description: Number of files removed
+          format: int64
+          type: integer
+        success:
+          description: 1 when the operation succeeded
+          format: int64
+          type: integer
+        target:
+          description: "Cache cleared: pageThumbs or orphanThumbs"
+          type: string
+      required:
+        - target
+        - removedFiles
+        - freedBytes
+        - success
+      type: object
+    ErrorDetail:
+      additionalProperties: false
+      properties:
+        location:
+          description: Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id'
+          type: string
+        message:
+          description: Error message text
+          type: string
+        value:
+          description: The value at the given location
+      type: object
+    ExtractMetadataInputBody:
+      additionalProperties: false
+      properties:
+        apply:
+          description: Apply the preview to the archive when true
+          type: boolean
+      type: object
+    HealthOutputBody:
+      additionalProperties: false
+      properties:
+        status:
+          description: Service health
+          examples:
+            - ok
+          type: string
+      required:
+        - status
+      type: object
+    JobDTO:
+      additionalProperties: false
+      properties:
+        createdAt:
+          description: Creation timestamp in Unix seconds
+          format: int64
+          type: integer
+        error:
+          description: Error detail when the job failed
+          type: string
+        failures:
+          description: Per-item failure details (may be truncated)
+          items:
+            $ref: "#/components/schemas/JobFailureDTO"
+          type:
+            - array
+            - "null"
+        force:
+          description: Whether a thumbnail regeneration job forces rebuilding all covers
+          type: boolean
+        id:
+          description: Job identifier
+          format: int64
+          type: integer
+        phase:
+          description: Current phase (empty when not reported)
+          enum:
+            - walking
+            - scanning
+            - processing
+            - finalizing
+            - ""
+          type: string
+        progress:
+          $ref: "#/components/schemas/JobProgressDTO"
+          description: Progress counters
+        state:
+          description: Job state
+          enum:
+            - inactive
+            - active
+            - finished
+            - failed
+            - cancelled
+          type: string
+        task:
+          description: Job kind
+          enum:
+            - libraryScan
+            - reapplyPathRules
+            - regenThumbs
+            - pageThumbs
+          type: string
+        updatedAt:
+          description: Last update timestamp in Unix seconds
+          format: int64
+          type: integer
+      required:
+        - id
+        - task
+        - state
+        - phase
+        - progress
+        - failures
+        - createdAt
+        - updatedAt
+      type: object
+    JobFailureDTO:
+      additionalProperties: false
+      properties:
+        error:
+          description: Failure detail
+          type: string
+        id:
+          description: Archive public ID
+          type: string
+        page:
+          description: Page number concerned (1-based)
+          format: int64
+          type: integer
+        path:
+          description: Archive path
+          type: string
+        title:
+          description: Archive title
+          type: string
+      required:
+        - id
+        - title
+        - path
+        - page
+        - error
+      type: object
+    JobProgressDTO:
+      additionalProperties: false
+      properties:
+        errors:
+          description: Errors encountered
+          format: int64
+          type: integer
+        failed:
+          description: Items that failed
+          format: int64
+          type: integer
+        missing:
+          description: Items found missing
+          format: int64
+          type: integer
+        processed:
+          description: Items processed so far
+          format: int64
+          type: integer
+        skipped:
+          description: Items skipped
+          format: int64
+          type: integer
+        total:
+          description: Total items tracked by this job (0 while unknown)
+          format: int64
+          type: integer
+        updated:
+          description: Items updated
+          format: int64
+          type: integer
+      required:
+        - processed
+        - total
+        - failed
+        - skipped
+        - missing
+        - errors
+        - updated
+      type: object
+    JobsListOutputBody:
+      additionalProperties: false
+      properties:
+        items:
+          description: Jobs, newest first
+          items:
+            $ref: "#/components/schemas/JobDTO"
+          type:
+            - array
+            - "null"
+        limit:
+          description: Page size that was applied
+          format: int64
+          type: integer
+        offset:
+          description: Offset that was applied
+          format: int64
+          type: integer
+        total:
+          description: Total number of retained jobs
+          format: int64
+          type: integer
+      required:
+        - items
+        - total
+        - offset
+        - limit
+      type: object
+    MetadataExtractDTO:
+      additionalProperties: false
+      properties:
+        applied:
+          description: Whether the preview was applied to the archive
+          type: boolean
+        matched:
+          description: Whether any path rule matched
+          type: boolean
+        relPath:
+          description: Path relative to the content root
+          type: string
+        tags:
+          description: Tags after path-rule evaluation
+          items:
+            $ref: "#/components/schemas/Tag"
+          type:
+            - array
+            - "null"
+        tagsRaw:
+          description: Derived comma-separated tag list
+          type: string
+        title:
+          description: Title after path-rule evaluation
+          type: string
+      required:
+        - title
+        - tagsRaw
+        - tags
+        - relPath
+        - matched
+        - applied
+      type: object
+    MissingArchiveDTO:
+      additionalProperties: false
+      properties:
+        autoPurgeAt:
+          description: Timestamp in Unix seconds when automatic purge is due (0 when not scheduled)
+          format: int64
+          type: integer
+        fileSize:
+          description: File size in bytes
+          format: int64
+          type: integer
+        id:
+          description: Archive public ID
+          type: string
+        missingSince:
+          description: Timestamp in Unix seconds when the file was found missing
+          format: int64
+          type: integer
+        pageCount:
+          description: Number of image pages
+          format: int64
+          type: integer
+        relPath:
+          description: Path relative to the content root
+          type: string
+        title:
+          description: Archive title
+          type: string
+      required:
+        - id
+        - title
+        - relPath
+        - fileSize
+        - pageCount
+        - missingSince
+        - autoPurgeAt
+      type: object
+    MissingListOutputBody:
+      additionalProperties: false
+      properties:
+        items:
+          description: Archives whose files are missing
+          items:
+            $ref: "#/components/schemas/MissingArchiveDTO"
+          type:
+            - array
+            - "null"
+        total:
+          description: Number of missing archives
+          format: int64
+          type: integer
+      required:
+        - items
+        - total
+      type: object
+    PageItemDTO:
+      additionalProperties: false
+      properties:
+        index:
+          description: 1-based page index in reading order
+          format: int64
+          type: integer
+        path:
+          description: Entry path inside the archive
+          type: string
+        url:
+          description: URL of the page image endpoint (relative to the API base)
+          type: string
+      required:
+        - index
+        - path
+        - url
+      type: object
+    PagesOutputBody:
+      additionalProperties: false
+      properties:
+        pages:
+          description: Pages in reading order
+          items:
+            $ref: "#/components/schemas/PageItemDTO"
+          type:
+            - array
+            - "null"
+      required:
+        - pages
+      type: object
+    PatchArchiveBody:
+      additionalProperties: false
+      properties:
+        isFavorite:
+          description: Set the favorite flag
+          type: boolean
+        isNew:
+          description: Set the new flag
+          type: boolean
+        progress:
+          description: Reading progress page (0-based page number last read)
+          format: int64
+          minimum: 0
+          type: integer
+        summary:
+          description: New summary (empty string clears it)
+          maxLength: 10000
+          type: string
+        tags:
+          description: Replacement visible tags as namespace:text strings; omit to leave tags unchanged
+          items:
+            type: string
+          maxItems: 100
+          type:
+            - array
+            - "null"
+        title:
+          description: New title (trimmed; empty values are ignored)
+          maxLength: 1000
+          type: string
+      type: object
+    Problem:
+      additionalProperties: false
+      properties:
+        code:
+          description: Stable machine-readable error code
+          enum:
+            - validation_failed
+            - invalid_request
+            - not_found
+            - archive_not_found
+            - job_not_found
+            - job_not_running
+            - conflict
+            - unsupported_media_type
+            - payload_too_large
+            - internal_error
+          type: string
+        detail:
+          description: A human-readable explanation specific to this occurrence of the problem.
+          examples:
+            - Property foo is required but is missing.
+          type: string
+        errors:
+          description: Optional list of individual error details
+          items:
+            $ref: "#/components/schemas/ErrorDetail"
+          type:
+            - array
+            - "null"
+        instance:
+          description: A URI reference that identifies the specific occurrence of the problem.
+          examples:
+            - https://example.com/error-log/abc123
+          format: uri
+          type: string
+        status:
+          description: HTTP status code
+          examples:
+            - 400
+          format: int64
+          type: integer
+        title:
+          description: A short, human-readable summary of the problem type. This value should not change between occurrences of the error.
+          examples:
+            - Bad Request
+          type: string
+        type:
+          default: about:blank
+          description: A URI reference to human-readable documentation for the error.
+          examples:
+            - https://example.com/errors/example
+          format: uri
+          type: string
+      required:
+        - code
+      type: object
+    PurgeMissingInputBody:
+      additionalProperties: false
+      properties:
+        all:
+          description: Purge all missing archives
+          type: boolean
+        ids:
+          description: Archive public IDs to purge
+          items:
+            type: string
+          maxItems: 500
+          type:
+            - array
+            - "null"
+      type: object
+    PurgeMissingOutputBody:
+      additionalProperties: false
+      properties:
+        purged:
+          description: Number of archives purged
+          format: int64
+          type: integer
+      required:
+        - purged
+      type: object
+    ServerInfoDTO:
+      additionalProperties: false
+      properties:
+        archivesPerPage:
+          description: Default page size for archive listings
+          format: int64
+          type: integer
+        name:
+          description: Server/application name
+          examples:
+            - nana
+          type: string
+        serverTracksProgress:
+          description: Whether reading progress is tracked on the server
+          type: boolean
+        totalArchives:
+          description: Number of archived items in the library
+          format: int64
+          type: integer
+        totalPagesRead:
+          description: Total pages read across the library
+          format: int64
+          type: integer
+        version:
+          description: Server version
+          examples:
+            - 1.0.0
+          type: string
+      required:
+        - name
+        - version
+        - totalArchives
+        - totalPagesRead
+        - serverTracksProgress
+        - archivesPerPage
+      type: object
+    SystemStatusDTO:
+      additionalProperties: false
+      properties:
+        coversBytes:
+          description: Cover thumbnail cache size in bytes
+          format: int64
+          type: integer
+        coversCount:
+          description: Number of cached cover thumbnails
+          format: int64
+          type: integer
+        dbBytes:
+          description: Database size in bytes
+          format: int64
+          type: integer
+        missingArchives:
+          description: Number of archives whose files are currently missing
+          format: int64
+          type: integer
+        missingCoversCount:
+          description: Number of archives without a cached cover
+          format: int64
+          type: integer
+        orphanThumbsBytes:
+          description: Orphaned thumbnail size in bytes
+          format: int64
+          type: integer
+        orphanThumbsCount:
+          description: Number of orphaned thumbnail files
+          format: int64
+          type: integer
+        pageCacheBytes:
+          description: Page thumbnail cache size in bytes
+          format: int64
+          type: integer
+        pageCacheCount:
+          description: Number of cached page thumbnails
+          format: int64
+          type: integer
+        pageCacheLimitBytes:
+          description: Page thumbnail cache size limit in bytes
+          format: int64
+          type: integer
+        rulesCount:
+          description: Number of loaded path metadata rules
+          format: int64
+          type: integer
+        scanIntervalSec:
+          description: Periodic scan interval in seconds (0 when disabled)
+          format: int64
+          type: integer
+        scannerRunning:
+          description: Whether a library scan is currently running
+          type: boolean
+        totalArchives:
+          description: Number of archived items in the library
+          format: int64
+          type: integer
+        totalPagesRead:
+          description: Total pages read across the library
+          format: int64
+          type: integer
+        watchFS:
+          description: Whether filesystem watching is enabled
+          type: boolean
+      required:
+        - totalArchives
+        - missingArchives
+        - totalPagesRead
+        - dbBytes
+        - coversCount
+        - coversBytes
+        - missingCoversCount
+        - pageCacheCount
+        - pageCacheBytes
+        - pageCacheLimitBytes
+        - orphanThumbsCount
+        - orphanThumbsBytes
+        - scannerRunning
+        - watchFS
+        - scanIntervalSec
+        - rulesCount
+      type: object
+    Tag:
+      additionalProperties: false
+      properties:
+        namespace:
+          type: string
+        raw:
+          type: string
+        text:
+          type: string
+      required:
+        - raw
+        - namespace
+        - text
+      type: object
+    TagPreviewEntryDTO:
+      additionalProperties: false
+      properties:
+        archives:
+          description: Newest archives carrying the tag
+          items:
+            $ref: "#/components/schemas/ArchiveDTO"
+          type:
+            - array
+            - "null"
+        total:
+          description: Total archives carrying the tag
+          format: int64
+          type: integer
+      required:
+        - archives
+        - total
+      type: object
+    TagPreviewsInputBody:
+      additionalProperties: false
+      properties:
+        limit:
+          description: Archives per tag (values above 12 are treated as 12)
+          format: int64
+          maximum: 1000
+          minimum: 0
+          type: integer
+        tags:
+          description: Tags to preview (first 24 unique values are used)
+          items:
+            type: string
+          maxItems: 100
+          minItems: 1
+          type:
+            - array
+            - "null"
+      required:
+        - tags
+      type: object
+    TagPreviewsOutputBody:
+      additionalProperties: false
+      properties:
+        previews:
+          additionalProperties:
+            $ref: "#/components/schemas/TagPreviewEntryDTO"
+          description: Preview archives keyed by the requested tag string
+          type: object
+      required:
+        - previews
+      type: object
+    TagStatDTO:
+      additionalProperties: false
+      properties:
+        count:
+          description: Number of archives carrying this tag
+          format: int64
+          type: integer
+        namespace:
+          description: Tag namespace (empty for plain tags)
+          type: string
+        text:
+          description: Tag text
+          type: string
+      required:
+        - namespace
+        - text
+        - count
+      type: object
+    TocEntry:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        page:
+          format: int64
+          type: integer
+      required:
+        - name
+        - page
+      type: object
+    UpdateThumbnailInputBody:
+      additionalProperties: false
+      properties:
+        page:
+          description: 1-based page to use as cover
+          format: int64
+          minimum: 1
+          type: integer
+      required:
+        - page
+      type: object
+    UpdateThumbnailOutputBody:
+      additionalProperties: false
+      properties:
+        archiveId:
+          description: Archive public ID
+          type: string
+        page:
+          description: 1-based cover page now in effect
+          format: int64
+          type: integer
+      required:
+        - archiveId
+        - page
+      type: object
+    UpsertTocInputBody:
+      additionalProperties: false
+      properties:
+        page:
+          description: 1-based page number
+          format: int64
+          minimum: 1
+          type: integer
+        title:
+          description: Entry title (defaults to Page <n>)
+          maxLength: 500
+          type: string
+      required:
+        - page
+      type: object
+info:
+  description: |-
+    nana comic library API.
+
+    Authentication: none. This API trusts the network it is exposed on and must only be served on a trusted LAN or VPN (or behind an authenticating reverse proxy).
+
+    Conventions: all timestamps are Unix seconds (int64). Arrays are always present (never null).
+  title: nana API
+  version: 1.0.0
+openapi: 3.1.0
+paths:
+  /archives:
+    get:
+      description: List and search archives with filtering, sorting, and offset-based pagination. The filter is a comma-separated AND expression; prefix a term with - to negate and suffix it with $ for an exact match.
+      operationId: listArchives
+      parameters:
+        - description: "Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search."
+          explode: false
+          in: query
+          name: filter
+          schema:
+            description: "Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search."
+            examples:
+              - artist:テスト作家, -fantasy
+            maxLength: 2000
+            type: string
+        - description: Category tag value to restrict to (matched as category:<value>)
+          explode: false
+          in: query
+          name: category
+          schema:
+            description: Category tag value to restrict to (matched as category:<value>)
+            maxLength: 200
+            type: string
+        - description: Pagination offset (0-based)
+          explode: false
+          in: query
+          name: offset
+          schema:
+            default: 0
+            description: Pagination offset (0-based)
+            format: int64
+            minimum: 0
+            type: integer
+        - description: Page size; 0 uses the server default
+          explode: false
+          in: query
+          name: limit
+          schema:
+            description: Page size; 0 uses the server default
+            format: int64
+            maximum: 1000
+            minimum: 0
+            type: integer
+        - description: Sort field
+          explode: false
+          in: query
+          name: sort
+          schema:
+            default: title
+            description: Sort field
+            enum:
+              - title
+              - dateAdded
+              - lastRead
+              - pageCount
+              - size
+              - favoritedAt
+              - artist
+            type: string
+        - description: Sort direction
+          explode: false
+          in: query
+          name: order
+          schema:
+            default: asc
+            description: Sort direction
+            enum:
+              - asc
+              - desc
+            type: string
+        - description: Only archives marked new
+          explode: false
+          in: query
+          name: newOnly
+          schema:
+            description: Only archives marked new
+            type: boolean
+        - description: Only favorited archives
+          explode: false
+          in: query
+          name: favoriteOnly
+          schema:
+            description: Only favorited archives
+            type: boolean
+        - description: Only archives without visible tags
+          explode: false
+          in: query
+          name: untaggedOnly
+          schema:
+            description: Only archives without visible tags
+            type: boolean
+        - description: Exclude archives read to the last page
+          explode: false
+          in: query
+          name: hideCompleted
+          schema:
+            description: Exclude archives read to the last page
+            type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchiveListOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: List and search archives
+      tags:
+        - Archives
+    post:
+      description: Upload a CBZ or ZIP archive as multipart form data and index it into the library. The file is streamed to disk without buffering it in memory.
+      operationId: uploadArchive
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              properties:
+                file:
+                  contentMediaType: application/octet-stream
+                  description: CBZ/ZIP archive file (.cbz or .zip)
+                  format: binary
+                  type: string
+                summary:
+                  description: Optional summary
+                  type: string
+                tags:
+                  description: Optional comma-separated tags (namespace:text entries)
+                  type: string
+                title:
+                  description: Optional title override
+                  type: string
+              required:
+                - file
+              type: object
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchiveDTO"
+          description: Created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Upload a CBZ/ZIP archive
+      tags:
+        - Archives
+  /archives/batch-tags:
+    post:
+      description: Atomically add or remove tags on multiple archives. The whole batch is rolled back if any archive is not found or any tag is invalid.
+      operationId: batchUpdateArchiveTags
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchTagsInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchTagsOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Atomically add/remove tags on multiple archives
+      tags:
+        - Archives
+  /archives/random:
+    get:
+      description: Return a random sample of archives matching the given filter criteria.
+      operationId: randomArchives
+      parameters:
+        - description: Category tag value to restrict to
+          explode: false
+          in: query
+          name: category
+          schema:
+            description: Category tag value to restrict to
+            maxLength: 200
+            type: string
+        - description: "Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search."
+          explode: false
+          in: query
+          name: filter
+          schema:
+            description: "Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search."
+            maxLength: 2000
+            type: string
+        - description: Number of random archives to return
+          explode: false
+          in: query
+          name: count
+          schema:
+            default: 10
+            description: Number of random archives to return
+            format: int64
+            maximum: 500
+            minimum: 1
+            type: integer
+        - description: Only archives marked new
+          explode: false
+          in: query
+          name: newOnly
+          schema:
+            description: Only archives marked new
+            type: boolean
+        - description: Only favorited archives
+          explode: false
+          in: query
+          name: favoriteOnly
+          schema:
+            description: Only favorited archives
+            type: boolean
+        - description: Only archives without visible tags
+          explode: false
+          in: query
+          name: untaggedOnly
+          schema:
+            description: Only archives without visible tags
+            type: boolean
+        - description: Exclude archives read to the last page
+          explode: false
+          in: query
+          name: hideCompleted
+          schema:
+            description: Exclude archives read to the last page
+            type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchiveRandomOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Get random archives matching criteria
+      tags:
+        - Archives
+  /archives/{id}:
+    delete:
+      description: Delete an archive record and its underlying file from disk.
+      operationId: deleteArchive
+      parameters:
+        - description: Archive public ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Archive public ID
+            minLength: 1
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Delete an archive and its files
+      tags:
+        - Archives
+    get:
+      description: Get a single archive by its public ID, including visible tags and reading state.
+      operationId: getArchive
+      parameters:
+        - description: Archive public ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Archive public ID
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchiveDTO"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Get an archive
+      tags:
+        - Archives
+    patch:
+      description: Atomically update title, summary, tags, reading progress, and flags. Omitted fields are left unchanged; an empty title is ignored. Progress is applied before explicit flags, so an explicit isNew in the same request wins.
+      operationId: updateArchive
+      parameters:
+        - description: Archive public ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Archive public ID
+            minLength: 1
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchArchiveBody"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchiveDTO"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Update archive metadata and reading state
+      tags:
+        - Archives
+  /archives/{id}/download:
+    get:
+      description: Download the archive file. Folder archives are streamed as an on-the-fly CBZ.
+      operationId: downloadArchive
+      parameters:
+        - description: Archive public ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Archive public ID
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/vnd.comicbook+zip:
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: Archive file
+        "304":
+          description: Not Modified (ETag matched)
+      summary: Download the archive file (CBZ)
+      tags:
+        - Archives
+  /archives/{id}/extract-metadata:
+    post:
+      description: Re-evaluate path metadata rules for one archive. By default this is a preview only; set apply=true to persist title and auto-tag changes.
+      operationId: extractArchiveMetadata
+      parameters:
+        - description: Archive public ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Archive public ID
+            minLength: 1
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExtractMetadataInputBody"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetadataExtractDTO"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Preview or apply path-rule metadata extraction
+      tags:
+        - Archives
+  /archives/{id}/pages:
+    get:
+      description: List the image pages of an archive in reading order, with a URL for fetching each page image.
+      operationId: listArchivePages
+      parameters:
+        - description: Archive public ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Archive public ID
+            minLength: 1
+            type: string
+        - description: Invalidate the cached page list before reading
+          explode: false
+          in: query
+          name: force
+          schema:
+            description: Invalidate the cached page list before reading
+            type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PagesOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: List pages of an archive
+      tags:
+        - Archives
+  /archives/{id}/pages/{index}:
+    get:
+      description: Stream one page image by its 1-based index in reading order. Supports ETag conditional requests.
+      operationId: getArchivePage
+      parameters:
+        - description: Archive public ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Archive public ID
+            minLength: 1
+            type: string
+        - description: 1-based page index in reading order
+          in: path
+          name: index
+          required: true
+          schema:
+            description: 1-based page index in reading order
+            format: int64
+            minimum: 1
+            type: integer
+        - description: ETag from a previous response (conditional request)
+          in: header
+          name: If-None-Match
+          schema:
+            description: ETag from a previous response (conditional request)
+            type: string
+      responses:
+        "200":
+          content:
+            image/*:
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: Page image
+        "304":
+          description: Not Modified (ETag matched)
+      summary: Stream a page image
+      tags:
+        - Archives
+  /archives/{id}/thumbnail:
+    get:
+      description: "Get a WebP thumbnail: the cover by default, or a specific page with the page query parameter. Unsupported page formats fall back to the raw page image. Thumbnails must be revalidated (Cache-Control: private, no-cache) and carry content-derived ETags."
+      operationId: getArchiveThumbnail
+      parameters:
+        - description: Archive public ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Archive public ID
+            minLength: 1
+            type: string
+        - description: 1-based page used as thumbnail; omit or 0 for the cover
+          explode: false
+          in: query
+          name: page
+          schema:
+            description: 1-based page used as thumbnail; omit or 0 for the cover
+            format: int64
+            minimum: 0
+            type: integer
+        - description: Do not fall back to the raw page image (reserved; currently informational)
+          explode: false
+          in: query
+          name: noFallback
+          schema:
+            description: Do not fall back to the raw page image (reserved; currently informational)
+            type: boolean
+        - description: ETag from a previous response
+          in: header
+          name: If-None-Match
+          schema:
+            description: ETag from a previous response
+            type: string
+      responses:
+        "200":
+          content:
+            image/webp:
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: Thumbnail image
+        "304":
+          description: Not Modified (ETag matched)
+      summary: Get cover or page thumbnail (WebP)
+      tags:
+        - Archives
+    put:
+      description: Set which page is used as the archive cover thumbnail and regenerate the cover.
+      operationId: updateArchiveThumbnail
+      parameters:
+        - description: Archive public ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Archive public ID
+            minLength: 1
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateThumbnailInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpdateThumbnailOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Set the cover thumbnail page
+      tags:
+        - Archives
+  /archives/{id}/toc:
+    put:
+      description: Add or update a table-of-contents entry for a page.
+      operationId: upsertArchiveToc
+      parameters:
+        - description: Archive public ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Archive public ID
+            minLength: 1
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertTocInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TocEntry"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Add or update a table-of-contents entry
+      tags:
+        - Archives
+  /archives/{id}/toc/{page}:
+    delete:
+      description: Delete a table-of-contents entry for a page.
+      operationId: deleteArchiveToc
+      parameters:
+        - description: Archive public ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Archive public ID
+            minLength: 1
+            type: string
+        - description: 1-based page number
+          in: path
+          name: page
+          required: true
+          schema:
+            description: 1-based page number
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Delete a table-of-contents entry
+      tags:
+        - Archives
+  /health:
+    get:
+      description: Service health check. Returns status ok when the server is accepting requests.
+      operationId: getHealth
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Service health check
+      tags:
+        - System
+  /jobs:
+    get:
+      description: List recent jobs, newest first, with offset-based pagination over the retained job history.
+      operationId: listJobs
+      parameters:
+        - description: Pagination offset (0-based)
+          explode: false
+          in: query
+          name: offset
+          schema:
+            default: 0
+            description: Pagination offset (0-based)
+            format: int64
+            minimum: 0
+            type: integer
+        - description: Maximum jobs to return
+          explode: false
+          in: query
+          name: limit
+          schema:
+            default: 20
+            description: Maximum jobs to return
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobsListOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: List recent jobs
+      tags:
+        - Jobs
+  /jobs/{jobId}:
+    get:
+      description: Get a job by ID, including its progress counters and per-item failures.
+      operationId: getJob
+      parameters:
+        - description: Job identifier
+          in: path
+          name: jobId
+          required: true
+          schema:
+            description: Job identifier
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobDTO"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Get a job by ID
+      tags:
+        - Jobs
+  /jobs/{jobId}/cancel:
+    post:
+      description: Cancel a running job. Returns 409 with code job_not_running when the job is not running.
+      operationId: cancelJob
+      parameters:
+        - description: Job identifier
+          in: path
+          name: jobId
+          required: true
+          schema:
+            description: Job identifier
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobDTO"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Cancel a running job
+      tags:
+        - Jobs
+  /library/reapply-rules:
+    post:
+      description: Start re-applying path metadata rules to all archives. Returns 202 when a new job was started, or 200 with the already-running job.
+      operationId: launchReapplyPathRules
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobDTO"
+          description: Job already running
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobDTO"
+          description: Job started
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Start re-applying path metadata rules to all archives
+      tags:
+        - Library
+  /library/regen-thumbs:
+    post:
+      description: Start regenerating cover thumbnails (only missing covers unless force is set). Returns 202 when a new job was started, or 200 with the already-running job.
+      operationId: launchRegenThumbs
+      parameters:
+        - description: Regenerate all covers, not only missing ones
+          explode: false
+          in: query
+          name: force
+          schema:
+            description: Regenerate all covers, not only missing ones
+            type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobDTO"
+          description: Job already running
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobDTO"
+          description: Job started
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Start regenerating cover thumbnails
+      tags:
+        - Library
+  /library/scan:
+    post:
+      description: Start a differential library scan. Returns 202 when a new job was started, or 200 with the already-running job.
+      operationId: launchLibraryScan
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobDTO"
+          description: Job already running
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobDTO"
+          description: Job started
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Start a differential library scan
+      tags:
+        - Library
+  /missing-archives:
+    get:
+      description: List archives whose files are currently missing from disk, awaiting purge.
+      operationId: listMissingArchives
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MissingListOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: List archives whose files are missing
+      tags:
+        - Library
+  /missing-archives/purge:
+    post:
+      description: Purge missing archives by ID list, or all of them when all=true.
+      operationId: purgeMissingArchives
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PurgeMissingInputBody"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PurgeMissingOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Purge missing archives by ID or all
+      tags:
+        - Library
+  /missing-archives/{id}:
+    delete:
+      description: Purge a single missing archive record. Returns 404 when no missing archive matches.
+      operationId: deleteMissingArchive
+      parameters:
+        - description: Archive public ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Archive public ID
+            minLength: 1
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Purge one missing archive
+      tags:
+        - Library
+  /server-info:
+    get:
+      description: Server information and library counters, including the default archive page size.
+      operationId: getServerInfo
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerInfoDTO"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Server information and library counters
+      tags:
+        - System
+  /system/backup:
+    get:
+      description: Download a consistent SQLite database backup produced via the online backup mechanism.
+      operationId: downloadBackup
+      responses:
+        "200":
+          content:
+            application/vnd.sqlite3:
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: SQLite backup file
+        "304":
+          description: Not Modified (ETag matched)
+      summary: Download a consistent SQLite database backup
+      tags:
+        - System
+  /system/cache/clear:
+    post:
+      description: Clear a thumbnail cache (pageThumbs or orphanThumbs) and report files removed and bytes freed.
+      operationId: clearSystemCache
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CacheClearInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CacheClearResultDTO"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Clear thumbnail caches
+      tags:
+        - System
+  /system/status:
+    get:
+      description: Library health and storage status, including database and thumbnail cache sizes.
+      operationId: getSystemStatus
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemStatusDTO"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Library health and storage status
+      tags:
+        - System
+  /tags:
+    get:
+      description: List tags with the number of archives carrying each tag.
+      operationId: listTags
+      parameters:
+        - description: Minimum archive count for a tag to be included
+          explode: false
+          in: query
+          name: minCount
+          schema:
+            default: 1
+            description: Minimum archive count for a tag to be included
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/TagStatDTO"
+                type:
+                  - array
+                  - "null"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: List tags with archive counts
+      tags:
+        - Tags
+  /tags/previews:
+    post:
+      description: Return the newest archives for each requested tag (first 24 unique tags). Convenience endpoint for the UI.
+      operationId: getTagPreviews
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TagPreviewsInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TagPreviewsOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Preview newest archives per tag (UI convenience endpoint)
+      tags:
+        - Tags
+servers:
+  - url: /api/v1
+tags:
+  - description: Library archives, pages, thumbnails, downloads and metadata
+    name: Archives
+  - description: Tag statistics and previews
+    name: Tags
+  - description: Background job status and control
+    name: Jobs
+  - description: Library operations such as scanning and missing-archive handling
+    name: Library
+  - description: Health, server information and maintenance
+    name: System

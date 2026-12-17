@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { api } from '@/api/client';
-import type { Archive, CacheClearTarget, JobTask, SearchResponse, TagPreviewsResponse } from '@/api/types';
+import type { Archive, CacheClearTarget, JobTask, RandomResponse, SearchResponse, TagPreviewsResponse } from '@/api/types';
 import { useI18n, type MessageKey } from '@/i18n';
 import { formatBytes } from '@/lib/format';
 import {
@@ -41,19 +41,19 @@ export function useToggleFavoriteMutation() {
               ...old,
               pages: old.pages.map((p) => ({
                 ...p,
-                data: patchArchiveFavoriteInList(p.data, archiveId, isFavorite, favoritedAt) ?? p.data,
+                items: patchArchiveFavoriteInList(p.items, archiveId, isFavorite, favoritedAt) ?? p.items,
               })),
             }
           : old
       );
       queryClient.setQueriesData<SearchResponse>({ queryKey: queryKeys.continueReading }, (old) =>
-        old ? { ...old, data: patchArchiveFavoriteInList(old.data, archiveId, isFavorite, favoritedAt) ?? old.data } : old
+        old ? { ...old, items: patchArchiveFavoriteInList(old.items, archiveId, isFavorite, favoritedAt) ?? old.items } : old
       );
       queryClient.setQueriesData<SearchResponse>({ queryKey: queryKeys.homeNewArrivals }, (old) =>
-        old ? { ...old, data: patchArchiveFavoriteInList(old.data, archiveId, isFavorite, favoritedAt) ?? old.data } : old
+        old ? { ...old, items: patchArchiveFavoriteInList(old.items, archiveId, isFavorite, favoritedAt) ?? old.items } : old
       );
-      queryClient.setQueriesData<{ data: Archive[] }>({ queryKey: queryKeys.randomArchivesRoot }, (old) =>
-        old ? { ...old, data: patchArchiveFavoriteInList(old.data, archiveId, isFavorite, favoritedAt) ?? old.data } : old
+      queryClient.setQueriesData<RandomResponse>({ queryKey: queryKeys.randomArchivesRoot }, (old) =>
+        old ? { ...old, items: patchArchiveFavoriteInList(old.items, archiveId, isFavorite, favoritedAt) ?? old.items } : old
       );
       queryClient.setQueriesData<TagPreviewsResponse>({ queryKey: queryKeys.homeArtistPreviewsRoot }, (old) => {
         if (!old?.previews) return old;
@@ -140,38 +140,28 @@ export function useUpdateThumbnailPageMutation() {
 }
 
 export function useLaunchJobMutation() {
-  const queryClient = useQueryClient();
   const { notify, trackJob } = useJobActions();
-  const { t, translateError } = useI18n();
+  const { translateError } = useI18n();
 
   return useMutation({
     mutationFn: async (vars: {
       task: JobTask;
       force?: boolean;
-      fallbackSuccessKey: MessageKey;
       errorKey?: MessageKey;
     }) => {
       switch (vars.task) {
-        case 'library_scan':
+        case 'libraryScan':
           return api.scanLibrary();
-        case 'reapply_path_rules':
+        case 'reapplyPathRules':
           return api.reapplyPathRules();
-        case 'regen_thumbs':
+        case 'regenThumbs':
           return api.regenThumbs(Boolean(vars.force));
         default:
           throw new Error(`Unsupported job task: ${vars.task}`);
       }
     },
     onSuccess: async (res, vars) => {
-      if (res.job) {
-        trackJob(res.job, vars.task, undefined, {
-          alreadyRunning: Boolean(res.already_running),
-          force: vars.force,
-        });
-      } else {
-        await queryClient.invalidateQueries();
-        notify(t(vars.fallbackSuccessKey), 'success');
-      }
+      trackJob(res.id, vars.task);
     },
     onError: (err, vars) => {
       notify(translateError(err, vars.errorKey ?? 'common.failed'), 'error');
@@ -188,14 +178,14 @@ export function useClearCacheMutation() {
     mutationFn: (target: CacheClearTarget) => api.clearSystemCache(target),
     onSuccess: async (res, target) => {
       await queryClient.invalidateQueries({ queryKey: queryKeys.systemStatus });
-      if (res.removed_files === 0) {
+      if (res.removedFiles === 0) {
         notify(t('settings.cacheAlreadyClean'), 'info');
       } else {
-        const key = target === 'page_thumbs' ? 'settings.clearPageCacheDone' : 'settings.pruneOrphansDone';
+        const key = target === 'pageThumbs' ? 'settings.clearPageCacheDone' : 'settings.pruneOrphansDone';
         notify(
           t(key, {
-            count: formatCount('item', res.removed_files),
-            size: formatBytes(res.freed_bytes),
+            count: formatCount('item', res.removedFiles),
+            size: formatBytes(res.freedBytes),
           }),
           'success'
         );
@@ -214,12 +204,12 @@ export function usePurgeMissingOneMutation() {
 
   return useMutation({
     mutationFn: (id: string) => api.deleteMissingArchive(id),
-    onSuccess: async (res) => {
+    onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.missingArchives }),
         queryClient.invalidateQueries({ queryKey: queryKeys.systemStatus }),
       ]);
-      notify(t('settings.missingPurged', { count: formatCount('item', res.purged ?? 1) }), 'success');
+      notify(t('settings.missingPurged', { count: formatCount('item', 1) }), 'success');
     },
     onError: (err) => {
       notify(translateError(err, 'common.failed'), 'error');

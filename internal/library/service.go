@@ -21,10 +21,8 @@ import (
 )
 
 const (
-	appName        = "nana"
-	appMotd        = "Standalone Go + SQLite Comic Server"
-	appVersion     = "2.0.0"
-	appVersionName = "nana standalone"
+	appName    = "nana"
+	appVersion = "2.0.0"
 )
 
 // Options configures a library Service.
@@ -89,7 +87,7 @@ func (s *Service) Root() archive.ContentRoot {
 	return s.root
 }
 
-// ServerInfo returns application metadata and library counters for GET /api/info.
+// ServerInfo returns application metadata and library counters for GET /api/v1/server-info.
 func (s *Service) ServerInfo(ctx context.Context) (model.ServerInfo, error) {
 	sum, err := s.store.GetLibrarySummary(ctx)
 	if err != nil {
@@ -97,13 +95,10 @@ func (s *Service) ServerInfo(ctx context.Context) (model.ServerInfo, error) {
 	}
 	return model.ServerInfo{
 		Name:                 appName,
-		Motd:                 appMotd,
 		Version:              appVersion,
-		VersionName:          appVersionName,
 		TotalArchives:        sum.ActiveArchives,
 		TotalPagesRead:       sum.TotalPagesRead,
 		ServerTracksProgress: true,
-		NoFunMode:            false,
 		ArchivesPerPage:      s.store.ArchivesPerPage(),
 	}, nil
 }
@@ -193,7 +188,6 @@ func (s *Service) ExtractArchiveMetadata(ctx context.Context, publicID string, a
 		TagsRaw: rawTags,
 		Tags:    extRes.Tags,
 		RelPath: rec.RelPath,
-		NewTags: rawTags,
 		Matched: extRes.Matched,
 	}, nil
 }

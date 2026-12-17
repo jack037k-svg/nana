@@ -1,0 +1,135 @@
+name: API Contract
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'api/openapi.yaml'
+      - 'internal/api/**'
+      - 'internal/model/**'
+      - 'internal/store/**'
+      - 'internal/archive/**'
+      - 'internal/library/**'
+      - 'web/src/api/**'
+      - 'web/package.json'
+      - 'web/pnpm-lock.yaml'
+      - '.spectral.yaml'
+      - '.github/workflows/api-contract.yml'
+      - 'go.mod'
+      - 'go.sum'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'api/openapi.yaml'
+      - 'internal/api/**'
+      - 'internal/model/**'
+      - 'internal/store/**'
+      - 'internal/archive/**'
+      - 'internal/library/**'
+      - 'web/src/api/**'
+      - 'web/package.json'
+      - 'web/pnpm-lock.yaml'
+      - '.spectral.yaml'
+      - '.github/workflows/api-contract.yml'
+      - 'go.mod'
+      - 'go.sum'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  spec-snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Verify committed OpenAPI spec is up to date
+        run: go test ./internal/api -run TestOpenAPISpecSnapshot -count=1
+
+      - name: Vet and test all Go packages
+        run: |
+          go vet ./...
+          go test ./...
+
+  spectral:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Lint OpenAPI spec
+        run: npx --yes @stoplight/spectral-cli@6.15.0 lint api/openapi.yaml
+
+  breaking-change:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Install oasdiff
+        run: go install github.com/oasdiff/oasdiff@v1.41.0
+
+      - name: Check for breaking API changes against base branch
+        run: |
+          set -e
+          if git show "origin/${{ github.base_ref }}:api/openapi.yaml" > /tmp/base-openapi.yaml 2>/dev/null; then
+            oasdiff breaking /tmp/base-openapi.yaml api/openapi.yaml
+          else
+            echo "No base spec found; skipping breaking-change check."
+          fi
+
+  frontend-types:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm --dir web install --frozen-lockfile
+
+      - name: Typecheck and test frontend
+        run: |
+          pnpm --dir web typecheck
+          pnpm --dir web test
+
+      - name: Regenerate API types and verify no diff
+        run: |
+          pnpm --dir web generate:api
+          git diff --exit-code -- web/src/api/generated/openapi.d.ts

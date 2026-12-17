@@ -242,7 +242,7 @@ export function SidebarNavList({ editingNav, categoryStats, frequentTags, onClos
                   }`}
                 >
                   <span className="min-w-0 truncate">{cat.text}</span>
-                  <span className="shrink-0 text-[11px] tabular-nums opacity-70">{formatNumber(cat.weight)}</span>
+                  <span className="shrink-0 text-[11px] tabular-nums opacity-70">{formatNumber(cat.count)}</span>
                 </button>
               );
             })}

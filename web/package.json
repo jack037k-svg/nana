@@ -12,13 +12,15 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "generate:api": "pnpm dlx --package typescript@5.9.3 --package openapi-typescript@7.13.0 openapi-typescript ../api/openapi.yaml -o src/api/generated/openapi.d.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.7",
     "@tanstack/react-virtual": "^3.14.34",
     "lucide-react": "^1.90.0",
     "nosleep.js": "^0.12.0",
+    "openapi-fetch": "^0.17.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router": "^8.5.4"

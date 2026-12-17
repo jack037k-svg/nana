@@ -10,7 +10,7 @@ export interface ReadingQueueContinuation {
   untaggedonly?: boolean;
   hidecompleted?: boolean;
   nextStart: number;
-  recordsFiltered: number;
+  total: number;
   historyOnly?: boolean;
 }
 
@@ -20,7 +20,7 @@ export interface ReadingQueueState {
   continuation?: ReadingQueueContinuation;
 }
 
-const STORAGE_KEY = 'nana.reading-queue.v1';
+const STORAGE_KEY = 'nana.reading-queue.v2';
 const MAX_QUEUE_LEN = 5000;
 
 let cachedQueue: ReadingQueueState | null | undefined = undefined;
@@ -45,7 +45,7 @@ function loadQueue(): ReadingQueueState | null {
       typeof parsed.continuation === 'object' &&
       typeof parsed.continuation.sortby === 'string' &&
       typeof parsed.continuation.nextStart === 'number' &&
-      typeof parsed.continuation.recordsFiltered === 'number'
+      typeof parsed.continuation.total === 'number'
         ? parsed.continuation
         : undefined;
     cachedQueue = { ids, index, continuation };
@@ -220,17 +220,17 @@ export async function resolveAdjacentArchive(
       let ids = [...queue.ids];
       const existingSet = new Set(ids);
 
-      for (let attempt = 0; attempt < 3 && cont && cont.nextStart < cont.recordsFiltered; attempt++) {
+      for (let attempt = 0; attempt < 3 && cont && cont.nextStart < cont.total; attempt++) {
         const activeCont: ReadingQueueContinuation = cont;
         const res = await fetchNextPage(activeCont);
-        const rawList = res.data ?? [];
+        const rawList = res.items ?? [];
         if (rawList.length === 0) {
           cont = undefined;
           break;
         }
 
         const nextStart: number = activeCont.nextStart + rawList.length;
-        const recordsFiltered: number = res.recordsFiltered || activeCont.recordsFiltered;
+        const totalFiltered: number = res.total || activeCont.total;
         const hitUnreadInHistory: boolean = Boolean(
           activeCont.historyOnly && rawList.some((a) => a.lastReadTime <= 0)
         );
@@ -244,9 +244,9 @@ export async function resolveAdjacentArchive(
         }
 
         cont =
-          hitUnreadInHistory || nextStart >= recordsFiltered
+          hitUnreadInHistory || nextStart >= totalFiltered
             ? undefined
-            : { ...activeCont, nextStart, recordsFiltered };
+            : { ...activeCont, nextStart, total: totalFiltered };
 
         if (added.length > 0) {
           const nextIndex = ids.length;

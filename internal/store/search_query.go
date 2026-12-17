@@ -257,6 +257,9 @@ func sortOrderSQL(sortBy, order string) (string, string) {
 		return "a.file_size " + dir + ", a.title_sort_key ASC, a.id ASC", "size"
 	case "favorited", "favorited_at":
 		return "a.favorited_at " + dir + ", a.title_sort_key ASC, a.id ASC", "favorited"
+	case "artist":
+		// First visible artist tag (by name_lower); archives without one sort as empty.
+		return "(SELECT t.name_lower FROM archive_tags at JOIN tags t ON t.id = at.tag_id WHERE at.archive_id = a.id AND at.source <> 'suppressed' AND t.namespace = 'artist' ORDER BY t.name_lower ASC LIMIT 1) " + dir + ", a.title_sort_key ASC, a.id ASC", "artist"
 	default:
 		return "a.title_sort_key " + dir + ", a.id " + dir, "title"
 	}

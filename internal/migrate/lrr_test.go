@@ -107,7 +107,7 @@ func TestImportLRRBackupSelfContained(t *testing.T) {
 				Title:    toDoubleEncodedUTF8("星降る街の図書館 第1巻"),
 				Filename: "Starlit Library Vol.1",
 				Summary:  toDoubleEncodedUTF8("第1巻のあらすじ"),
-				Tags:     toDoubleEncodedUTF8("artist:桜井ハル, fantasy, language:japanese"),
+				Tags:     toDoubleEncodedUTF8("artist:テスト作家, fantasy, language:japanese"),
 				Progress: 2,
 				IsNew:    &isNewFalse,
 				Toc: []model.TocEntry{
@@ -119,7 +119,7 @@ func TestImportLRRBackupSelfContained(t *testing.T) {
 				Title:    toDoubleEncodedUTF8("星降る街の図書館 第2巻"),
 				Filename: "Starlit Library Vol.2",
 				Summary:  "Second volume",
-				Tags:     toDoubleEncodedUTF8("artist:桜井ハル, fantasy, language:japanese"),
+				Tags:     toDoubleEncodedUTF8("artist:テスト作家, fantasy, language:japanese"),
 			},
 			{
 				// Stem fallback matching when legacy SHA-1 does not match.

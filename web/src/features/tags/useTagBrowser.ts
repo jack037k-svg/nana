@@ -86,7 +86,7 @@ export function useTagBrowser(mode: 'tags' | 'artists') {
             items = shuffleArray(items, createSeededRng(randomSeed));
           } else {
             items = [...items].sort(
-              (a, b) => b.stat.weight - a.stat.weight || compareStrings(a.displayLabel, b.displayLabel, locale)
+              (a, b) => b.stat.count - a.stat.count || compareStrings(a.displayLabel, b.displayLabel, locale)
             );
           }
         }

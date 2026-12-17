@@ -17,8 +17,8 @@ export function JobProgressCard({
   variant = 'panel',
 }: JobProgressCardProps) {
   const { t, formatNumber } = useI18n();
-  const label = t(getJobLabelKey(job.task, job.notes));
-  const phaseKey = getJobPhaseKey(job.notes?.phase);
+  const label = t(getJobLabelKey(job.task, job.force));
+  const phaseKey = getJobPhaseKey(job.phase);
   const progress = getJobProgress(job);
 
   const containerClass =
