@@ -273,6 +273,132 @@ func TestV1BoundaryBehaviors(t *testing.T) {
 	}
 }
 
+func TestTaggerReconcileAPI(t *testing.T) {
+	mux, _ := setupTestAPI(t)
+	// "[Alpha] ..." yields auto artist:Alpha via the default path rules;
+	// uploaded form tags would become manual instead.
+	id := uploadViaV1(t, mux, "[Alpha] Tagger.cbz", "")
+
+	type reconcileResp struct {
+		ArchiveID       string   `json:"archiveId"`
+		Inserted        []string `json:"inserted"`
+		Deleted         []string `json:"deleted"`
+		SkippedExisting []string `json:"skippedExisting"`
+		Suppressed      []string `json:"suppressed"`
+	}
+	post := func(path, body string) (int, []byte) {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.Bytes()
+	}
+
+	code, bodyBytes := post("/api/v1/archives/"+id+"/tagger-tags",
+		`{"tags":["character:Hero","attribute:glasses","fantasy","artist:Alpha"]}`)
+	if code != http.StatusOK {
+		t.Fatalf("tagger reconcile status=%d body=%s", code, bodyBytes)
+	}
+	var res reconcileResp
+	if err := json.Unmarshal(bodyBytes, &res); err != nil {
+		t.Fatalf("decode reconcile: %v body=%s", err, bodyBytes)
+	}
+	eq := func(what string, got, want []string) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s = %v, want %v", what, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("%s = %v, want %v", what, got, want)
+			}
+		}
+	}
+	if res.ArchiveID != id {
+		t.Fatalf("archiveId = %q, want %q", res.ArchiveID, id)
+	}
+	eq("inserted", res.Inserted, []string{"fantasy", "attribute:glasses", "character:Hero"})
+	eq("skippedExisting", res.SkippedExisting, []string{"artist:Alpha"})
+	eq("suppressed", res.Suppressed, []string{})
+	eq("deleted", res.Deleted, []string{})
+
+	// Source is exposed on archive reads; the auto tag stays auto even though
+	// it was part of the tagger's desired set.
+	arc := getArchiveV1(t, mux, id)
+	srcByRaw := map[string]string{}
+	for _, tg := range arc.Tags {
+		srcByRaw[tg.Raw] = tg.Source
+	}
+	if srcByRaw["character:Hero"] != "tagger" || srcByRaw["attribute:glasses"] != "tagger" || srcByRaw["fantasy"] != "tagger" {
+		t.Fatalf("tagger sources wrong: %v", srcByRaw)
+	}
+	if srcByRaw["artist:Alpha"] != "auto" {
+		t.Fatalf("artist:Alpha source = %q, want auto (%v)", srcByRaw["artist:Alpha"], srcByRaw)
+	}
+
+	// Idempotent: same desired set is a no-op and lists nothing.
+	code, bodyBytes = post("/api/v1/archives/"+id+"/tagger-tags",
+		`{"tags":["character:Hero","attribute:glasses","fantasy","artist:Alpha"]}`)
+	if code != http.StatusOK {
+		t.Fatalf("tagger reconcile repeat status=%d body=%s", code, bodyBytes)
+	}
+	res = reconcileResp{}
+	if err := json.Unmarshal(bodyBytes, &res); err != nil {
+		t.Fatalf("decode repeat: %v", err)
+	}
+	eq("repeat inserted", res.Inserted, []string{})
+	eq("repeat deleted", res.Deleted, []string{})
+
+	// User removes the tagger tag "fantasy" via PATCH (tagger -> suppressed);
+	// the tagger must not resurrect it.
+	patchReq := httptest.NewRequest(http.MethodPatch, "/api/v1/archives/"+id,
+		strings.NewReader(`{"tags":["artist:Alpha","character:Hero","attribute:glasses"]}`))
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchRec := httptest.NewRecorder()
+	mux.ServeHTTP(patchRec, patchReq)
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("patch suppress status=%d body=%s", patchRec.Code, patchRec.Body.String())
+	}
+	code, bodyBytes = post("/api/v1/archives/"+id+"/tagger-tags",
+		`{"tags":["character:Hero","attribute:glasses","fantasy","artist:Alpha"]}`)
+	if code != http.StatusOK {
+		t.Fatalf("tagger reconcile after suppress status=%d body=%s", code, bodyBytes)
+	}
+	res = reconcileResp{}
+	if err := json.Unmarshal(bodyBytes, &res); err != nil {
+		t.Fatalf("decode after suppress: %v", err)
+	}
+	eq("after suppress inserted", res.Inserted, []string{})
+	eq("after suppress suppressed", res.Suppressed, []string{"fantasy"})
+	if _, ok := tagSet(getArchiveV1(t, mux, id))["fantasy"]; ok {
+		t.Fatalf("user-removed tagger tag resurrected")
+	}
+
+	// Empty desired set deletes only tagger-owned tags.
+	code, bodyBytes = post("/api/v1/archives/"+id+"/tagger-tags", `{"tags":[]}`)
+	if code != http.StatusOK {
+		t.Fatalf("tagger reconcile empty status=%d body=%s", code, bodyBytes)
+	}
+	res = reconcileResp{}
+	if err := json.Unmarshal(bodyBytes, &res); err != nil {
+		t.Fatalf("decode empty: %v", err)
+	}
+	eq("empty deleted", res.Deleted, []string{"attribute:glasses", "character:Hero"})
+	if _, ok := tagSet(getArchiveV1(t, mux, id))["artist:Alpha"]; !ok {
+		t.Fatalf("auto tag deleted by empty tagger reconcile")
+	}
+
+	// Reserved namespace is rejected, unknown archive is 404.
+	code, bodyBytes = post("/api/v1/archives/"+id+"/tagger-tags", `{"tags":["date_added:123"]}`)
+	if code != http.StatusBadRequest {
+		t.Fatalf("date_added status=%d body=%s, want 400", code, bodyBytes)
+	}
+	code, bodyBytes = post("/api/v1/archives/0000000000000000/tagger-tags", `{"tags":["tag:x"]}`)
+	if code != http.StatusNotFound || !strings.Contains(string(bodyBytes), `"code":"archive_not_found"`) {
+		t.Fatalf("unknown status=%d body=%s, want 404 archive_not_found", code, bodyBytes)
+	}
+}
+
 func TestArtistSortAPI(t *testing.T) {
 	mux, _ := setupTestAPI(t)
 	// Title order (Apple < Zebra) is the opposite of artist order (Alpha < Zulu).

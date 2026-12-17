@@ -9,6 +9,7 @@ import {
   formatTagDisplayText,
   normalizeTagKey,
   parseSingleTagInput,
+  tagSourceLabelKey,
   type TagDraft,
 } from '@/lib/tags';
 import { recordTagInteraction } from '@/stores/frequentTags';
@@ -241,6 +242,14 @@ export function TagChipEditor({ value, onChange }: TagChipEditorProps) {
                           <span className="mr-0.5 shrink-0 font-semibold text-[var(--accent)]">{tag.namespace}:</span>
                         )}
                         <span className="font-medium">{display}</span>
+                        {(() => {
+                          const sourceKey = tagSourceLabelKey(tag.source);
+                          return sourceKey ? (
+                            <span className="ml-1 flex-none rounded-full bg-[var(--surface-3)] px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none text-[var(--fg-muted)]">
+                              {t(sourceKey)}
+                            </span>
+                          ) : null;
+                        })()}
                       </button>
                       <button
                         type="button"

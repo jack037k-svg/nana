@@ -46,6 +46,26 @@ export function normalizeTagKey(namespace: string | null | undefined, text: stri
 export interface TagDraft {
   namespace: string;
   text: string;
+  /**
+   * Origin of the tag as loaded from the server (auto/manual/tagger).
+   * Display-only: it is never serialized back to the API, and drafts created
+   * in the editor leave it undefined.
+   */
+  source?: string;
+}
+
+/** Maps a server tag source to its i18n label key, or null when unknown/absent. */
+export function tagSourceLabelKey(source: string | null | undefined): MessageKey | null {
+  switch ((source ?? '').trim().toLowerCase()) {
+    case 'auto':
+      return 'tag.source.auto';
+    case 'manual':
+      return 'tag.source.manual';
+    case 'tagger':
+      return 'tag.source.tagger';
+    default:
+      return null;
+  }
 }
 
 export const TAG_NAMESPACE_RE = /^[a-zA-Z_][\w-]*$/;
@@ -109,8 +129,12 @@ export function parseSingleTagInput(raw: string): TagDraft {
 }
 
 /** Converts structured archive tags into editable drafts, preserving order. */
-export function toTagDrafts(tags: readonly Pick<Tag, 'namespace' | 'text'>[]): TagDraft[] {
-  return tags.map((t) => ({ namespace: (t.namespace ?? '').trim(), text: t.text }));
+export function toTagDrafts(tags: readonly Pick<Tag, 'namespace' | 'text' | 'source'>[]): TagDraft[] {
+  return tags.map((t) => {
+    const draft: TagDraft = { namespace: (t.namespace ?? '').trim(), text: t.text };
+    if (t.source) draft.source = t.source;
+    return draft;
+  });
 }
 
 /**

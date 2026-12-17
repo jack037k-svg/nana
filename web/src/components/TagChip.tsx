@@ -40,6 +40,8 @@ export interface TagChipProps {
   namespace?: string | null;
   text: string;
   count?: number;
+  /** Small origin badge label (e.g. auto/manual/tagger); omitted by default. */
+  sourceBadge?: string;
   highlight?: string;
   selected?: boolean;
   active?: boolean;
@@ -53,6 +55,7 @@ export function TagChip({
   namespace,
   text,
   count,
+  sourceBadge,
   highlight,
   selected = false,
   active = false,
@@ -85,6 +88,11 @@ export function TagChip({
           {renderHighlighted(displayText, highlight)}
         </span>
       </span>
+      {sourceBadge && (
+        <span className="tag-chip-count ml-0.5 flex-none rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none">
+          {sourceBadge}
+        </span>
+      )}
       {typeof count === 'number' && count > 0 && (
         <span className="tag-chip-count ml-0.5 shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums leading-none">
           {count}

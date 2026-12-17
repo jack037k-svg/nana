@@ -175,6 +175,38 @@ func (s *Server) batchTags(ctx context.Context, in *batchTagsInput) (*batchTagsO
 	return out, nil
 }
 
+// ---------- POST /archives/{id}/tagger-tags ----------
+
+type taggerTagsInput struct {
+	ID   string `path:"id" doc:"Archive public ID" minLength:"1"`
+	Body struct {
+		Tags []string `json:"tags" doc:"Full desired tagger-owned tag set as namespace:text strings; an empty list removes all tagger tags" maxItems:"100"`
+	}
+}
+
+type taggerTagsOutput struct {
+	Body taggerReconcileDTO
+}
+
+func (s *Server) reconcileTaggerTags(ctx context.Context, in *taggerTagsInput) (*taggerTagsOutput, error) {
+	parsedTags, err := parseTagStrings(in.Body.Tags)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range parsedTags {
+		if strings.EqualFold(strings.TrimSpace(t.Namespace), "date_added") {
+			return nil, validationProblem("tag namespace \"date_added\" is reserved")
+		}
+	}
+	result, err := s.store.ReconcileTaggerTags(ctx, in.ID, parsedTags)
+	if err != nil {
+		return nil, storeProblem(err, "archive_not_found")
+	}
+	out := &taggerTagsOutput{}
+	out.Body = toTaggerReconcileDTO(in.ID, result)
+	return out, nil
+}
+
 // ---------- POST /archives (upload, streaming) ----------
 
 type uploadInput struct {
@@ -712,6 +744,13 @@ func (s *Server) registerArchives(api huma.API) {
 		Description:  "Atomically add or remove tags on multiple archives. The whole batch is rolled back if any archive is not found or any tag is invalid.",
 		MaxBodyBytes: 4 << 20,
 	}, s.batchTags)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "reconcileArchiveTaggerTags", Method: http.MethodPost, Path: "/archives/{id}/tagger-tags",
+		Summary: "Reconcile tags owned by the external tagger", Tags: []string{"Archives"},
+		Description:  "Atomically replace the tags owned by the external tagger (source 'tagger') with the desired set. Tags already present as manual, auto, or suppressed are left unchanged and reported as skipped; stale tagger tags absent from the desired set are deleted. Repeating the same request is a no-op.",
+		MaxBodyBytes: jsonMax,
+	}, s.reconcileTaggerTags)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "uploadArchive", Method: http.MethodPost, Path: "/archives",

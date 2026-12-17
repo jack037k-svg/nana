@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS tags (
 CREATE INDEX IF NOT EXISTS idx_tags_ns_lower ON tags(namespace, name_lower);
 CREATE INDEX IF NOT EXISTS idx_tags_lower ON tags(name_lower);
 
--- source: 'auto' (path rules), 'manual' (user or imported), 'suppressed' (auto tag explicitly removed by user)
+-- source: 'auto' (path rules), 'manual' (user or imported), 'tagger' (external tagger reconcile),
+-- 'suppressed' (system tag explicitly removed by user; blocks resurrection by every producer)
 CREATE TABLE IF NOT EXISTS archive_tags (
 	archive_id INTEGER NOT NULL REFERENCES archives(id) ON DELETE CASCADE,
 	tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,

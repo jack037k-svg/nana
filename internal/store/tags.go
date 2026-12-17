@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -197,7 +198,7 @@ func loadDesiredAndExistingTagsTx(ctx context.Context, tx *sql.Tx, archiveID int
 	return desired, existing, nil
 }
 
-// applyAutoTagsTx reconciles 'auto' tags without overriding 'manual' or 'suppressed' entries.
+// applyAutoTagsTx reconciles 'auto' tags without overriding 'manual', 'tagger', or 'suppressed' entries.
 // Returns changed=true if any archive_tags row was inserted or deleted.
 func applyAutoTagsTx(ctx context.Context, tx *sql.Tx, archiveID int64, autoTags []model.Tag, tagCache map[string]int64) (bool, error) {
 	desired, existing, err := loadDesiredAndExistingTagsTx(ctx, tx, archiveID, autoTags, tagCache)
@@ -241,7 +242,7 @@ func replaceUserTagsTx(ctx context.Context, tx *sql.Tx, archiveID int64, wantTag
 	for tid, src := range existing {
 		if _, keep := desired[tid]; !keep {
 			switch src {
-			case "auto":
+			case "auto", "tagger":
 				if _, err := tx.ExecContext(ctx, `UPDATE archive_tags SET source = 'suppressed' WHERE archive_id = ? AND tag_id = ?`, archiveID, tid); err != nil {
 					return err
 				}
@@ -266,6 +267,156 @@ func replaceUserTagsTx(ctx context.Context, tx *sql.Tx, archiveID int64, wantTag
 		}
 	}
 	return nil
+}
+
+// TaggerReconcileResult reports how a tagger reconcile changed an archive's tags.
+// Already-tagger tags in the desired set appear in none of the lists (kept as-is).
+type TaggerReconcileResult struct {
+	Inserted        []model.Tag
+	Deleted         []model.Tag
+	SkippedExisting []model.Tag
+	Suppressed      []model.Tag
+}
+
+// ReconcileTaggerTags makes the 'tagger'-owned tags of one archive match the desired set.
+// Tags absent from the archive are inserted as 'tagger'; stale 'tagger' rows are deleted.
+// Rows owned by any other source ('manual', 'auto') and 'suppressed' tombstones are never
+// modified, so user edits always win over the tagger's desired set.
+func (s *Store) ReconcileTaggerTags(ctx context.Context, publicID string, desired []model.Tag) (TaggerReconcileResult, error) {
+	result := TaggerReconcileResult{
+		Inserted:        []model.Tag{},
+		Deleted:         []model.Tag{},
+		SkippedExisting: []model.Tag{},
+		Suppressed:      []model.Tag{},
+	}
+
+	seen := make(map[string]struct{}, len(desired))
+	unique := make([]model.Tag, 0, len(desired))
+	for _, t := range desired {
+		key, err := validateBatchTag(t)
+		if err != nil {
+			return result, err
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		unique = append(unique, t)
+	}
+
+	err := s.withTagWriteTx(ctx, func(tx *sql.Tx) error {
+		var internalID int64
+		err := tx.QueryRowContext(ctx, `SELECT id FROM archives WHERE public_id = ? AND missing_since = 0`, publicID).Scan(&internalID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+
+		tagCache := make(map[string]int64, len(unique))
+		desiredByID := make(map[int64]model.Tag, len(unique))
+		for _, t := range unique {
+			tid, err := ensureTagIDTx(ctx, tx, t, tagCache)
+			if err != nil {
+				return err
+			}
+			ns := strings.ToLower(strings.TrimSpace(t.Namespace))
+			text := strings.TrimSpace(t.Text)
+			desiredByID[tid] = model.Tag{
+				Raw:       model.FormatTag(ns, text),
+				Namespace: ns,
+				Text:      text,
+				Source:    "tagger",
+			}
+		}
+
+		type existingTag struct {
+			src string
+			tag model.Tag
+		}
+		existing := make(map[int64]existingTag)
+		rows, err := tx.QueryContext(ctx, `
+			SELECT at.tag_id, at.source, t.namespace, t.name
+			FROM archive_tags at
+			JOIN tags t ON t.id = at.tag_id
+			WHERE at.archive_id = ?
+		`, internalID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var tid int64
+			var src, ns, name string
+			if err := rows.Scan(&tid, &src, &ns, &name); err != nil {
+				rows.Close()
+				return err
+			}
+			existing[tid] = existingTag{src: src, tag: model.Tag{
+				Raw:       model.FormatTag(ns, name),
+				Namespace: ns,
+				Text:      name,
+				Source:    src,
+			}}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		changed := false
+		for tid, tag := range desiredByID {
+			ex, ok := existing[tid]
+			switch {
+			case !ok:
+				if _, err := tx.ExecContext(ctx, `INSERT INTO archive_tags (archive_id, tag_id, source) VALUES (?, ?, 'tagger')`, internalID, tid); err != nil {
+					return err
+				}
+				result.Inserted = append(result.Inserted, tag)
+				changed = true
+			case ex.src == "suppressed":
+				result.Suppressed = append(result.Suppressed, tag)
+			case ex.src != "tagger":
+				result.SkippedExisting = append(result.SkippedExisting, ex.tag)
+			}
+		}
+		for tid, ex := range existing {
+			if ex.src != "tagger" {
+				continue
+			}
+			if _, keep := desiredByID[tid]; keep {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM archive_tags WHERE archive_id = ? AND tag_id = ?`, internalID, tid); err != nil {
+				return err
+			}
+			result.Deleted = append(result.Deleted, ex.tag)
+			changed = true
+		}
+
+		if changed {
+			return syncArchiveFTSTx(ctx, tx, internalID)
+		}
+		return nil
+	})
+	if err != nil {
+		return TaggerReconcileResult{}, err
+	}
+
+	sortTagsByNamespaceText := func(tags []model.Tag) {
+		sort.Slice(tags, func(i, j int) bool {
+			if tags[i].Namespace != tags[j].Namespace {
+				return tags[i].Namespace < tags[j].Namespace
+			}
+			return tags[i].Text < tags[j].Text
+		})
+	}
+	sortTagsByNamespaceText(result.Inserted)
+	sortTagsByNamespaceText(result.Deleted)
+	sortTagsByNamespaceText(result.SkippedExisting)
+	sortTagsByNamespaceText(result.Suppressed)
+	return result, nil
 }
 
 func syncArchiveFTSTx(ctx context.Context, tx *sql.Tx, archiveID int64) error {
@@ -346,7 +497,7 @@ func loadTagsForArchives(ctx context.Context, q queryer, ids []int64) (map[int64
 		chunk := ids[start:min(start+sqlInChunkSize, len(ids))]
 		placeholders, args := int64InClause(chunk)
 		rows, err := q.QueryContext(ctx, `
-			SELECT at.archive_id, t.namespace, t.name
+			SELECT at.archive_id, t.namespace, t.name, at.source
 			FROM archive_tags at
 			JOIN tags t ON t.id = at.tag_id
 			WHERE at.archive_id IN (`+placeholders+`) AND at.source != 'suppressed'
@@ -357,8 +508,8 @@ func loadTagsForArchives(ctx context.Context, q queryer, ids []int64) (map[int64
 		}
 		for rows.Next() {
 			var aid int64
-			var ns, name string
-			if err := rows.Scan(&aid, &ns, &name); err != nil {
+			var ns, name, src string
+			if err := rows.Scan(&aid, &ns, &name, &src); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -366,6 +517,7 @@ func loadTagsForArchives(ctx context.Context, q queryer, ids []int64) (map[int64
 				Raw:       model.FormatTag(ns, name),
 				Namespace: ns,
 				Text:      name,
+				Source:    src,
 			})
 		}
 		if err := rows.Err(); err != nil {
@@ -433,8 +585,8 @@ type ArchiveTagDelta struct {
 }
 
 // BatchUpdateArchiveTags applies per-archive tag additions/removals atomically.
-// Add semantics: absent -> manual insert, suppressed -> manual, manual/auto -> unchanged.
-// Remove semantics: manual -> delete, auto -> suppressed, suppressed/absent -> unchanged.
+// Add semantics: absent -> manual insert, suppressed -> manual, manual/auto/tagger -> unchanged.
+// Remove semantics: manual -> delete, auto/tagger -> suppressed, suppressed/absent -> unchanged.
 // These mirror replaceUserTagsTx so single and batch updates behave identically.
 func (s *Store) BatchUpdateArchiveTags(ctx context.Context, updates []ArchiveTagDelta) (int, error) {
 	if len(updates) == 0 {
@@ -548,7 +700,7 @@ func applyTagDeltaTx(ctx context.Context, tx *sql.Tx, archiveID int64, u Archive
 				return false, err
 			}
 			changed = true
-		case "auto":
+		case "auto", "tagger":
 			if _, err := tx.ExecContext(ctx, `UPDATE archive_tags SET source = 'suppressed' WHERE archive_id = ? AND tag_id = ?`, archiveID, tagID); err != nil {
 				return false, err
 			}

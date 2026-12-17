@@ -6,10 +6,14 @@ import (
 )
 
 // Tag represents a structured tag (optional namespace + text).
+// Source records which producer attached the tag to an archive
+// ("auto", "manual", or "tagger"); it is populated only for tags loaded
+// from the store and stays empty for freshly parsed tags.
 type Tag struct {
 	Raw       string `json:"raw"`
 	Namespace string `json:"namespace"`
 	Text      string `json:"text"`
+	Source    string `json:"source,omitempty"`
 }
 
 // ParseTags splits a comma-separated tag string into deduplicated structured tags.

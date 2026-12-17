@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"nana/internal/model"
+	"nana/internal/store"
 )
 
 // archiveDTO mirrors model.Archive with explicit documentation for generated clients.
@@ -12,7 +13,7 @@ type archiveDTO struct {
 	Title        string           `json:"title" doc:"Archive title"`
 	Filename     string           `json:"filename" doc:"Path relative to the content root"`
 	TagsRaw      string           `json:"tagsRaw" doc:"Derived comma-separated tag list (namespace:text entries)"`
-	Tags         []model.Tag      `json:"tags" doc:"Visible tags (auto-derived and manual)"`
+	Tags         []model.Tag      `json:"tags" doc:"Visible tags with their source (auto, manual, or tagger)"`
 	Summary      string           `json:"summary" doc:"Archive summary"`
 	IsNew        bool             `json:"isNew" doc:"Whether the archive is marked new"`
 	IsFavorite   bool             `json:"isFavorite" doc:"Whether the archive is favorited"`
@@ -107,6 +108,32 @@ func toSystemStatusDTO(in model.SystemStatus) systemStatusDTO {
 		PageCacheLimitBytes: in.PageCacheLimitBytes, OrphanThumbsCount: in.OrphanThumbsCount,
 		OrphanThumbsBytes: in.OrphanThumbsBytes, ScannerRunning: in.ScannerRunning,
 		WatchFS: in.WatchFS, ScanIntervalSec: in.ScanIntervalSec, RulesCount: in.RulesCount,
+	}
+}
+
+type taggerReconcileDTO struct {
+	ArchiveID       string   `json:"archiveId" doc:"Archive public ID"`
+	Inserted        []string `json:"inserted" doc:"Tags newly inserted with source 'tagger'"`
+	Deleted         []string `json:"deleted" doc:"Previously tagger-owned tags removed because they were absent from the desired set"`
+	SkippedExisting []string `json:"skippedExisting" doc:"Desired tags already present under another source (manual or auto) and left unchanged"`
+	Suppressed      []string `json:"suppressed" doc:"Desired tags blocked by a suppressed row (previously removed by the user)"`
+}
+
+func tagRaws(tags []model.Tag) []string {
+	out := make([]string, 0, len(tags))
+	for _, t := range tags {
+		out = append(out, model.FormatTag(t.Namespace, t.Text))
+	}
+	return out
+}
+
+func toTaggerReconcileDTO(archiveID string, r store.TaggerReconcileResult) taggerReconcileDTO {
+	return taggerReconcileDTO{
+		ArchiveID:       archiveID,
+		Inserted:        tagRaws(r.Inserted),
+		Deleted:         tagRaws(r.Deleted),
+		SkippedExisting: tagRaws(r.SkippedExisting),
+		Suppressed:      tagRaws(r.Suppressed),
 	}
 }
 

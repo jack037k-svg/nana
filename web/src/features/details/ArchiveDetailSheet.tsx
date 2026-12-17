@@ -19,7 +19,7 @@ import { TagChip } from '@/components/TagChip';
 import { useOpenArchive } from '@/hooks/useOpenArchive';
 import { useI18n } from '@/i18n';
 import { formatBytes, formatTimestamp, getProgressPercent } from '@/lib/format';
-import { formatTagQuery } from '@/lib/tags';
+import { formatTagQuery, tagSourceLabelKey } from '@/lib/tags';
 import { queryKeys } from '@/queries/keys';
 import { useDeleteArchiveMutation, useToggleFavoriteMutation } from '@/queries/mutations';
 import { recordTagInteraction } from '@/stores/frequentTags';
@@ -225,6 +225,10 @@ export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps
                 key={tag.raw}
                 namespace={tag.namespace}
                 text={tag.text}
+                sourceBadge={(() => {
+                  const sourceKey = tagSourceLabelKey(tag.source);
+                  return sourceKey ? t(sourceKey) : undefined;
+                })()}
                 onClick={() => {
                   recordTagInteraction(tag.namespace, tag.text);
                   onClose();

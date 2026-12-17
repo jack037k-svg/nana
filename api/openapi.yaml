@@ -46,7 +46,7 @@ components:
           description: Archive summary
           type: string
         tags:
-          description: Visible tags (auto-derived and manual)
+          description: Visible tags with their source (auto, manual, or tagger)
           items:
             $ref: "#/components/schemas/Tag"
           type:
@@ -763,6 +763,8 @@ components:
           type: string
         raw:
           type: string
+        source:
+          type: string
         text:
           type: string
       required:
@@ -837,6 +839,61 @@ components:
         - namespace
         - text
         - count
+      type: object
+    TaggerReconcileDTO:
+      additionalProperties: false
+      properties:
+        archiveId:
+          description: Archive public ID
+          type: string
+        deleted:
+          description: Previously tagger-owned tags removed because they were absent from the desired set
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        inserted:
+          description: Tags newly inserted with source 'tagger'
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        skippedExisting:
+          description: Desired tags already present under another source (manual or auto) and left unchanged
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        suppressed:
+          description: Desired tags blocked by a suppressed row (previously removed by the user)
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+      required:
+        - archiveId
+        - inserted
+        - deleted
+        - skippedExisting
+        - suppressed
+      type: object
+    TaggerTagsInputBody:
+      additionalProperties: false
+      properties:
+        tags:
+          description: Full desired tagger-owned tag set as namespace:text strings; an empty list removes all tagger tags
+          items:
+            type: string
+          maxItems: 100
+          type:
+            - array
+            - "null"
+      required:
+        - tags
       type: object
     TocEntry:
       additionalProperties: false
@@ -1382,6 +1439,41 @@ paths:
         "304":
           description: Not Modified (ETag matched)
       summary: Stream a page image
+      tags:
+        - Archives
+  /archives/{id}/tagger-tags:
+    post:
+      description: Atomically replace the tags owned by the external tagger (source 'tagger') with the desired set. Tags already present as manual, auto, or suppressed are left unchanged and reported as skipped; stale tagger tags absent from the desired set are deleted. Repeating the same request is a no-op.
+      operationId: reconcileArchiveTaggerTags
+      parameters:
+        - description: Archive public ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Archive public ID
+            minLength: 1
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaggerTagsInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaggerReconcileDTO"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Reconcile tags owned by the external tagger
       tags:
         - Archives
   /archives/{id}/thumbnail:

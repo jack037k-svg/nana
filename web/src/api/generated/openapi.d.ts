@@ -176,6 +176,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/archives/{id}/tagger-tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reconcile tags owned by the external tagger
+         * @description Atomically replace the tags owned by the external tagger (source 'tagger') with the desired set. Tags already present as manual, auto, or suppressed are left unchanged and reported as skipped; stale tagger tags absent from the desired set are deleted. Repeating the same request is a no-op.
+         */
+        post: operations["reconcileArchiveTaggerTags"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/archives/{id}/thumbnail": {
         parameters: {
             query?: never;
@@ -606,7 +626,7 @@ export interface components {
             size: number;
             /** @description Archive summary */
             summary: string;
-            /** @description Visible tags (auto-derived and manual) */
+            /** @description Visible tags with their source (auto, manual, or tagger) */
             tags: components["schemas"]["Tag"][] | null;
             /** @description Derived comma-separated tag list (namespace:text entries) */
             tagsRaw: string;
@@ -1060,6 +1080,7 @@ export interface components {
         Tag: {
             namespace: string;
             raw: string;
+            source?: string;
             text: string;
         };
         TagPreviewEntryDTO: {
@@ -1096,6 +1117,22 @@ export interface components {
             namespace: string;
             /** @description Tag text */
             text: string;
+        };
+        TaggerReconcileDTO: {
+            /** @description Archive public ID */
+            archiveId: string;
+            /** @description Previously tagger-owned tags removed because they were absent from the desired set */
+            deleted: string[] | null;
+            /** @description Tags newly inserted with source 'tagger' */
+            inserted: string[] | null;
+            /** @description Desired tags already present under another source (manual or auto) and left unchanged */
+            skippedExisting: string[] | null;
+            /** @description Desired tags blocked by a suppressed row (previously removed by the user) */
+            suppressed: string[] | null;
+        };
+        TaggerTagsInputBody: {
+            /** @description Full desired tagger-owned tag set as namespace:text strings; an empty list removes all tagger tags */
+            tags: string[] | null;
         };
         TocEntry: {
             name: string;
@@ -1539,6 +1576,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    reconcileArchiveTaggerTags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Archive public ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaggerTagsInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaggerReconcileDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
         };
     };
