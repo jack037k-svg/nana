@@ -25,6 +25,8 @@ services:
       NANA_SQLITE_MAX_MEM_MB: "32"
       # Optional: soft Go heap memory limit to curb RSS spikes in small containers (e.g. 256MiB, 512MiB)
       # GOMEMLIMIT: "512MiB"
+      # Optional: log level (debug/info/warn/error)
+      # NANA_LOG_LEVEL: "info"
     volumes:
       # CBZ/ZIP comic library (can be a NAS/SMB/NFS mount)
       - ./content:/content

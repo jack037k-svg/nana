@@ -1,6 +1,7 @@
 package config
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -26,6 +27,7 @@ type Config struct {
 	SQLiteMaxMemMB  int64
 	SQLiteReaders   int
 	ArchivesPerPage int
+	LogLevel        slog.Level
 }
 
 // Load reads configuration from environment variables with sensible defaults.
@@ -44,6 +46,8 @@ func Load() Config {
 		}
 	}
 	staticDir := strings.TrimSpace(os.Getenv("NANA_STATIC_DIR"))
+
+	logLevel := envLevel("NANA_LOG_LEVEL", slog.LevelInfo)
 
 	scanInterval := envDuration("NANA_SCAN_INTERVAL", 10*time.Minute)
 	watchFS := envBool("NANA_WATCH_FS", true)
@@ -98,7 +102,25 @@ func Load() Config {
 		SQLiteMaxMemMB:  sqliteMaxMemMB,
 		SQLiteReaders:   sqliteReaders,
 		ArchivesPerPage: archivesPerPage,
+		LogLevel:        logLevel,
 	}
+}
+
+// envLevel parses a slog level name (debug/info/warn/warning/error, case-insensitive),
+// falling back to fallback when unset or unparsable, matching the other env* helpers.
+func envLevel(key string, fallback slog.Level) slog.Level {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	if strings.EqualFold(v, "warning") {
+		return slog.LevelWarn
+	}
+	var lvl slog.Level
+	if err := lvl.UnmarshalText([]byte(v)); err != nil {
+		return fallback
+	}
+	return lvl
 }
 
 func envString(key, fallback string) string {

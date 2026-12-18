@@ -432,6 +432,12 @@ func (s *Scanner) StartBackground(ctx context.Context) {
 	// 1. Startup differential scan.
 	s.launchBG(func(bgCtx context.Context) {
 		start := time.Now()
+		s.logger.Info("initial scan starting",
+			"contentDir", s.root.Dir(),
+			"watchFS", s.watchFS,
+			"scanInterval", s.scanInterval.String(),
+			"workers", s.workers,
+		)
 		stats, err := s.ScanOnce(bgCtx)
 		if err != nil && bgCtx.Err() == nil {
 			s.logger.Error("initial scan failed", "error", err)

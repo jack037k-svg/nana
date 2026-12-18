@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -40,6 +41,7 @@ type Options struct {
 	MaxMemoryMB     int64
 	ReaderConns     int
 	ArchivesPerPage int
+	Logger          *slog.Logger // nil discards initialization logs (tests)
 }
 
 // Store manages nana's SQLite database with isolated writer and reader pools.
@@ -110,7 +112,11 @@ func Open(opts Options) (*Store, error) {
 		return nil, fmt.Errorf("store: open writer: %w", err)
 	}
 
-	if err := migrate(writer); err != nil {
+	log := opts.Logger
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	if err := migrate(writer, log); err != nil {
 		_ = writer.Close()
 		return nil, fmt.Errorf("store: migrate: %w", err)
 	}
@@ -190,7 +196,7 @@ func openPool(dsn string, maxMemBytes int64, maxOpen, maxIdle int, readOnly bool
 	return db, nil
 }
 
-func migrate(db *sql.DB) error {
+func migrate(db *sql.DB, log *slog.Logger) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
@@ -212,7 +218,7 @@ func migrate(db *sql.DB) error {
 	if err := migrateLegacyBookmarksAndDropOldTables(ctx, db); err != nil {
 		return err
 	}
-	if err := migrateTagVisibility(db); err != nil {
+	if err := migrateTagVisibility(db, log); err != nil {
 		return err
 	}
 	// Populate/refresh planner statistics so partial and covering indexes are chosen immediately.
@@ -224,10 +230,12 @@ func migrate(db *sql.DB) error {
 
 // migrateTagVisibility adds tags.is_hidden, backfills initial visibility from
 // tag provenance (auto/manual history stays visible, tagger-only becomes hidden),
-// and rebuilds FTS rows so hidden tags leave the default search index. The
-// backfill, FTS rebuild, and completion marker run in one transaction so an
+// and rebuilds FTS rows so hidden tags leave the default search index. Only
+// archives linked to a newly hidden (visible-source) tag can have a stale FTS
+// row, so the rebuild is limited to those; all other archives keep valid rows.
+// The backfill, FTS rebuild, and completion marker run in one transaction so an
 // interrupted migration is retried cleanly on the next startup.
-func migrateTagVisibility(db *sql.DB) error {
+func migrateTagVisibility(db *sql.DB, log *slog.Logger) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
@@ -236,8 +244,11 @@ func migrateTagVisibility(db *sql.DB) error {
 		return err
 	}
 	if done != 0 {
+		log.Debug("database migration skipped", "migration", "tags_hidden_v1", "reason", "already_applied")
 		return nil
 	}
+	startedAt := time.Now()
+	log.Info("database migration starting", "migration", "tags_hidden_v1")
 
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -275,17 +286,26 @@ func migrateTagVisibility(db *sql.DB) error {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `
+	res, err := tx.ExecContext(ctx, `
 		UPDATE tags SET is_hidden = 1
 		WHERE namespace <> 'date_added'
 		  AND NOT EXISTS (
 			SELECT 1 FROM archive_tags at
 			WHERE at.tag_id = tags.id AND at.source IN ('auto', 'manual')
-		  )`); err != nil {
+		  )`)
+	if err != nil {
 		return err
 	}
+	hiddenTags, _ := res.RowsAffected()
 
-	idRows, err := tx.QueryContext(ctx, `SELECT id FROM archives ORDER BY id ASC`)
+	// FTS rows only go stale for archives linked (via a visible source) to a
+	// tag that just became hidden; suppressed links never contributed to search.
+	idRows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT at.archive_id
+		FROM archive_tags at
+		JOIN tags t ON t.id = at.tag_id
+		WHERE at.source <> 'suppressed' AND t.is_hidden = 1
+		ORDER BY at.archive_id ASC`)
 	if err != nil {
 		return err
 	}
@@ -304,15 +324,67 @@ func migrateTagVisibility(db *sql.DB) error {
 	}
 	idRows.Close()
 
-	for _, id := range archiveIDs {
+	log.Info("tag visibility backfill complete",
+		"migration", "tags_hidden_v1",
+		"hiddenTags", hiddenTags,
+		"affectedArchives", len(archiveIDs),
+		"duration", time.Since(startedAt).Round(time.Millisecond),
+	)
+	progress := &migrationProgress{
+		logger:    log,
+		migration: "tags_hidden_v1",
+		total:     len(archiveIDs),
+		startedAt: startedAt,
+		lastLogAt: startedAt,
+		interval:  migrationProgressInterval,
+	}
+	for i, id := range archiveIDs {
 		if err := syncArchiveFTSTx(ctx, tx, id); err != nil {
 			return err
 		}
+		progress.report(i + 1)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO app_settings (key, value) VALUES ('tags_hidden_v1', '1')`); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	log.Info("database migration complete",
+		"migration", "tags_hidden_v1",
+		"hiddenTags", hiddenTags,
+		"affectedArchives", len(archiveIDs),
+		"duration", time.Since(startedAt).Round(time.Millisecond),
+	)
+	return nil
+}
+
+// migrationProgressInterval throttles progress logs during long migrations so
+// `docker logs` shows steady progress without flooding lines.
+const migrationProgressInterval = 10 * time.Second
+
+// migrationProgress emits throttled progress lines for a bulk migration loop.
+type migrationProgress struct {
+	logger    *slog.Logger
+	migration string
+	total     int
+	startedAt time.Time
+	lastLogAt time.Time
+	interval  time.Duration
+}
+
+func (p *migrationProgress) report(processed int) {
+	now := time.Now()
+	if now.Sub(p.lastLogAt) < p.interval {
+		return
+	}
+	p.lastLogAt = now
+	p.logger.Info("database migration progress",
+		"migration", p.migration,
+		"processed", processed,
+		"total", p.total,
+		"elapsed", now.Sub(p.startedAt).Round(time.Second),
+	)
 }
 
 func migrateLegacyBookmarksAndDropOldTables(ctx context.Context, db *sql.DB) error {

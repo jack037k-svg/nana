@@ -31,8 +31,8 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	cfg := config.Load()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -101,7 +101,8 @@ Environment variables:
   NANA_WATCH_FS         Enable fsnotify realtime watch (default: true)
   NANA_THUMB_WORKERS    Concurrent thumbnail/scan workers (default: min(GOMAXPROCS, 4))
   NANA_PAGE_CACHE_MB    Max disk MB for on-demand page thumbnails (default: 512)
-  NANA_SQLITE_MAX_MEM_MB Per-connection SQLite memory cap in MB (default: 32)`)
+  NANA_SQLITE_MAX_MEM_MB Per-connection SQLite memory cap in MB (default: 32)
+  NANA_LOG_LEVEL        Log level: debug/info/warn/error (default: info)`)
 }
 
 type runtimeDeps struct {
@@ -120,6 +121,7 @@ func initRuntime(cfg config.Config, logger *slog.Logger) (*runtimeDeps, error) {
 		MaxMemoryMB:     cfg.SQLiteMaxMemMB,
 		ReaderConns:     cfg.SQLiteReaders,
 		ArchivesPerPage: cfg.ArchivesPerPage,
+		Logger:          logger.With("component", "store"),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open store: %w", err)
@@ -148,7 +150,7 @@ func initRuntime(cfg config.Config, logger *slog.Logger) (*runtimeDeps, error) {
 		Pool:         pool,
 		Thumbs:       tm,
 		Extractor:    ext,
-		Logger:       logger,
+		Logger:       logger.With("component", "scanner"),
 		WatchFS:      cfg.WatchFS,
 		ScanInterval: cfg.ScanInterval,
 		Workers:      cfg.ThumbWorkers,
@@ -161,7 +163,7 @@ func initRuntime(cfg config.Config, logger *slog.Logger) (*runtimeDeps, error) {
 		Extractor: ext,
 		Scanner:   sc,
 		Jobs:      runner,
-		Logger:    logger,
+		Logger:    logger.With("component", "library"),
 		Workers:   cfg.ThumbWorkers,
 	})
 
@@ -342,6 +344,13 @@ func formatTagsOrNone(tags []model.Tag) string {
 }
 
 func runServe(cfg config.Config, logger *slog.Logger) error {
+	log := logger.With("component", "main")
+	log.Info("nana starting",
+		"port", cfg.Port,
+		"contentDir", cfg.ContentDir,
+		"dbPath", cfg.DBPath,
+		"logLevel", cfg.LogLevel.String(),
+	)
 	deps, err := initRuntime(cfg, logger)
 	if err != nil {
 		return err
@@ -361,9 +370,9 @@ func runServe(cfg config.Config, logger *slog.Logger) error {
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()
 	if recovered, err := deps.store.FailStaleActiveJobs(bgCtx, "interrupted by server restart"); err != nil {
-		logger.Warn("failed to recover stale jobs", "error", err)
+		log.Warn("failed to recover stale jobs", "error", err)
 	} else if recovered > 0 {
-		logger.Info("recovered stale active jobs from previous session", "count", recovered)
+		log.Info("recovered stale active jobs from previous session", "count", recovered)
 	}
 	deps.scanner.StartBackground(bgCtx)
 
@@ -389,7 +398,7 @@ func runServe(cfg config.Config, logger *slog.Logger) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("nana standalone server starting",
+		log.Info("nana standalone server starting",
 			"port", cfg.Port,
 			"contentDir", cfg.ContentDir,
 			"dbPath", cfg.DBPath,
@@ -412,7 +421,7 @@ func runServe(cfg config.Config, logger *slog.Logger) error {
 		deps.scanner.Close()
 		return err
 	case <-stop:
-		logger.Info("shutting down nana server")
+		log.Info("shutting down nana server")
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

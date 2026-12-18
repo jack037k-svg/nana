@@ -46,6 +46,7 @@ Then open `http://<host>:8080/` in your browser.
 | `NANA_PAGE_CACHE_MB` | `512` | Disk cache limit (MB) for on-demand page thumbnails |
 | `NANA_SQLITE_MAX_MEM_MB` | `32` | Per-connection SQLite memory cap (MB) |
 | `NANA_STATIC_DIR` | (empty) | When set, serves static frontend files from this directory instead of the embedded bundle |
+| `NANA_LOG_LEVEL` | `info` | Log verbosity (`debug`/`info`/`warn`/`error`) sent to stdout |
 
 ## API (v1)
 
