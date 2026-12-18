@@ -120,12 +120,17 @@ export function computeFrequentTags(params: {
 }): FrequentTagItem[] {
   const { recentArchives = [], tagStats = [], clickCounts, limit = 10, locale = getCurrentLocale() } = params;
   const scores = new Map<string, FrequentTagItem>();
+  // Candidates must exist in the provided tag stats. Callers pass visible-only
+  // stats by default, which keeps globally hidden tags out of frequent lists
+  // even when an older local click history still references them.
+  const allowedKeys = new Set(tagStats.map((s) => normalizeTagKey(s.namespace, s.text)));
 
   const addScore = (ns: string, text: string, delta: number) => {
     const cleanText = text.trim();
     const cleanNs = ns.trim();
     if (!cleanText || isIgnoredTagNamespace(cleanNs)) return;
     const key = normalizeTagKey(cleanNs, cleanText);
+    if (!allowedKeys.has(key)) return;
     const existing = scores.get(key);
     if (existing) {
       existing.score += delta;

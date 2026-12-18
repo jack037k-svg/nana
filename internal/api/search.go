@@ -10,16 +10,17 @@ import (
 )
 
 type archiveListInput struct {
-	Filter        string `query:"filter" doc:"Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search." example:"artist:テスト作家, -fantasy" maxLength:"2000"`
-	Category      string `query:"category" doc:"Category tag value to restrict to (matched as category:<value>)" maxLength:"200"`
-	Offset        int    `query:"offset" doc:"Pagination offset (0-based)" default:"0" minimum:"0"`
-	Limit         int    `query:"limit" doc:"Page size; 0 uses the server default" minimum:"0" maximum:"1000"`
-	Sort          string `query:"sort" doc:"Sort field" enum:"title,dateAdded,lastRead,pageCount,size,favoritedAt,artist" default:"title"`
-	Order         string `query:"order" doc:"Sort direction" enum:"asc,desc" default:"asc"`
-	NewOnly       bool   `query:"newOnly" doc:"Only archives marked new"`
-	FavoriteOnly  bool   `query:"favoriteOnly" doc:"Only favorited archives"`
-	UntaggedOnly  bool   `query:"untaggedOnly" doc:"Only archives without visible tags"`
-	HideCompleted bool   `query:"hideCompleted" doc:"Exclude archives read to the last page"`
+	Filter            string `query:"filter" doc:"Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search." example:"artist:テスト作家, -fantasy" maxLength:"2000"`
+	Category          string `query:"category" doc:"Category tag value to restrict to (matched as category:<value>)" maxLength:"200"`
+	Offset            int    `query:"offset" doc:"Pagination offset (0-based)" default:"0" minimum:"0"`
+	Limit             int    `query:"limit" doc:"Page size; 0 uses the server default" minimum:"0" maximum:"1000"`
+	Sort              string `query:"sort" doc:"Sort field" enum:"title,dateAdded,lastRead,pageCount,size,favoritedAt,artist" default:"title"`
+	Order             string `query:"order" doc:"Sort direction" enum:"asc,desc" default:"asc"`
+	NewOnly           bool   `query:"newOnly" doc:"Only archives marked new"`
+	FavoriteOnly      bool   `query:"favoriteOnly" doc:"Only favorited archives"`
+	UntaggedOnly      bool   `query:"untaggedOnly" doc:"Only archives without visible tags"`
+	HideCompleted     bool   `query:"hideCompleted" doc:"Exclude archives read to the last page"`
+	IncludeHiddenTags bool   `query:"includeHiddenTags" doc:"Include globally hidden tags in search matching (categories and tag terms)"`
 }
 
 type archiveListOutput struct {
@@ -56,16 +57,17 @@ func (s *Server) listArchives(ctx context.Context, in *archiveListInput) (*archi
 		limit = s.store.ArchivesPerPage()
 	}
 	params := store.SearchParams{
-		Category:      in.Category,
-		Filter:        in.Filter,
-		Start:         in.Offset,
-		Limit:         limit,
-		SortBy:        sortInternal(in.Sort),
-		Order:         in.Order,
-		NewOnly:       in.NewOnly,
-		FavoriteOnly:  in.FavoriteOnly,
-		UntaggedOnly:  in.UntaggedOnly,
-		HideCompleted: in.HideCompleted,
+		Category:          in.Category,
+		Filter:            in.Filter,
+		Start:             in.Offset,
+		Limit:             limit,
+		SortBy:            sortInternal(in.Sort),
+		Order:             in.Order,
+		NewOnly:           in.NewOnly,
+		FavoriteOnly:      in.FavoriteOnly,
+		UntaggedOnly:      in.UntaggedOnly,
+		HideCompleted:     in.HideCompleted,
+		IncludeHiddenTags: in.IncludeHiddenTags,
 	}
 	res, err := s.store.Search(ctx, params)
 	if err != nil {
@@ -80,13 +82,14 @@ func (s *Server) listArchives(ctx context.Context, in *archiveListInput) (*archi
 }
 
 type archiveRandomInput struct {
-	Category      string `query:"category" doc:"Category tag value to restrict to" maxLength:"200"`
-	Filter        string `query:"filter" doc:"Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search." maxLength:"2000"`
-	Count         int    `query:"count" doc:"Number of random archives to return" default:"10" minimum:"1" maximum:"500"`
-	NewOnly       bool   `query:"newOnly" doc:"Only archives marked new"`
-	FavoriteOnly  bool   `query:"favoriteOnly" doc:"Only favorited archives"`
-	UntaggedOnly  bool   `query:"untaggedOnly" doc:"Only archives without visible tags"`
-	HideCompleted bool   `query:"hideCompleted" doc:"Exclude archives read to the last page"`
+	Category          string `query:"category" doc:"Category tag value to restrict to" maxLength:"200"`
+	Filter            string `query:"filter" doc:"Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search." maxLength:"2000"`
+	Count             int    `query:"count" doc:"Number of random archives to return" default:"10" minimum:"1" maximum:"500"`
+	NewOnly           bool   `query:"newOnly" doc:"Only archives marked new"`
+	FavoriteOnly      bool   `query:"favoriteOnly" doc:"Only favorited archives"`
+	UntaggedOnly      bool   `query:"untaggedOnly" doc:"Only archives without visible tags"`
+	HideCompleted     bool   `query:"hideCompleted" doc:"Exclude archives read to the last page"`
+	IncludeHiddenTags bool   `query:"includeHiddenTags" doc:"Include globally hidden tags in search matching (categories and tag terms)"`
 }
 
 type archiveRandomOutput struct {
@@ -98,12 +101,13 @@ type archiveRandomOutput struct {
 
 func (s *Server) randomArchives(ctx context.Context, in *archiveRandomInput) (*archiveRandomOutput, error) {
 	params := store.SearchParams{
-		Category:      in.Category,
-		Filter:        in.Filter,
-		NewOnly:       in.NewOnly,
-		FavoriteOnly:  in.FavoriteOnly,
-		UntaggedOnly:  in.UntaggedOnly,
-		HideCompleted: in.HideCompleted,
+		Category:          in.Category,
+		Filter:            in.Filter,
+		NewOnly:           in.NewOnly,
+		FavoriteOnly:      in.FavoriteOnly,
+		UntaggedOnly:      in.UntaggedOnly,
+		HideCompleted:     in.HideCompleted,
+		IncludeHiddenTags: in.IncludeHiddenTags,
 	}
 	res, err := s.store.SearchRandom(ctx, params, in.Count)
 	if err != nil {

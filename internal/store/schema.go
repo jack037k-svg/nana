@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS tags (
 	namespace TEXT NOT NULL,
 	name TEXT NOT NULL,
 	name_lower TEXT NOT NULL,
+	is_hidden INTEGER NOT NULL DEFAULT 0,
 	UNIQUE(namespace, name_lower)
 );
 

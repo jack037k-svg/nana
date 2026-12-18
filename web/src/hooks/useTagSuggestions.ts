@@ -11,6 +11,7 @@ interface UseTagSuggestionsOptions {
   isTyping: boolean;
   recentArchives?: Archive[];
   candidateLimit?: number;
+  includeHiddenTags?: boolean;
 }
 
 export function useTagSuggestions({
@@ -19,12 +20,13 @@ export function useTagSuggestions({
   isTyping,
   recentArchives,
   candidateLimit = 12,
+  includeHiddenTags = false,
 }: UseTagSuggestionsOptions) {
   const locale = useLocale();
   const tagClicks = useTagClicks();
   const [activeIdx, setActiveIdx] = useState(-1);
 
-  const { data: tagStats, isLoading: statsLoading } = useTagStats(enabled);
+  const { data: tagStats, isLoading: statsLoading } = useTagStats(enabled, includeHiddenTags);
 
   const tagWeightMap = useMemo(() => {
     const map = new Map<string, number>();

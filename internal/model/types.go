@@ -175,6 +175,7 @@ type Archive struct {
 	Filename     string     `json:"filename"`
 	TagsRaw      string     `json:"tagsRaw"`
 	Tags         []Tag      `json:"tags"`
+	HiddenTags   []Tag      `json:"hiddenTags"`
 	Summary      string     `json:"summary"`
 	IsNew        bool       `json:"isNew"`
 	IsFavorite   bool       `json:"isFavorite"`
@@ -218,6 +219,7 @@ type TagStat struct {
 	Namespace string `json:"namespace"`
 	Text      string `json:"text"`
 	Weight    int    `json:"weight"`
+	Hidden    bool   `json:"hidden"`
 }
 
 // ServerInfo backs GET /api/v1/server-info.

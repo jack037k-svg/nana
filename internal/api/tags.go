@@ -12,7 +12,8 @@ import (
 )
 
 type tagListInput struct {
-	MinCount int `query:"minCount" doc:"Minimum archive count for a tag to be included" default:"1" minimum:"1"`
+	MinCount          int  `query:"minCount" doc:"Minimum archive count for a tag to be included" default:"1" minimum:"1"`
+	IncludeHiddenTags bool `query:"includeHiddenTags" doc:"Include globally hidden tags in the result"`
 }
 
 type tagListOutput struct {
@@ -20,22 +21,23 @@ type tagListOutput struct {
 }
 
 func (s *Server) listTags(ctx context.Context, in *tagListInput) (*tagListOutput, error) {
-	stats, err := s.store.TagStats(ctx, in.MinCount)
+	stats, err := s.store.TagStats(ctx, in.MinCount, in.IncludeHiddenTags)
 	if err != nil {
 		return nil, storeProblem(err, "")
 	}
 	out := &tagListOutput{}
 	out.Body = make([]tagStatDTO, len(stats))
 	for i, st := range stats {
-		out.Body[i] = tagStatDTO{Namespace: st.Namespace, Text: st.Text, Count: st.Weight}
+		out.Body[i] = tagStatDTO{Namespace: st.Namespace, Text: st.Text, Count: st.Weight, Hidden: st.Hidden}
 	}
 	return out, nil
 }
 
 type tagPreviewsInput struct {
 	Body struct {
-		Tags  []string `json:"tags" doc:"Tags to preview (first 24 unique values are used)" minItems:"1" maxItems:"100"`
-		Limit int      `json:"limit,omitempty" doc:"Archives per tag (values above 12 are treated as 12)" minimum:"0" maximum:"1000"`
+		Tags              []string `json:"tags" doc:"Tags to preview (first 24 unique values are used)" minItems:"1" maxItems:"100"`
+		Limit             int      `json:"limit,omitempty" doc:"Archives per tag (values above 12 are treated as 12)" minimum:"0" maximum:"1000"`
+		IncludeHiddenTags bool     `json:"includeHiddenTags,omitempty" doc:"Include globally hidden tags in preview search matching"`
 	}
 }
 
@@ -77,12 +79,13 @@ func (s *Server) tagPreviews(ctx context.Context, in *tagPreviewsInput) (*tagPre
 			break
 		}
 		res, err := s.store.Search(ctx, store.SearchParams{
-			Filter:         trimmed,
-			Start:          0,
-			Limit:          limit,
-			SortBy:         "date_added",
-			Order:          "desc",
-			SkipTotalCount: true,
+			Filter:            trimmed,
+			Start:             0,
+			Limit:             limit,
+			SortBy:            "date_added",
+			Order:             "desc",
+			SkipTotalCount:    true,
+			IncludeHiddenTags: in.Body.IncludeHiddenTags,
 		})
 		if err != nil {
 			previews[trimmed] = tagPreviewEntryDTO{Archives: []archiveDTO{}, Total: 0}
@@ -96,6 +99,83 @@ func (s *Server) tagPreviews(ctx context.Context, in *tagPreviewsInput) (*tagPre
 	}
 	out := &tagPreviewsOutput{}
 	out.Body.Previews = previews
+	return out, nil
+}
+
+type tagVisibilityInput struct {
+	Body struct {
+		Hidden    bool     `json:"hidden" doc:"Target visibility: true hides the selected tags, false makes them visible"`
+		Tags      []string `json:"tags,omitempty" doc:"Explicit tag list as namespace:text strings" maxItems:"500"`
+		Namespace *string  `json:"namespace,omitempty" doc:"Criteria mode: restrict to this namespace (omit for all namespaces)" maxLength:"100"`
+		WeightLt  *int     `json:"weightLt,omitempty" doc:"Criteria mode: only tags carried by fewer than this many archives" minimum:"1"`
+		WeightGte *int     `json:"weightGte,omitempty" doc:"Criteria mode: only tags carried by at least this many archives" minimum:"1"`
+	}
+}
+
+type tagVisibilityOutput struct {
+	Body struct {
+		Updated int `json:"updated" doc:"Number of tags whose visibility changed"`
+	}
+}
+
+func (s *Server) updateTagVisibility(ctx context.Context, in *tagVisibilityInput) (*tagVisibilityOutput, error) {
+	body := in.Body
+	hasCriteria := body.Namespace != nil || body.WeightLt != nil || body.WeightGte != nil
+	if len(body.Tags) > 0 && hasCriteria {
+		return nil, validationProblem("send either tags or criteria fields, not both")
+	}
+
+	var parsed []model.Tag
+	var criteria *store.TagVisibilityCriteria
+	if len(body.Tags) > 0 {
+		p, err := parseTagStrings(body.Tags)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range p {
+			if strings.EqualFold(strings.TrimSpace(t.Namespace), "date_added") {
+				return nil, validationProblem("tag namespace \"date_added\" is reserved")
+			}
+		}
+		parsed = p
+	} else {
+		if !hasCriteria {
+			return nil, validationProblem("at least one of tags, namespace, weightLt, or weightGte is required")
+		}
+		criteria = &store.TagVisibilityCriteria{}
+		if body.Namespace != nil {
+			ns := strings.ToLower(strings.TrimSpace(*body.Namespace))
+			if ns == "" {
+				return nil, validationProblem("namespace must not be empty")
+			}
+			if ns == "date_added" {
+				return nil, validationProblem("tag namespace \"date_added\" is reserved")
+			}
+			criteria.Namespace = ns
+			criteria.HasNamespace = true
+		}
+		if body.WeightLt != nil {
+			if *body.WeightLt < 1 {
+				return nil, validationProblem("weightLt must be at least 1")
+			}
+			criteria.WeightLt = *body.WeightLt
+			criteria.HasWeightLt = true
+		}
+		if body.WeightGte != nil {
+			if *body.WeightGte < 1 {
+				return nil, validationProblem("weightGte must be at least 1")
+			}
+			criteria.WeightGte = *body.WeightGte
+			criteria.HasWeightGte = true
+		}
+	}
+
+	updated, err := s.store.SetTagsVisibility(ctx, body.Hidden, parsed, criteria)
+	if err != nil {
+		return nil, storeProblem(err, "")
+	}
+	out := &tagVisibilityOutput{}
+	out.Body.Updated = updated
 	return out, nil
 }
 
@@ -118,4 +198,14 @@ func (s *Server) registerTags(api huma.API) {
 		Description:  "Return the newest archives for each requested tag (first 24 unique tags). Convenience endpoint for the UI.",
 		MaxBodyBytes: 256 << 10,
 	}, s.tagPreviews)
+
+	huma.Register(api, huma.Operation{
+		OperationID:  "updateTagVisibility",
+		Method:       http.MethodPost,
+		Path:         "/tags/visibility",
+		Summary:      "Set global tag visibility",
+		Tags:         []string{"Tags"},
+		Description:  "Hide or unhide tags globally. Select tags either by an explicit namespace:text list or by criteria (namespace and archive-count weight bounds) computed server-side. The date_added namespace is reserved and cannot be changed. Hidden tags are excluded from default search matching and tag lists but their data is preserved.",
+		MaxBodyBytes: 256 << 10,
+	}, s.updateTagVisibility)
 }

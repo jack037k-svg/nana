@@ -76,9 +76,12 @@ func scanArchiveRecords(rows *sql.Rows) ([]ArchiveRecord, error) {
 	return recs, rows.Err()
 }
 
-func (r ArchiveRecord) toModel(tags []model.Tag, toc []model.TocEntry) model.Archive {
+func (r ArchiveRecord) toModel(tags []model.Tag, hiddenTags []model.Tag, toc []model.TocEntry) model.Archive {
 	if tags == nil {
 		tags = []model.Tag{}
+	}
+	if hiddenTags == nil {
+		hiddenTags = []model.Tag{}
 	}
 	if toc == nil {
 		toc = []model.TocEntry{}
@@ -89,6 +92,7 @@ func (r ArchiveRecord) toModel(tags []model.Tag, toc []model.TocEntry) model.Arc
 		Filename:     r.RelPath,
 		TagsRaw:      model.FormatTagsRaw(tags),
 		Tags:         tags,
+		HiddenTags:   hiddenTags,
 		Summary:      r.Summary,
 		IsNew:        r.IsNew,
 		IsFavorite:   r.FavoritedAt > 0,
@@ -102,7 +106,7 @@ func (r ArchiveRecord) toModel(tags []model.Tag, toc []model.TocEntry) model.Arc
 	}
 }
 
-func hydrateArchiveRecords(ctx context.Context, q queryer, recs []ArchiveRecord) ([]model.Archive, error) {
+func hydrateArchiveRecords(ctx context.Context, q queryer, recs []ArchiveRecord, includeHiddenTags bool) ([]model.Archive, error) {
 	if len(recs) == 0 {
 		return []model.Archive{}, nil
 	}
@@ -110,7 +114,7 @@ func hydrateArchiveRecords(ctx context.Context, q queryer, recs []ArchiveRecord)
 	for i, rec := range recs {
 		ids[i] = rec.InternalID
 	}
-	tagsMap, err := loadTagsForArchives(ctx, q, ids)
+	tagsMap, hiddenTagsMap, err := loadTagsForArchives(ctx, q, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +124,11 @@ func hydrateArchiveRecords(ctx context.Context, q queryer, recs []ArchiveRecord)
 	}
 	out := make([]model.Archive, len(recs))
 	for i, rec := range recs {
-		out[i] = rec.toModel(tagsMap[rec.InternalID], tocMap[rec.InternalID])
+		var hiddenTags []model.Tag
+		if includeHiddenTags {
+			hiddenTags = hiddenTagsMap[rec.InternalID]
+		}
+		out[i] = rec.toModel(tagsMap[rec.InternalID], hiddenTags, tocMap[rec.InternalID])
 	}
 	return out, nil
 }
@@ -161,7 +169,7 @@ func (s *Store) GetArchive(ctx context.Context, publicID string) (model.Archive,
 		if err != nil {
 			return err
 		}
-		items, err := hydrateArchiveRecords(ctx, tx, []ArchiveRecord{rec})
+		items, err := hydrateArchiveRecords(ctx, tx, []ArchiveRecord{rec}, true)
 		if err != nil {
 			return err
 		}

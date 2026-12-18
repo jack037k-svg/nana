@@ -9,6 +9,7 @@ export interface ReadingQueueContinuation {
   favoriteonly?: boolean;
   untaggedonly?: boolean;
   hidecompleted?: boolean;
+  includehiddentags?: boolean;
   nextStart: number;
   total: number;
   historyOnly?: boolean;

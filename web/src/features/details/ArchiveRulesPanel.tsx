@@ -3,7 +3,7 @@ import { LoaderCircle, Sparkles } from 'lucide-react';
 import { api } from '@/api/client';
 import type { Archive, MetadataExtractPreview } from '@/api/types';
 import { useI18n } from '@/i18n';
-import { mergeUniqueTags, parseTagsString, serializeTags } from '@/lib/tags';
+import { mergeUniqueTags, normalizeTagKey, parseTagsString, serializeTags } from '@/lib/tags';
 import { useUpdateArchiveMutation } from '@/queries/mutations';
 import { useJobActions } from '@/stores/jobs';
 
@@ -17,6 +17,14 @@ export function ArchiveRulesPanel({ archive }: ArchiveRulesPanelProps) {
   const updateArchive = useUpdateArchiveMutation();
   const [loading, setLoading] = useState(false);
   const [preview, setPreview] = useState<MetadataExtractPreview | null>(null);
+  const hiddenKeys = new Set(
+    (archive.hiddenTags ?? []).map((tag) => normalizeTagKey(tag.namespace, tag.text))
+  );
+  const previewHiddenCount = preview
+    ? parseTagsString(preview.tagsRaw).filter((tag) =>
+        hiddenKeys.has(normalizeTagKey(tag.namespace, tag.text))
+      ).length
+    : 0;
 
   const handleExtractPreview = async () => {
     setLoading(true);
@@ -33,9 +41,10 @@ export function ArchiveRulesPanel({ archive }: ArchiveRulesPanelProps) {
 
   const handleApplyPreview = () => {
     if (!preview) return;
-    const uniqueTags = serializeTags(
-      mergeUniqueTags(parseTagsString(archive.tagsRaw), parseTagsString(preview.tagsRaw))
+    const previewTags = parseTagsString(preview.tagsRaw).filter(
+      (tag) => !hiddenKeys.has(normalizeTagKey(tag.namespace, tag.text))
     );
+    const uniqueTags = serializeTags(mergeUniqueTags(parseTagsString(archive.tagsRaw), previewTags));
     updateArchive.mutate(
       {
         id: archive.id,
@@ -73,7 +82,12 @@ export function ArchiveRulesPanel({ archive }: ArchiveRulesPanelProps) {
           <div className="font-bold">{t('pluginPanel.previewHeading')}</div>
           {preview.title && <div>{t('pluginPanel.previewTitle', { title: preview.title })}</div>}
           {preview.tagsRaw ? (
-            <div className="break-all">{t('pluginPanel.previewTags', { tags: preview.tagsRaw })}</div>
+            <>
+              <div className="break-all">{t('pluginPanel.previewTags', { tags: preview.tagsRaw })}</div>
+              {previewHiddenCount > 0 && (
+                <div>{t('pluginPanel.previewHiddenNote', { count: previewHiddenCount })}</div>
+              )}
+            </>
           ) : (
             <div className="text-[var(--fg-muted)]">{t('pluginPanel.noAutoTags')}</div>
           )}

@@ -341,7 +341,7 @@ func TestSearchPerformance5000(t *testing.T) {
 	}
 
 	q2 := time.Now()
-	stats, err := st.TagStats(ctx, 1)
+	stats, err := st.TagStats(ctx, 1, true)
 	statsDur := time.Since(q2)
 	if err != nil || len(stats) < 100 {
 		t.Fatalf("5000 tag stats failed: err=%v len=%d", err, len(stats))
@@ -410,7 +410,7 @@ func TestPartialIndexQueryPlanAndTagStatsCacheIsolation(t *testing.T) {
 	}
 
 	// 2. Verify UpdateProgress / CreateJob do NOT invalidate TagStats cache.
-	if _, err := st.TagStats(ctx, 1); err != nil {
+	if _, err := st.TagStats(ctx, 1, true); err != nil {
 		t.Fatalf("TagStats: %v", err)
 	}
 	genBefore := st.tagStatsGen.Load()
@@ -438,7 +438,7 @@ func TestPartialIndexQueryPlanAndTagStatsCacheIsolation(t *testing.T) {
 	if err := st.MarkMissing(ctx, []int64{snaps[1].InternalID}, 1000); err != nil {
 		t.Fatalf("MarkMissing: %v", err)
 	}
-	statsWithMissing, err := st.TagStats(ctx, 1)
+	statsWithMissing, err := st.TagStats(ctx, 1, true)
 	if err != nil {
 		t.Fatalf("TagStats with missing archive: %v", err)
 	}
@@ -666,7 +666,7 @@ func TestConcurrentWALReadWriteAndTagStatsCancel(t *testing.T) {
 	// Pre-canceled context on cold TagStats must fail cleanly.
 	preCanceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := st.TagStats(preCanceled, 1); !errors.Is(err, context.Canceled) {
+	if _, err := st.TagStats(preCanceled, 1, true); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled for pre-canceled TagStats, got %v", err)
 	}
 
@@ -710,7 +710,7 @@ func TestConcurrentWALReadWriteAndTagStatsCancel(t *testing.T) {
 						t.Errorf("SearchRandom: %v", err)
 					}
 				case 3:
-					if _, err := st.TagStats(ctx, 1); err != nil {
+					if _, err := st.TagStats(ctx, 1, true); err != nil {
 						t.Errorf("TagStats: %v", err)
 					}
 				case 4:
@@ -837,7 +837,7 @@ func BenchmarkStore5000(b *testing.B) {
 			st.tagStatsMu.Lock()
 			st.tagStatsCached = nil
 			st.tagStatsMu.Unlock()
-			stats, err := st.TagStats(ctx, 1)
+			stats, err := st.TagStats(ctx, 1, true)
 			if err != nil || len(stats) < 100 {
 				b.Fatalf("err=%v len=%d", err, len(stats))
 			}

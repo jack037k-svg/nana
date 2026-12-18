@@ -57,6 +57,7 @@ export interface SearchParams {
   favoriteonly?: boolean;
   untaggedonly?: boolean;
   hidecompleted?: boolean;
+  includehiddentags?: boolean;
 }
 
 function buildQuery(params: Record<string, string | number | boolean | undefined | null>): string {
@@ -115,6 +116,7 @@ export const api = {
             favoriteOnly: params.favoriteonly || undefined,
             untaggedOnly: params.untaggedonly || undefined,
             hideCompleted: params.hidecompleted || undefined,
+            includeHiddenTags: params.includehiddentags || undefined,
           },
         },
       })
@@ -128,6 +130,7 @@ export const api = {
     favoriteonly?: boolean;
     untaggedonly?: boolean;
     hidecompleted?: boolean;
+    includehiddentags?: boolean;
   }) =>
     call<RandomResponse>(
       http.GET('/archives/random', {
@@ -140,6 +143,7 @@ export const api = {
             favoriteOnly: params.favoriteonly || undefined,
             untaggedOnly: params.untaggedonly || undefined,
             hideCompleted: params.hidecompleted || undefined,
+            includeHiddenTags: params.includehiddentags || undefined,
           },
         },
       })
@@ -227,10 +231,19 @@ export const api = {
     }),
 
   // Tags
-  getTagStats: (minCount = 1) => call<TagStat[]>(http.GET('/tags', { params: { query: { minCount } } })),
+  getTagStats: (minCount = 1, includeHiddenTags = false) =>
+    call<TagStat[]>(http.GET('/tags', { params: { query: { minCount, includeHiddenTags: includeHiddenTags || undefined } } })),
 
-  getTagPreviews: (tags: string[], limit = 12) =>
-    call<TagPreviewsResponse>(http.POST('/tags/previews', { body: { tags, limit } })),
+  getTagPreviews: (tags: string[], limit = 12, includeHiddenTags = false) =>
+    call<TagPreviewsResponse>(http.POST('/tags/previews', { body: { tags, limit, includeHiddenTags: includeHiddenTags || undefined } })),
+
+  updateTagVisibility: (body: {
+    hidden: boolean;
+    tags?: string[];
+    namespace?: string;
+    weightLt?: number;
+    weightGte?: number;
+  }) => call<{ updated: number }>(http.POST('/tags/visibility', { body })),
 
   // Library Operations & Metadata Rules
   extractArchiveMetadata: (id: string, apply = false) =>

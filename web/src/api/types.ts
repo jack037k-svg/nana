@@ -6,8 +6,10 @@ import type { components } from './generated/openapi';
 type S = components['schemas'];
 
 type ArchiveDTO = S['ArchiveDTO'];
-export interface Archive extends Omit<ArchiveDTO, 'tags' | 'toc'> {
+export interface Archive extends Omit<ArchiveDTO, 'tags' | 'hiddenTags' | 'toc'> {
   tags: Tag[];
+  /** Populated only on single-archive responses; empty in list responses. */
+  hiddenTags?: Tag[];
   toc: TocEntry[];
 }
 
@@ -28,7 +30,9 @@ export interface FilesResponse extends Omit<S['PagesOutputBody'], 'pages'> {
   pages: PageItem[];
 }
 
-export type TagStat = S['TagStatDTO'];
+export interface TagStat extends Omit<S['TagStatDTO'], 'hidden'> {
+  hidden?: boolean;
+}
 
 export interface TagPreviewEntry extends Omit<S['TagPreviewEntryDTO'], 'archives'> {
   archives: Archive[];

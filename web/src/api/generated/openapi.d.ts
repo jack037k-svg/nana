@@ -580,6 +580,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tags/visibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set global tag visibility
+         * @description Hide or unhide tags globally. Select tags either by an explicit namespace:text list or by criteria (namespace and archive-count weight bounds) computed server-side. The date_added namespace is reserved and cannot be changed. Hidden tags are excluded from default search matching and tag lists but their data is preserved.
+         */
+        post: operations["updateTagVisibility"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -598,6 +618,8 @@ export interface components {
             favoritedAt: number;
             /** @description Path relative to the content root */
             filename: string;
+            /** @description Globally hidden tags with their source; populated only on single-archive responses, empty in list responses */
+            hiddenTags: components["schemas"]["Tag"][] | null;
             /** @description Public archive identifier */
             id: string;
             /** @description Whether the archive is favorited */
@@ -626,9 +648,9 @@ export interface components {
             size: number;
             /** @description Archive summary */
             summary: string;
-            /** @description Visible tags with their source (auto, manual, or tagger) */
+            /** @description Visible (non-suppressed, not hidden) tags with their source (auto, manual, or tagger) */
             tags: components["schemas"]["Tag"][] | null;
-            /** @description Derived comma-separated tag list (namespace:text entries) */
+            /** @description Derived comma-separated visible tag list (namespace:text entries) */
             tagsRaw: string;
             /** @description Archive title */
             title: string;
@@ -1093,6 +1115,8 @@ export interface components {
             total: number;
         };
         TagPreviewsInputBody: {
+            /** @description Include globally hidden tags in preview search matching */
+            includeHiddenTags?: boolean;
             /**
              * Format: int64
              * @description Archives per tag (values above 12 are treated as 12)
@@ -1113,10 +1137,37 @@ export interface components {
              * @description Number of archives carrying this tag
              */
             count: number;
+            /** @description Whether this tag is globally hidden */
+            hidden: boolean;
             /** @description Tag namespace (empty for plain tags) */
             namespace: string;
             /** @description Tag text */
             text: string;
+        };
+        TagVisibilityInputBody: {
+            /** @description Target visibility: true hides the selected tags, false makes them visible */
+            hidden: boolean;
+            /** @description Criteria mode: restrict to this namespace (omit for all namespaces) */
+            namespace?: string;
+            /** @description Explicit tag list as namespace:text strings */
+            tags?: string[] | null;
+            /**
+             * Format: int64
+             * @description Criteria mode: only tags carried by at least this many archives
+             */
+            weightGte?: number;
+            /**
+             * Format: int64
+             * @description Criteria mode: only tags carried by fewer than this many archives
+             */
+            weightLt?: number;
+        };
+        TagVisibilityOutputBody: {
+            /**
+             * Format: int64
+             * @description Number of tags whose visibility changed
+             */
+            updated: number;
         };
         TaggerReconcileDTO: {
             /** @description Archive public ID */
@@ -1196,6 +1247,8 @@ export interface operations {
                 untaggedOnly?: boolean;
                 /** @description Exclude archives read to the last page */
                 hideCompleted?: boolean;
+                /** @description Include globally hidden tags in search matching (categories and tag terms) */
+                includeHiddenTags?: boolean;
             };
             header?: never;
             path?: never;
@@ -1318,6 +1371,8 @@ export interface operations {
                 untaggedOnly?: boolean;
                 /** @description Exclude archives read to the last page */
                 hideCompleted?: boolean;
+                /** @description Include globally hidden tags in search matching (categories and tag terms) */
+                includeHiddenTags?: boolean;
             };
             header?: never;
             path?: never;
@@ -2216,6 +2271,8 @@ export interface operations {
             query?: {
                 /** @description Minimum archive count for a tag to be included */
                 minCount?: number;
+                /** @description Include globally hidden tags in the result */
+                includeHiddenTags?: boolean;
             };
             header?: never;
             path?: never;
@@ -2263,6 +2320,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TagPreviewsOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateTagVisibility: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagVisibilityInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagVisibilityOutputBody"];
                 };
             };
             /** @description Error */

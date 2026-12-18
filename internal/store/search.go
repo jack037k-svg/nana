@@ -43,13 +43,13 @@ func (s *Store) Search(ctx context.Context, params SearchParams) (model.SearchRe
 		}
 		start := max(params.Start, 0)
 
-		resp, err = searchFlat(ctx, tx, whereSQL, args, totalRecords, params.SortBy, params.Order, start, pageSize)
+		resp, err = searchFlat(ctx, tx, whereSQL, args, totalRecords, params.SortBy, params.Order, params.IncludeHiddenTags, start, pageSize)
 		return err
 	})
 	return resp, err
 }
 
-func searchFlat(ctx context.Context, q queryer, whereSQL string, args []any, totalRecords int, sortBy, order string, start, pageSize int) (model.SearchResponse, error) {
+func searchFlat(ctx context.Context, q queryer, whereSQL string, args []any, totalRecords int, sortBy, order string, includeHiddenTags bool, start, pageSize int) (model.SearchResponse, error) {
 	filtered := totalRecords
 	if filtered < 0 || whereSQL != "a.missing_since = 0" {
 		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM archives a WHERE `+whereSQL, args...).Scan(&filtered); err != nil {
@@ -65,7 +65,7 @@ func searchFlat(ctx context.Context, q queryer, whereSQL string, args []any, tot
 		}, nil
 	}
 
-	orderSQL, _ := sortOrderSQL(sortBy, order)
+	orderSQL, _ := sortOrderSQL(sortBy, order, includeHiddenTags)
 	query := `
 		SELECT ` + archiveSelectColsAliased + `
 		FROM archives a
@@ -87,7 +87,7 @@ func searchFlat(ctx context.Context, q queryer, whereSQL string, args []any, tot
 		return model.SearchResponse{}, err
 	}
 
-	data, err := hydrateArchiveRecords(ctx, q, recs)
+	data, err := hydrateArchiveRecords(ctx, q, recs, false)
 	if err != nil {
 		return model.SearchResponse{}, err
 	}
@@ -164,7 +164,7 @@ func searchRandomFlat(ctx context.Context, q queryer, whereSQL string, args []an
 			orderedRecs = append(orderedRecs, rec)
 		}
 	}
-	items, err := hydrateArchiveRecords(ctx, q, orderedRecs)
+	items, err := hydrateArchiveRecords(ctx, q, orderedRecs, false)
 	if err != nil {
 		return model.RandomResponse{}, err
 	}

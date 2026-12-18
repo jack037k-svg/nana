@@ -1,5 +1,5 @@
-import { BookOpen } from 'lucide-react';
-import type { Archive } from '@/api/types';
+import { BookOpen, Eye, EyeOff } from 'lucide-react';
+import type { Archive, TagStat } from '@/api/types';
 import { ArchiveThumbnail } from '@/components/ArchiveThumbnail';
 import { useI18n } from '@/i18n';
 import type { DisplayTagItem } from './useTagBrowser';
@@ -10,12 +10,14 @@ export function TagCoverCard({
   mosaic,
   loading,
   onClick,
+  onToggleVisibility,
 }: {
   item: DisplayTagItem;
   works: Archive[];
   mosaic: boolean;
   loading: boolean;
   onClick: () => void;
+  onToggleVisibility?: (stat: TagStat) => void;
 }) {
   const { t, formatCount } = useI18n();
   const { stat, displayLabel } = item;
@@ -24,11 +26,12 @@ export function TagCoverCard({
   const lead = works[0];
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="group relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-[var(--surface-2)] text-left shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md sm:rounded-2xl"
-    >
+    <div className="group relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-[var(--surface-2)] text-left shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md sm:rounded-2xl">
+      <button
+        type="button"
+        onClick={onClick}
+        className="absolute inset-0 h-full w-full text-left"
+      >
       {loading && works.length === 0 ? (
         <div className="h-full w-full animate-pulse bg-[var(--surface-2)]" />
       ) : useMosaicGrid ? (
@@ -70,6 +73,18 @@ export function TagCoverCard({
           </p>
         )}
       </div>
-    </button>
+      </button>
+      {onToggleVisibility && stat.namespace !== 'date_added' && (
+        <button
+          type="button"
+          onClick={() => onToggleVisibility(stat)}
+          title={stat.hidden ? t('tags.showTag') : t('tags.hideTag')}
+          aria-label={stat.hidden ? t('tags.showTag') : t('tags.hideTag')}
+          className="absolute left-1.5 top-1.5 z-10 rounded-full bg-black/65 p-1.5 text-white backdrop-blur-xs sm:left-2 sm:top-2"
+        >
+          {stat.hidden ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        </button>
+      )}
+    </div>
   );
 }

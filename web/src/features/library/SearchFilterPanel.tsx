@@ -72,6 +72,15 @@ export function SearchFilterPanel({ state, onChange, hideFavoriteFilter = false 
         </button>
         <button
           type="button"
+          onClick={() => onChange({ includehiddentags: !state.includehiddentags })}
+          className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+            state.includehiddentags ? 'bg-[var(--accent)] text-white' : 'bg-[var(--surface-2)] text-[var(--fg-muted)]'
+          }`}
+        >
+          {t('filter.includeHiddenTags')}
+        </button>
+        <button
+          type="button"
           onClick={() => updateSettings({ showRandomCarousel: !settings.showRandomCarousel })}
           className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
             settings.showRandomCarousel

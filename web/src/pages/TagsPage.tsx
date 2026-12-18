@@ -1,5 +1,6 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { Image as ImageIcon, LayoutGrid, LoaderCircle, RefreshCw, Rows3, Search, X } from 'lucide-react';
 import type { Archive, TagStat } from '@/api/types';
 import { AppShell } from '@/components/AppShell';
@@ -9,11 +10,14 @@ import { TagAllDirectory } from '@/features/tags/TagAllDirectory';
 import { TagCoverCard } from '@/features/tags/TagCoverCard';
 import { TagRowShelf } from '@/features/tags/TagRowShelf';
 import { useTagBrowser, VIEW_MODE_CYCLE } from '@/features/tags/useTagBrowser';
+import { api } from '@/api/client';
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll';
 import { useOpenArchive } from '@/hooks/useOpenArchive';
 import { useI18n, type MessageKey } from '@/i18n';
 import { formatTagQuery, namespaceLabel } from '@/lib/tags';
+import { invalidateArchiveMutations } from '@/queries/keys';
 import { recordTagInteraction } from '@/stores/frequentTags';
+import { useJobActions } from '@/stores/jobs';
 import { useOverlays } from '@/stores/overlays';
 import type { TagSortBy, TagViewMode } from '@/stores/settings';
 
@@ -33,6 +37,10 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
   const navigate = useNavigate();
   const openArchive = useOpenArchive();
   const { openDetails } = useOverlays();
+  const queryClient = useQueryClient();
+  const { notify } = useJobActions();
+  const [bulkThreshold, setBulkThreshold] = useState('5');
+  const [bulkComparator, setBulkComparator] = useState<'lt' | 'gte'>('lt');
   const { locale, t, formatCount } = useI18n();
   const loadMoreRef = useRef<HTMLDivElement>(null);
 
@@ -41,6 +49,8 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
     setQuery,
     selectedNs,
     setSelectedNs,
+    tagVisibility,
+    setTagVisibility,
     tagViewMode,
     sortBy,
     isLoading,
@@ -66,9 +76,54 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
     onLoadMore: loadMore,
   });
 
+  const effectiveNs = mode === 'artists' ? 'artist' : selectedNs;
+
   const openTagSearch = (stat: TagStat) => {
     recordTagInteraction(stat.namespace, stat.text);
-    navigate(`/?q=${encodeURIComponent(formatTagQuery(stat.namespace, stat.text))}`);
+    const q = encodeURIComponent(formatTagQuery(stat.namespace, stat.text));
+    navigate(stat.hidden ? `/?q=${q}&includeHidden=1` : `/?q=${q}`);
+  };
+
+  const toggleTagVisibility = async (stat: TagStat) => {
+    if (stat.namespace === 'date_added') return;
+    const tag = stat.namespace ? `${stat.namespace}:${stat.text}` : stat.text;
+    try {
+      await api.updateTagVisibility({ hidden: !stat.hidden, tags: [tag] });
+      await invalidateArchiveMutations(queryClient);
+    } catch {
+      notify(t('tags.visibilityUpdateFailed'), 'error');
+    }
+  };
+
+  const toggleNamespaceVisibility = async (namespace: string) => {
+    if (namespace === 'date_added') return;
+    try {
+      const res = await api.updateTagVisibility({
+        hidden: tagVisibility === 'visible',
+        namespace,
+      });
+      await invalidateArchiveMutations(queryClient);
+      notify(t('tags.bulkVisibilityDone', { count: res.updated }), 'info');
+    } catch {
+      notify(t('tags.visibilityUpdateFailed'), 'error');
+    }
+  };
+
+  const applyBulkVisibility = async () => {
+    const threshold = Number.parseInt(bulkThreshold, 10);
+    if (!Number.isFinite(threshold) || threshold < 1) return;
+    try {
+      const res = await api.updateTagVisibility({
+        hidden: tagVisibility === 'visible',
+        namespace: effectiveNs === 'all' ? undefined : effectiveNs,
+        weightLt: bulkComparator === 'lt' ? threshold : undefined,
+        weightGte: bulkComparator === 'gte' ? threshold : undefined,
+      });
+      await invalidateArchiveMutations(queryClient);
+      notify(t('tags.bulkVisibilityDone', { count: res.updated }), 'info');
+    } catch {
+      notify(t('tags.visibilityUpdateFailed'), 'error');
+    }
   };
 
   const openWorkFromRow = (stat: TagStat, works: Archive[], archive: Archive) => {
@@ -117,6 +172,49 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
             >
               <CurrentViewIcon className="h-4 w-4" />
             </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <SegmentedControl
+            size="xs"
+            ariaLabel={t('tags.visibilityView')}
+            value={tagVisibility}
+            onChange={(v) => setTagVisibility(v === 'hidden' ? 'hidden' : 'visible')}
+            options={[
+              { value: 'visible', label: t('tags.visibilityVisible') },
+              { value: 'hidden', label: t('tags.visibilityHidden') },
+            ]}
+          />
+          {effectiveNs !== 'date_added' && (
+            <>
+              <span className="text-xs font-semibold text-[var(--fg-muted)]">{t('tags.bulkWeight')}</span>
+              <input
+                type="number"
+                min={1}
+                value={bulkThreshold}
+                onChange={(e) => setBulkThreshold(e.target.value)}
+                className="w-16 rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-xs text-[var(--fg)]"
+                aria-label={t('tags.bulkWeight')}
+              />
+              <SegmentedControl
+                size="xs"
+                ariaLabel={t('tags.bulkWeight')}
+                value={bulkComparator}
+                onChange={(v) => setBulkComparator(v === 'gte' ? 'gte' : 'lt')}
+                options={[
+                  { value: 'lt', label: t('tags.bulkWeightLt') },
+                  { value: 'gte', label: t('tags.bulkWeightGte') },
+                ]}
+              />
+              <button
+                type="button"
+                onClick={() => void applyBulkVisibility()}
+                className="rounded-full bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white transition hover:opacity-90"
+              >
+                {tagVisibility === 'visible' ? t('tags.bulkApplyHide') : t('tags.bulkApplyShow')}
+              </button>
+            </>
           )}
         </div>
 
@@ -197,6 +295,8 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
           groups={preparedGroups}
           onSelectNamespace={setSelectedNs}
           onOpenTag={openTagSearch}
+          onToggleVisibility={(stat) => void toggleTagVisibility(stat)}
+          onToggleNamespaceVisibility={(ns) => void toggleNamespaceVisibility(ns)}
         />
       ) : activeGroup ? (
         <div className="space-y-4 sm:space-y-5">
@@ -215,6 +315,7 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
                     onOpenTag={() => openTagSearch(item.stat)}
                     onOpenWork={(arc) => openWorkFromRow(item.stat, works, arc)}
                     onOpenDetails={openDetails}
+                    onToggleVisibility={(stat) => void toggleTagVisibility(stat)}
                   />
                 );
               })}
@@ -231,6 +332,7 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
                     mosaic={tagViewMode === 'mosaic'}
                     loading={loadingTagQueries.has(item.tagQuery)}
                     onClick={() => openTagSearch(item.stat)}
+                    onToggleVisibility={(stat) => void toggleTagVisibility(stat)}
                   />
                 );
               })}

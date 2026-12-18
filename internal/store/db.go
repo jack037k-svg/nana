@@ -212,11 +212,107 @@ func migrate(db *sql.DB) error {
 	if err := migrateLegacyBookmarksAndDropOldTables(ctx, db); err != nil {
 		return err
 	}
+	if err := migrateTagVisibility(db); err != nil {
+		return err
+	}
 	// Populate/refresh planner statistics so partial and covering indexes are chosen immediately.
 	if _, err := db.ExecContext(ctx, `PRAGMA optimize(0x10002);`); err != nil {
 		_, _ = db.ExecContext(ctx, `PRAGMA optimize;`)
 	}
 	return nil
+}
+
+// migrateTagVisibility adds tags.is_hidden, backfills initial visibility from
+// tag provenance (auto/manual history stays visible, tagger-only becomes hidden),
+// and rebuilds FTS rows so hidden tags leave the default search index. The
+// backfill, FTS rebuild, and completion marker run in one transaction so an
+// interrupted migration is retried cleanly on the next startup.
+func migrateTagVisibility(db *sql.DB) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	var done int
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = 'tags_hidden_v1')`).Scan(&done); err != nil {
+		return err
+	}
+	if done != 0 {
+		return nil
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	hasHidden := false
+	rows, err := tx.QueryContext(ctx, `PRAGMA table_info(tags)`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		if strings.EqualFold(name, "is_hidden") {
+			hasHidden = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	if !hasHidden {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE tags ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE tags SET is_hidden = 1
+		WHERE namespace <> 'date_added'
+		  AND NOT EXISTS (
+			SELECT 1 FROM archive_tags at
+			WHERE at.tag_id = tags.id AND at.source IN ('auto', 'manual')
+		  )`); err != nil {
+		return err
+	}
+
+	idRows, err := tx.QueryContext(ctx, `SELECT id FROM archives ORDER BY id ASC`)
+	if err != nil {
+		return err
+	}
+	var archiveIDs []int64
+	for idRows.Next() {
+		var id int64
+		if err := idRows.Scan(&id); err != nil {
+			idRows.Close()
+			return err
+		}
+		archiveIDs = append(archiveIDs, id)
+	}
+	if err := idRows.Err(); err != nil {
+		idRows.Close()
+		return err
+	}
+	idRows.Close()
+
+	for _, id := range archiveIDs {
+		if err := syncArchiveFTSTx(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO app_settings (key, value) VALUES ('tags_hidden_v1', '1')`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func migrateLegacyBookmarksAndDropOldTables(ctx context.Context, db *sql.DB) error {

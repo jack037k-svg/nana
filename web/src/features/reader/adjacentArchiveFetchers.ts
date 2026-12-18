@@ -20,5 +20,6 @@ export function fetchContinuationPage(cont: ReadingQueueContinuation): Promise<S
     favoriteonly: cont.favoriteonly,
     untaggedonly: cont.untaggedonly,
     hidecompleted: cont.hidecompleted,
+    includehiddentags: cont.includehiddentags,
   });
 }

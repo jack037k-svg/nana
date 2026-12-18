@@ -21,6 +21,19 @@ func tagSourceMap(t *testing.T, st *Store, pubID string) map[string]string {
 	return out
 }
 
+func tagHiddenSourceMap(t *testing.T, st *Store, pubID string) map[string]string {
+	t.Helper()
+	arc, err := st.GetArchive(context.Background(), pubID)
+	if err != nil {
+		t.Fatalf("GetArchive: %v", err)
+	}
+	out := map[string]string{}
+	for _, tg := range arc.HiddenTags {
+		out[tg.Raw] = tg.Source
+	}
+	return out
+}
+
 func rawList(tags []model.Tag) []string {
 	out := make([]string, 0, len(tags))
 	for _, tg := range tags {
@@ -34,15 +47,15 @@ func TestTaggerReconcileProtection(t *testing.T) {
 	st := openTestStore(t)
 
 	ids, err := st.UpsertScannedBatch(ctx, []UpsertScanInput{{
-		RelPath:   "tagger/book1.cbz",
+		RelPath:     "tagger/book1.cbz",
 		Fingerprint: []byte("tagger-fp1"),
-		FileSize:  1024,
+		FileSize:    1024,
 		FileMtimeNs: 100,
-		Title:     "Tagger Book",
-		Extension: "cbz",
-		PageCount: 10,
-		AddedAt:   1700000000,
-		AutoTags:  model.ParseTags("artist:Alpha, fantasy"),
+		Title:       "Tagger Book",
+		Extension:   "cbz",
+		PageCount:   10,
+		AddedAt:     1700000000,
+		AutoTags:    model.ParseTags("artist:Alpha, fantasy"),
 	}})
 	if err != nil {
 		t.Fatalf("UpsertScannedBatch: %v", err)
@@ -78,8 +91,12 @@ func TestTaggerReconcileProtection(t *testing.T) {
 	assertRaws("deleted", res.Deleted)
 
 	srcs := tagSourceMap(t, st, pubID)
-	if srcs["character:Hero"] != "tagger" || srcs["attribute:glasses"] != "tagger" {
-		t.Fatalf("tagger sources wrong: %v", srcs)
+	hiddenSrcs := tagHiddenSourceMap(t, st, pubID)
+	if hiddenSrcs["character:Hero"] != "tagger" || hiddenSrcs["attribute:glasses"] != "tagger" {
+		t.Fatalf("tagger sources wrong (hidden): %v", hiddenSrcs)
+	}
+	if _, ok := srcs["character:Hero"]; ok {
+		t.Fatalf("new tagger tag became visible: %v", srcs)
 	}
 	if srcs["artist:Alpha"] != "auto" || srcs["mystery"] != "manual" {
 		t.Fatalf("preserved sources wrong: %v", srcs)
@@ -96,18 +113,25 @@ func TestTaggerReconcileProtection(t *testing.T) {
 	assertRaws("deleted second", res.Deleted, "attribute:glasses")
 	assertRaws("inserted second", res.Inserted)
 	srcs = tagSourceMap(t, st, pubID)
-	if srcs["character:Hero"] != "tagger" {
-		t.Fatalf("character:Hero should remain tagger: %v", srcs)
+	hiddenSrcs = tagHiddenSourceMap(t, st, pubID)
+	if hiddenSrcs["character:Hero"] != "tagger" {
+		t.Fatalf("character:Hero should remain tagger: %v", hiddenSrcs)
 	}
 	if _, ok := srcs["attribute:glasses"]; ok {
-		t.Fatalf("stale tagger tag remained: %v", srcs)
+		t.Fatalf("stale tagger tag remained visible: %v", srcs)
+	}
+	if _, ok := hiddenSrcs["attribute:glasses"]; ok {
+		t.Fatalf("stale tagger tag remained hidden: %v", hiddenSrcs)
 	}
 
-	// User removes the tagger tag via a full replacement -> suppressed, and the
-	// tagger cannot resurrect it on the next reconcile.
-	userTags2 := "artist:Alpha, mystery"
-	if err := st.UpdateArchiveMetadata(ctx, pubID, nil, &userTags2, nil); err != nil {
-		t.Fatalf("UpdateArchiveMetadata remove tagger tag: %v", err)
+	// User explicitly removes the tagger tag via batch remove -> suppressed, and
+	// the tagger cannot resurrect it on the next reconcile. (Omission from a
+	// replacement list no longer suppresses hidden tags; it preserves them.)
+	if _, err := st.BatchUpdateArchiveTags(ctx, []ArchiveTagDelta{{
+		PublicID: pubID,
+		Remove:   model.ParseTags("character:Hero"),
+	}}); err != nil {
+		t.Fatalf("BatchUpdateArchiveTags remove tagger tag: %v", err)
 	}
 	res, err = st.ReconcileTaggerTags(ctx, pubID, model.ParseTags("character:Hero, tag:newone"))
 	if err != nil {
@@ -117,7 +141,10 @@ func TestTaggerReconcileProtection(t *testing.T) {
 	assertRaws("inserted third", res.Inserted, "tag:newone")
 	srcs = tagSourceMap(t, st, pubID)
 	if _, ok := srcs["character:Hero"]; ok {
-		t.Fatalf("user-removed tagger tag resurrected: %v", srcs)
+		t.Fatalf("user-removed tagger tag resurrected visible: %v", srcs)
+	}
+	if _, ok := tagHiddenSourceMap(t, st, pubID)["character:Hero"]; ok {
+		t.Fatalf("user-removed tagger tag resurrected hidden: %v", srcs)
 	}
 
 	// Batch remove of a tagger tag also suppresses it.
@@ -138,15 +165,15 @@ func TestTaggerReconcileProtection(t *testing.T) {
 	if err := st.UpdateArchiveMetadata(ctx, pubID, nil, &userTags3, nil); err != nil {
 		t.Fatalf("UpdateArchiveMetadata re-add: %v", err)
 	}
-	if got := tagSourceMap(t, st, pubID)["tag:newone"]; got != "manual" {
-		t.Fatalf("re-added suppressed tag source = %q, want manual", got)
+	if got := tagHiddenSourceMap(t, st, pubID)["tag:newone"]; got != "manual" {
+		t.Fatalf("re-added suppressed tag source = %q, want manual (still globally hidden)", got)
 	}
 	res, err = st.ReconcileTaggerTags(ctx, pubID, nil)
 	if err != nil {
 		t.Fatalf("ReconcileTaggerTags empty: %v", err)
 	}
 	assertRaws("deleted empty", res.Deleted)
-	if got := tagSourceMap(t, st, pubID)["tag:newone"]; got != "manual" {
+	if got := tagHiddenSourceMap(t, st, pubID)["tag:newone"]; got != "manual" {
 		t.Fatalf("manual tag touched by empty reconcile: %q", got)
 	}
 

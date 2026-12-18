@@ -323,14 +323,22 @@ func TestTaggerReconcileAPI(t *testing.T) {
 	eq("deleted", res.Deleted, []string{})
 
 	// Source is exposed on archive reads; the auto tag stays auto even though
-	// it was part of the tagger's desired set.
+	// it was part of the tagger's desired set. Tags newly created by the
+	// tagger start out globally hidden, so they appear in HiddenTags.
 	arc := getArchiveV1(t, mux, id)
 	srcByRaw := map[string]string{}
 	for _, tg := range arc.Tags {
 		srcByRaw[tg.Raw] = tg.Source
 	}
-	if srcByRaw["character:Hero"] != "tagger" || srcByRaw["attribute:glasses"] != "tagger" || srcByRaw["fantasy"] != "tagger" {
-		t.Fatalf("tagger sources wrong: %v", srcByRaw)
+	hiddenSrcByRaw := map[string]string{}
+	for _, tg := range arc.HiddenTags {
+		hiddenSrcByRaw[tg.Raw] = tg.Source
+	}
+	if hiddenSrcByRaw["character:Hero"] != "tagger" || hiddenSrcByRaw["attribute:glasses"] != "tagger" || hiddenSrcByRaw["fantasy"] != "tagger" {
+		t.Fatalf("tagger sources wrong (hidden): %v", hiddenSrcByRaw)
+	}
+	if _, ok := srcByRaw["character:Hero"]; ok {
+		t.Fatalf("new tagger tag became visible: %v", srcByRaw)
 	}
 	if srcByRaw["artist:Alpha"] != "auto" {
 		t.Fatalf("artist:Alpha source = %q, want auto (%v)", srcByRaw["artist:Alpha"], srcByRaw)
@@ -349,15 +357,13 @@ func TestTaggerReconcileAPI(t *testing.T) {
 	eq("repeat inserted", res.Inserted, []string{})
 	eq("repeat deleted", res.Deleted, []string{})
 
-	// User removes the tagger tag "fantasy" via PATCH (tagger -> suppressed);
-	// the tagger must not resurrect it.
-	patchReq := httptest.NewRequest(http.MethodPatch, "/api/v1/archives/"+id,
-		strings.NewReader(`{"tags":["artist:Alpha","character:Hero","attribute:glasses"]}`))
-	patchReq.Header.Set("Content-Type", "application/json")
-	patchRec := httptest.NewRecorder()
-	mux.ServeHTTP(patchRec, patchReq)
-	if patchRec.Code != http.StatusOK {
-		t.Fatalf("patch suppress status=%d body=%s", patchRec.Code, patchRec.Body.String())
+	// User explicitly removes the tagger tag "fantasy" via batch remove
+	// (tagger -> suppressed); the tagger must not resurrect it. Omission from
+	// a replacement list no longer suppresses hidden tags (it preserves them).
+	code, bodyBytes = post("/api/v1/archives/batch-tags",
+		`{"updates":[{"id":"`+id+`","remove":["fantasy"]}]}`)
+	if code != http.StatusOK {
+		t.Fatalf("batch remove suppress status=%d body=%s", code, bodyBytes)
 	}
 	code, bodyBytes = post("/api/v1/archives/"+id+"/tagger-tags",
 		`{"tags":["character:Hero","attribute:glasses","fantasy","artist:Alpha"]}`)
@@ -370,8 +376,14 @@ func TestTaggerReconcileAPI(t *testing.T) {
 	}
 	eq("after suppress inserted", res.Inserted, []string{})
 	eq("after suppress suppressed", res.Suppressed, []string{"fantasy"})
-	if _, ok := tagSet(getArchiveV1(t, mux, id))["fantasy"]; ok {
-		t.Fatalf("user-removed tagger tag resurrected")
+	arcAfter := getArchiveV1(t, mux, id)
+	if _, ok := tagSet(arcAfter)["fantasy"]; ok {
+		t.Fatalf("user-removed tagger tag resurrected visible")
+	}
+	for _, tg := range arcAfter.HiddenTags {
+		if tg.Raw == "fantasy" {
+			t.Fatalf("user-removed tagger tag resurrected hidden")
+		}
 	}
 
 	// Empty desired set deletes only tagger-owned tags.

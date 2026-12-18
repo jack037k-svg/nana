@@ -1,5 +1,5 @@
 import type React from 'react';
-import { Check } from 'lucide-react';
+import { Check, PenLine, WandSparkles, Workflow } from 'lucide-react';
 import { formatTagDisplayText } from '@/lib/tags';
 
 const KNOWN_NAMESPACES = new Set([
@@ -40,25 +40,36 @@ export interface TagChipProps {
   namespace?: string | null;
   text: string;
   count?: number;
-  /** Small origin badge label (e.g. auto/manual/tagger); omitted by default. */
-  sourceBadge?: string;
+  /** Origin of the tag (auto/manual/tagger); rendered as a small icon when sourceLabel is also given. */
+  source?: string;
+  /** Translated origin label used as the icon's tooltip / accessible name. */
+  sourceLabel?: string;
   highlight?: string;
   selected?: boolean;
   active?: boolean;
+  disabled?: boolean;
   title?: string;
   onClick?: () => void;
   onMouseDown?: React.MouseEventHandler<HTMLButtonElement>;
   className?: string;
 }
 
+const SOURCE_ICONS: Record<string, typeof Workflow> = {
+  auto: Workflow,
+  manual: PenLine,
+  tagger: WandSparkles,
+};
+
 export function TagChip({
   namespace,
   text,
   count,
-  sourceBadge,
+  source,
+  sourceLabel,
   highlight,
   selected = false,
   active = false,
+  disabled = false,
   title,
   onClick,
   onMouseDown,
@@ -68,15 +79,29 @@ export function TagChip({
   const displayText = formatTagDisplayText(cleanNs || null, text);
   const nsClass = getNamespaceColorClass(cleanNs);
 
+  const SourceIcon = source ? SOURCE_ICONS[source] : undefined;
+
   return (
     <button
       type="button"
+      disabled={disabled}
       onMouseDown={onMouseDown}
       onClick={onClick}
       title={title ?? (cleanNs ? `${cleanNs}:${displayText}` : displayText)}
-      className={`tag-chip ${nsClass} ${selected ? 'is-selected' : ''} ${active ? 'is-active' : ''} inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-left text-xs focus:outline-none ${className}`}
+      className={`tag-chip ${nsClass} ${selected ? 'is-selected' : ''} ${active ? 'is-active' : ''} ${disabled ? 'opacity-60' : 'cursor-pointer'} inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-left text-xs focus:outline-none ${className}`}
     >
-      <span className="tag-chip-dot h-1.5 w-1.5 shrink-0 rounded-full" />
+      {SourceIcon && sourceLabel ? (
+        <span
+          title={sourceLabel}
+          aria-label={sourceLabel}
+          role="img"
+          className="flex-none text-[var(--tag-accent)]"
+        >
+          <SourceIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={2.25} />
+        </span>
+      ) : (
+        <span className="tag-chip-dot h-1.5 w-1.5 shrink-0 rounded-full" />
+      )}
       <span className="inline-flex min-w-0 items-center gap-0.5 leading-snug">
         {selected && <Check className="tag-chip-ns mr-0.5 h-3 w-3 shrink-0 stroke-[2.75]" />}
         {cleanNs && (
@@ -88,11 +113,6 @@ export function TagChip({
           {renderHighlighted(displayText, highlight)}
         </span>
       </span>
-      {sourceBadge && (
-        <span className="tag-chip-count ml-0.5 flex-none rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none">
-          {sourceBadge}
-        </span>
-      )}
       {typeof count === 'number' && count > 0 && (
         <span className="tag-chip-count ml-0.5 shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums leading-none">
           {count}

@@ -17,7 +17,7 @@ const sqlInChunkSize = 500
 // TagStats returns tag frequencies for GET /api/v1/tags.
 // Results are cached in memory and only invalidated on archive/tag structural changes
 // (not on reading progress, TOC, or job updates). Concurrent misses are coalesced via singleflight.
-func (s *Store) TagStats(ctx context.Context, minWeight int) ([]model.TagStat, error) {
+func (s *Store) TagStats(ctx context.Context, minWeight int, includeHidden bool) ([]model.TagStat, error) {
 	if minWeight < 1 {
 		minWeight = 1
 	}
@@ -27,7 +27,7 @@ func (s *Store) TagStats(ctx context.Context, minWeight int) ([]model.TagStat, e
 	if s.tagStatsCached != nil && s.tagStatsCachedGen == curGen {
 		all := s.tagStatsCached
 		s.tagStatsMu.RUnlock()
-		return filterTagStatsMinWeight(all, minWeight), nil
+		return filterTagStats(all, minWeight, includeHidden), nil
 	}
 	s.tagStatsMu.RUnlock()
 
@@ -55,7 +55,7 @@ func (s *Store) TagStats(ctx context.Context, minWeight int) ([]model.TagStat, e
 		_ = s.reader.QueryRowContext(qCtx, `SELECT EXISTS(SELECT 1 FROM archives WHERE missing_since > 0)`).Scan(&hasMissing)
 
 		query := `
-			SELECT t.namespace, t.name, COUNT(at.archive_id) AS weight
+			SELECT t.namespace, t.name, COUNT(at.archive_id) AS weight, t.is_hidden
 			FROM tags t
 			JOIN archive_tags at ON at.tag_id = t.id AND at.source != 'suppressed'
 			GROUP BY t.id
@@ -63,7 +63,7 @@ func (s *Store) TagStats(ctx context.Context, minWeight int) ([]model.TagStat, e
 		`
 		if hasMissing != 0 {
 			query = `
-				SELECT t.namespace, t.name, COUNT(at.archive_id) AS weight
+				SELECT t.namespace, t.name, COUNT(at.archive_id) AS weight, t.is_hidden
 				FROM tags t
 				JOIN archive_tags at ON at.tag_id = t.id AND at.source != 'suppressed'
 				WHERE at.archive_id NOT IN (SELECT id FROM archives WHERE missing_since > 0)
@@ -80,9 +80,11 @@ func (s *Store) TagStats(ctx context.Context, minWeight int) ([]model.TagStat, e
 		computed := make([]model.TagStat, 0, 128)
 		for rows.Next() {
 			var st model.TagStat
-			if err := rows.Scan(&st.Namespace, &st.Text, &st.Weight); err != nil {
+			var hiddenInt int
+			if err := rows.Scan(&st.Namespace, &st.Text, &st.Weight, &hiddenInt); err != nil {
 				return nil, err
 			}
+			st.Hidden = hiddenInt != 0
 			computed = append(computed, st)
 		}
 		if err := rows.Err(); err != nil {
@@ -101,27 +103,28 @@ func (s *Store) TagStats(ctx context.Context, minWeight int) ([]model.TagStat, e
 		return nil, err
 	}
 
-	return filterTagStatsMinWeight(all, minWeight), nil
+	return filterTagStats(all, minWeight, includeHidden), nil
 }
 
-func filterTagStatsMinWeight(all []model.TagStat, minWeight int) []model.TagStat {
-	if minWeight <= 1 {
-		out := make([]model.TagStat, len(all))
-		copy(out, all)
-		return out
+func filterTagStats(all []model.TagStat, minWeight int, includeHidden bool) []model.TagStat {
+	effectiveMin := minWeight
+	if effectiveMin < 1 {
+		effectiveMin = 1
 	}
 	out := make([]model.TagStat, 0, len(all))
 	for _, st := range all {
-		if st.Weight >= minWeight {
-			out = append(out, st)
-		} else {
-			break // sorted by weight DESC
+		if st.Weight < effectiveMin {
+			break // sorted by weight DESC; all remaining entries are lighter
 		}
+		if !includeHidden && st.Hidden {
+			continue
+		}
+		out = append(out, st)
 	}
 	return out
 }
 
-func ensureTagIDTx(ctx context.Context, tx *sql.Tx, tag model.Tag, tagCache map[string]int64) (int64, error) {
+func ensureTagIDTx(ctx context.Context, tx *sql.Tx, tag model.Tag, tagCache map[string]int64, initialHidden bool) (int64, error) {
 	ns := strings.ToLower(strings.TrimSpace(tag.Namespace))
 	name := strings.TrimSpace(tag.Text)
 	if name == "" {
@@ -145,7 +148,11 @@ func ensureTagIDTx(ctx context.Context, tx *sql.Tx, tag model.Tag, tagCache map[
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO tags (namespace, name, name_lower) VALUES (?, ?, ?)`, ns, name, nameLower)
+	hiddenInt := 0
+	if initialHidden {
+		hiddenInt = 1
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO tags (namespace, name, name_lower, is_hidden) VALUES (?, ?, ?, ?)`, ns, name, nameLower, hiddenInt)
 	if err != nil {
 		// Handle concurrent/duplicate insert gracefully.
 		if err2 := tx.QueryRowContext(ctx, `SELECT id FROM tags WHERE namespace = ? AND name_lower = ?`, ns, nameLower).Scan(&id); err2 == nil {
@@ -163,45 +170,48 @@ func ensureTagIDTx(ctx context.Context, tx *sql.Tx, tag model.Tag, tagCache map[
 	return id, err
 }
 
-func loadDesiredAndExistingTagsTx(ctx context.Context, tx *sql.Tx, archiveID int64, tags []model.Tag, tagCache map[string]int64) (map[int64]struct{}, map[int64]string, error) {
+func loadDesiredAndExistingTagsTx(ctx context.Context, tx *sql.Tx, archiveID int64, tags []model.Tag, tagCache map[string]int64) (map[int64]struct{}, map[int64]string, map[int64]bool, error) {
 	desired := make(map[int64]struct{}, len(tags))
 	for _, t := range tags {
 		if strings.TrimSpace(t.Text) == "" {
 			continue
 		}
-		tid, err := ensureTagIDTx(ctx, tx, t, tagCache)
+		tid, err := ensureTagIDTx(ctx, tx, t, tagCache, false)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		desired[tid] = struct{}{}
 	}
 
 	existing := make(map[int64]string)
-	rows, err := tx.QueryContext(ctx, `SELECT tag_id, source FROM archive_tags WHERE archive_id = ?`, archiveID)
+	hiddenByID := make(map[int64]bool)
+	rows, err := tx.QueryContext(ctx, `SELECT at.tag_id, at.source, t.is_hidden FROM archive_tags at JOIN tags t ON t.id = at.tag_id WHERE at.archive_id = ?`, archiveID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for rows.Next() {
 		var tid int64
 		var src string
-		if err := rows.Scan(&tid, &src); err != nil {
+		var hiddenInt int
+		if err := rows.Scan(&tid, &src, &hiddenInt); err != nil {
 			rows.Close()
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		existing[tid] = src
+		hiddenByID[tid] = hiddenInt != 0
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	rows.Close()
-	return desired, existing, nil
+	return desired, existing, hiddenByID, nil
 }
 
 // applyAutoTagsTx reconciles 'auto' tags without overriding 'manual', 'tagger', or 'suppressed' entries.
 // Returns changed=true if any archive_tags row was inserted or deleted.
 func applyAutoTagsTx(ctx context.Context, tx *sql.Tx, archiveID int64, autoTags []model.Tag, tagCache map[string]int64) (bool, error) {
-	desired, existing, err := loadDesiredAndExistingTagsTx(ctx, tx, archiveID, autoTags, tagCache)
+	desired, existing, _, err := loadDesiredAndExistingTagsTx(ctx, tx, archiveID, autoTags, tagCache)
 	if err != nil {
 		return false, err
 	}
@@ -234,13 +244,16 @@ func applyAutoTagsTx(ctx context.Context, tx *sql.Tx, archiveID int64, autoTags 
 
 // replaceUserTagsTx applies user-submitted tags while marking removed auto tags as 'suppressed'.
 func replaceUserTagsTx(ctx context.Context, tx *sql.Tx, archiveID int64, wantTags []model.Tag, tagCache map[string]int64) error {
-	desired, existing, err := loadDesiredAndExistingTagsTx(ctx, tx, archiveID, wantTags, tagCache)
+	desired, existing, hiddenByID, err := loadDesiredAndExistingTagsTx(ctx, tx, archiveID, wantTags, tagCache)
 	if err != nil {
 		return err
 	}
 
 	for tid, src := range existing {
 		if _, keep := desired[tid]; !keep {
+			if hiddenByID[tid] {
+				continue // globally hidden tags are outside the visible replacement set; preserve their rows
+			}
 			switch src {
 			case "auto", "tagger":
 				if _, err := tx.ExecContext(ctx, `UPDATE archive_tags SET source = 'suppressed' WHERE archive_id = ? AND tag_id = ?`, archiveID, tid); err != nil {
@@ -317,7 +330,7 @@ func (s *Store) ReconcileTaggerTags(ctx context.Context, publicID string, desire
 		tagCache := make(map[string]int64, len(unique))
 		desiredByID := make(map[int64]model.Tag, len(unique))
 		for _, t := range unique {
-			tid, err := ensureTagIDTx(ctx, tx, t, tagCache)
+			tid, err := ensureTagIDTx(ctx, tx, t, tagCache, true)
 			if err != nil {
 				return err
 			}
@@ -428,7 +441,7 @@ func syncArchiveFTSTx(ctx context.Context, tx *sql.Tx, archiveID int64) error {
 		SELECT t.namespace, t.name
 		FROM archive_tags at
 		JOIN tags t ON t.id = at.tag_id
-		WHERE at.archive_id = ? AND at.source != 'suppressed'
+		WHERE at.archive_id = ? AND at.source != 'suppressed' AND t.is_hidden = 0
 	`, archiveID)
 	if err != nil {
 		return err
@@ -488,45 +501,201 @@ func loadArchivesByIDs(ctx context.Context, q queryer, ids []int64) (map[int64]A
 	return recByID, nil
 }
 
-func loadTagsForArchives(ctx context.Context, q queryer, ids []int64) (map[int64][]model.Tag, error) {
+func loadTagsForArchives(ctx context.Context, q queryer, ids []int64) (map[int64][]model.Tag, map[int64][]model.Tag, error) {
 	result := make(map[int64][]model.Tag, len(ids))
+	hiddenResult := make(map[int64][]model.Tag, len(ids))
 	if len(ids) == 0 {
-		return result, nil
+		return result, hiddenResult, nil
 	}
 	for start := 0; start < len(ids); start += sqlInChunkSize {
 		chunk := ids[start:min(start+sqlInChunkSize, len(ids))]
 		placeholders, args := int64InClause(chunk)
 		rows, err := q.QueryContext(ctx, `
-			SELECT at.archive_id, t.namespace, t.name, at.source
+			SELECT at.archive_id, t.namespace, t.name, at.source, t.is_hidden
 			FROM archive_tags at
 			JOIN tags t ON t.id = at.tag_id
 			WHERE at.archive_id IN (`+placeholders+`) AND at.source != 'suppressed'
 			ORDER BY t.namespace ASC, t.name ASC
 		`, args...)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for rows.Next() {
 			var aid int64
 			var ns, name, src string
-			if err := rows.Scan(&aid, &ns, &name, &src); err != nil {
+			var hiddenInt int
+			if err := rows.Scan(&aid, &ns, &name, &src, &hiddenInt); err != nil {
 				rows.Close()
-				return nil, err
+				return nil, nil, err
 			}
-			result[aid] = append(result[aid], model.Tag{
+			tag := model.Tag{
 				Raw:       model.FormatTag(ns, name),
 				Namespace: ns,
 				Text:      name,
 				Source:    src,
-			})
+			}
+			if hiddenInt != 0 {
+				hiddenResult[aid] = append(hiddenResult[aid], tag)
+			} else {
+				result[aid] = append(result[aid], tag)
+			}
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, nil, err
 		}
 		rows.Close()
 	}
-	return result, nil
+	return result, hiddenResult, nil
+}
+
+// TagVisibilityCriteria selects tags by namespace and archive-count weight for
+// bulk visibility changes. Unset fields match everything (date_added excluded).
+type TagVisibilityCriteria struct {
+	Namespace    string
+	HasNamespace bool
+	WeightLt     int
+	HasWeightLt  bool
+	WeightGte    int
+	HasWeightGte bool
+}
+
+// SetTagsVisibility sets the global hidden flag on tags. Exactly one selector
+// must be provided: an explicit tag list (individual toggles) or criteria
+// (bulk changes computed from current weights inside the write transaction).
+// Returns the number of tags whose flag actually changed. Affected archives
+// have their FTS rows rebuilt in the same transaction.
+func (s *Store) SetTagsVisibility(ctx context.Context, hidden bool, tags []model.Tag, criteria *TagVisibilityCriteria) (int, error) {
+	if len(tags) == 0 && criteria == nil {
+		return 0, fmt.Errorf("%w: at least one tag or criteria is required", ErrInvalidInput)
+	}
+	hiddenInt := 0
+	if hidden {
+		hiddenInt = 1
+	}
+	changedCount := 0
+	err := s.withTagWriteTx(ctx, func(tx *sql.Tx) error {
+		var changedIDs []int64
+		if criteria != nil {
+			query := `
+				SELECT t.id
+				FROM tags t
+				JOIN archive_tags at ON at.tag_id = t.id AND at.source != 'suppressed'
+				WHERE at.archive_id NOT IN (SELECT id FROM archives WHERE missing_since > 0)
+				  AND t.is_hidden != ?
+				  AND t.namespace <> 'date_added'`
+			args := []any{hiddenInt}
+			if criteria.HasNamespace {
+				query += ` AND t.namespace = ?`
+				args = append(args, strings.ToLower(strings.TrimSpace(criteria.Namespace)))
+			}
+			having := []string{}
+			if criteria.HasWeightLt {
+				having = append(having, `COUNT(at.archive_id) < ?`)
+				args = append(args, criteria.WeightLt)
+			}
+			if criteria.HasWeightGte {
+				having = append(having, `COUNT(at.archive_id) >= ?`)
+				args = append(args, criteria.WeightGte)
+			}
+			query += ` GROUP BY t.id`
+			if len(having) > 0 {
+				query += ` HAVING ` + strings.Join(having, ` AND `)
+			}
+			rows, err := tx.QueryContext(ctx, query, args...)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var id int64
+				if err := rows.Scan(&id); err != nil {
+					rows.Close()
+					return err
+				}
+				changedIDs = append(changedIDs, id)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+		} else {
+			seen := make(map[int64]bool)
+			for _, t := range dedupeTags(tags) {
+				if strings.EqualFold(strings.TrimSpace(t.Namespace), "date_added") {
+					continue
+				}
+				id, found, err := findTagIDTx(ctx, tx, t)
+				if err != nil {
+					return err
+				}
+				if !found || seen[id] {
+					continue
+				}
+				seen[id] = true
+				var cur int
+				if err := tx.QueryRowContext(ctx, `SELECT is_hidden FROM tags WHERE id = ?`, id).Scan(&cur); err != nil {
+					return err
+				}
+				if cur != hiddenInt {
+					changedIDs = append(changedIDs, id)
+				}
+			}
+		}
+
+		if len(changedIDs) == 0 {
+			return nil
+		}
+		changedCount = len(changedIDs)
+
+		for start := 0; start < len(changedIDs); start += sqlInChunkSize {
+			chunk := changedIDs[start:min(start+sqlInChunkSize, len(changedIDs))]
+			ph, phArgs := int64InClause(chunk)
+			execArgs := append([]any{hiddenInt}, phArgs...)
+			if _, err := tx.ExecContext(ctx, `UPDATE tags SET is_hidden = ? WHERE id IN (`+ph+`)`, execArgs...); err != nil {
+				return err
+			}
+		}
+
+		affected := make(map[int64]bool)
+		for start := 0; start < len(changedIDs); start += sqlInChunkSize {
+			chunk := changedIDs[start:min(start+sqlInChunkSize, len(changedIDs))]
+			ph, phArgs := int64InClause(chunk)
+			rows, err := tx.QueryContext(ctx, `SELECT DISTINCT at.archive_id FROM archive_tags at WHERE at.tag_id IN (`+ph+`) AND at.source != 'suppressed'`, phArgs...)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var aid int64
+				if err := rows.Scan(&aid); err != nil {
+					rows.Close()
+					return err
+				}
+				affected[aid] = true
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+		}
+
+		affectedIDs := make([]int64, 0, len(affected))
+		for aid := range affected {
+			affectedIDs = append(affectedIDs, aid)
+		}
+		sort.Slice(affectedIDs, func(i, j int) bool { return affectedIDs[i] < affectedIDs[j] })
+		for _, aid := range affectedIDs {
+			if err := syncArchiveFTSTx(ctx, tx, aid); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return changedCount, nil
 }
 
 func loadTocForArchives(ctx context.Context, q queryer, ids []int64) (map[int64][]model.TocEntry, error) {
@@ -709,7 +878,7 @@ func applyTagDeltaTx(ctx context.Context, tx *sql.Tx, archiveID int64, u Archive
 	}
 
 	for _, t := range dedupeTags(u.Add) {
-		tagID, err := ensureTagIDTx(ctx, tx, t, tagCache)
+		tagID, err := ensureTagIDTx(ctx, tx, t, tagCache, false)
 		if err != nil {
 			return false, err
 		}

@@ -17,17 +17,18 @@ const (
 
 // SearchParams defines query parameters for archive search.
 type SearchParams struct {
-	Category       string
-	Filter         string
-	Start          int
-	Limit          int // 0 uses Store.archivesPerPage; < 0 returns all
-	SortBy         string
-	Order          string // "asc" or "desc"
-	NewOnly        bool
-	FavoriteOnly   bool
-	UntaggedOnly   bool
-	HideCompleted  bool
-	SkipTotalCount bool
+	Category          string
+	Filter            string
+	Start             int
+	Limit             int // 0 uses Store.archivesPerPage; < 0 returns all
+	SortBy            string
+	Order             string // "asc" or "desc"
+	NewOnly           bool
+	FavoriteOnly      bool
+	UntaggedOnly      bool
+	HideCompleted     bool
+	IncludeHiddenTags bool
+	SkipTotalCount    bool
 }
 
 // SearchToken represents one parsed comma-separated search term.
@@ -144,10 +145,14 @@ func buildSearchWhere(_ context.Context, _ queryer, params SearchParams) (whereS
 	filterStr := strings.TrimSpace(params.Filter)
 
 	if cat := strings.ToLower(strings.TrimSpace(params.Category)); cat != "" {
+		hiddenPred := ""
+		if !params.IncludeHiddenTags {
+			hiddenPred = ` AND t.is_hidden = 0`
+		}
 		clauses = append(clauses, `a.id IN (
 			SELECT at.archive_id FROM archive_tags at
 			WHERE at.source != 'suppressed'
-			  AND at.tag_id = (SELECT t.id FROM tags t WHERE t.namespace = 'category' AND t.name_lower = ?)
+			  AND at.tag_id = (SELECT t.id FROM tags t WHERE t.namespace = 'category' AND t.name_lower = ?`+hiddenPred+`)
 		)`)
 		args = append(args, cat)
 	}
@@ -159,12 +164,14 @@ func buildSearchWhere(_ context.Context, _ queryer, params SearchParams) (whereS
 		clauses = append(clauses, `a.favorited_at > 0`)
 	}
 	if params.UntaggedOnly {
-		// Untagged means no tags outside basic metadata namespaces.
+		// Untagged means no visible tags outside basic metadata namespaces;
+		// this state filter always uses visible tags regardless of IncludeHiddenTags.
 		clauses = append(clauses, `NOT EXISTS (
 			SELECT 1 FROM archive_tags at
 			JOIN tags t ON t.id = at.tag_id
 			WHERE at.archive_id = a.id
 			  AND at.source != 'suppressed'
+			  AND t.is_hidden = 0
 			  AND t.namespace NOT IN ('date_added', 'source', 'artist', 'language')
 		)`)
 	}
@@ -174,7 +181,7 @@ func buildSearchWhere(_ context.Context, _ queryer, params SearchParams) (whereS
 
 	tokens := ParseSearchTokens(filterStr)
 	for _, tok := range tokens {
-		cond, tokArgs := buildTokenCondition(tok)
+		cond, tokArgs := buildTokenCondition(tok, params.IncludeHiddenTags)
 		if tok.Neg {
 			clauses = append(clauses, "NOT ("+cond+")")
 		} else {
@@ -186,7 +193,12 @@ func buildSearchWhere(_ context.Context, _ queryer, params SearchParams) (whereS
 	return strings.Join(clauses, " AND "), args, false, nil
 }
 
-func buildTokenCondition(tok SearchToken) (string, []any) {
+func buildTokenCondition(tok SearchToken, includeHiddenTags bool) (string, []any) {
+	hiddenPred := ""
+	if !includeHiddenTags {
+		hiddenPred = ` AND t.is_hidden = 0`
+	}
+
 	if tok.Namespace == "is" && (tok.Text == "favorite" || tok.Text == "favorites" || tok.Text == "fav") {
 		return `a.favorited_at > 0`, nil
 	}
@@ -196,7 +208,7 @@ func buildTokenCondition(tok SearchToken) (string, []any) {
 			return `a.id IN (
 				SELECT at.archive_id FROM archive_tags at
 				WHERE at.source != 'suppressed'
-				  AND at.tag_id = (SELECT t.id FROM tags t WHERE t.namespace = ? AND t.name_lower = ?)
+				  AND at.tag_id = (SELECT t.id FROM tags t WHERE t.namespace = ? AND t.name_lower = ?` + hiddenPred + `)
 			)`, []any{tok.Namespace, tok.Text}
 		}
 		likePat := "%" + wildcardToLike(tok.Text) + "%"
@@ -206,7 +218,7 @@ func buildTokenCondition(tok SearchToken) (string, []any) {
 		return `a.id IN (
 			SELECT at.archive_id FROM archive_tags at
 			WHERE at.source != 'suppressed'
-			  AND at.tag_id IN (SELECT t.id FROM tags t WHERE t.namespace = ? AND t.name_lower LIKE ? ESCAPE '\')
+			  AND at.tag_id IN (SELECT t.id FROM tags t WHERE t.namespace = ? AND t.name_lower LIKE ? ESCAPE '\'` + hiddenPred + `)
 		)`, []any{tok.Namespace, likePat}
 	}
 
@@ -215,7 +227,7 @@ func buildTokenCondition(tok SearchToken) (string, []any) {
 		return `a.id IN (
 			SELECT at.archive_id FROM archive_tags at
 			WHERE at.source != 'suppressed'
-			  AND at.tag_id IN (SELECT t.id FROM tags t WHERE t.name_lower = ?)
+			  AND at.tag_id IN (SELECT t.id FROM tags t WHERE t.name_lower = ?` + hiddenPred + `)
 		) OR lower(a.title) = ?`, []any{tok.Text, tok.Text}
 	}
 
@@ -224,12 +236,21 @@ func buildTokenCondition(tok SearchToken) (string, []any) {
 		return `lower(a.title) LIKE ? ESCAPE '\' OR lower(a.summary) LIKE ? ESCAPE '\' OR a.id IN (
 			SELECT at.archive_id FROM archive_tags at
 			WHERE at.source != 'suppressed'
-			  AND at.tag_id IN (SELECT t.id FROM tags t WHERE t.name_lower LIKE ? ESCAPE '\' OR (t.namespace || ':' || t.name_lower) LIKE ? ESCAPE '\')
+			  AND at.tag_id IN (SELECT t.id FROM tags t WHERE t.name_lower LIKE ? ESCAPE '\' OR (t.namespace || ':' || t.name_lower) LIKE ? ESCAPE '\'` + hiddenPred + `)
 		)`, []any{likePat, likePat, likePat, likePat}
 	}
 
 	// Use FTS5 trigram index for 3+ character substrings (fast for both CJK and Latin).
+	// FTS holds visible tags only, so including hidden tags adds a tag-table condition.
 	if utf8.RuneCountInString(tok.Text) >= 3 {
+		if includeHiddenTags {
+			return `(a.id IN (SELECT rowid FROM archives_fts WHERE archives_fts MATCH ?) OR a.id IN (
+				SELECT at.archive_id FROM archive_tags at
+				JOIN tags t ON t.id = at.tag_id
+				WHERE at.source != 'suppressed'
+				  AND (instr(t.name_lower, ?) > 0 OR instr(t.namespace || ':' || t.name_lower, ?) > 0)
+			))`, []any{escapeFTSPhrase(tok.Text), tok.Text, tok.Text}
+		}
 		return `a.id IN (SELECT rowid FROM archives_fts WHERE archives_fts MATCH ?)`, []any{escapeFTSPhrase(tok.Text)}
 	}
 
@@ -237,11 +258,11 @@ func buildTokenCondition(tok SearchToken) (string, []any) {
 	return `instr(lower(a.title), ?) > 0 OR instr(lower(a.summary), ?) > 0 OR a.id IN (
 		SELECT at.archive_id FROM archive_tags at
 		WHERE at.source != 'suppressed'
-		  AND at.tag_id IN (SELECT t.id FROM tags t WHERE instr(t.name_lower, ?) > 0 OR instr(t.namespace || ':' || t.name_lower, ?) > 0)
+		  AND at.tag_id IN (SELECT t.id FROM tags t WHERE (instr(t.name_lower, ?) > 0 OR instr(t.namespace || ':' || t.name_lower, ?) > 0)` + hiddenPred + `)
 	)`, []any{tok.Text, tok.Text, tok.Text, tok.Text}
 }
 
-func sortOrderSQL(sortBy, order string) (string, string) {
+func sortOrderSQL(sortBy, order string, includeHiddenTags bool) (string, string) {
 	dir := "ASC"
 	if strings.EqualFold(strings.TrimSpace(order), "desc") {
 		dir = "DESC"
@@ -258,8 +279,12 @@ func sortOrderSQL(sortBy, order string) (string, string) {
 	case "favorited", "favorited_at":
 		return "a.favorited_at " + dir + ", a.title_sort_key ASC, a.id ASC", "favorited"
 	case "artist":
-		// First visible artist tag (by name_lower); archives without one sort as empty.
-		return "(SELECT t.name_lower FROM archive_tags at JOIN tags t ON t.id = at.tag_id WHERE at.archive_id = a.id AND at.source <> 'suppressed' AND t.namespace = 'artist' ORDER BY t.name_lower ASC LIMIT 1) " + dir + ", a.title_sort_key ASC, a.id ASC", "artist"
+		// First searchable artist tag (by name_lower); archives without one sort as empty.
+		hiddenPred := ""
+		if !includeHiddenTags {
+			hiddenPred = " AND t.is_hidden = 0"
+		}
+		return "(SELECT t.name_lower FROM archive_tags at JOIN tags t ON t.id = at.tag_id WHERE at.archive_id = a.id AND at.source <> 'suppressed' AND t.namespace = 'artist'" + hiddenPred + " ORDER BY t.name_lower ASC LIMIT 1) " + dir + ", a.title_sort_key ASC, a.id ASC", "artist"
 	default:
 		return "a.title_sort_key " + dir + ", a.id " + dir, "title"
 	}

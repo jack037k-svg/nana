@@ -17,6 +17,13 @@ components:
         filename:
           description: Path relative to the content root
           type: string
+        hiddenTags:
+          description: Globally hidden tags with their source; populated only on single-archive responses, empty in list responses
+          items:
+            $ref: "#/components/schemas/Tag"
+          type:
+            - array
+            - "null"
         id:
           description: Public archive identifier
           type: string
@@ -46,14 +53,14 @@ components:
           description: Archive summary
           type: string
         tags:
-          description: Visible tags with their source (auto, manual, or tagger)
+          description: Visible (non-suppressed, not hidden) tags with their source (auto, manual, or tagger)
           items:
             $ref: "#/components/schemas/Tag"
           type:
             - array
             - "null"
         tagsRaw:
-          description: Derived comma-separated tag list (namespace:text entries)
+          description: Derived comma-separated visible tag list (namespace:text entries)
           type: string
         title:
           description: Archive title
@@ -71,6 +78,7 @@ components:
         - filename
         - tagsRaw
         - tags
+        - hiddenTags
         - summary
         - isNew
         - isFavorite
@@ -793,6 +801,9 @@ components:
     TagPreviewsInputBody:
       additionalProperties: false
       properties:
+        includeHiddenTags:
+          description: Include globally hidden tags in preview search matching
+          type: boolean
         limit:
           description: Archives per tag (values above 12 are treated as 12)
           format: int64
@@ -829,6 +840,9 @@ components:
           description: Number of archives carrying this tag
           format: int64
           type: integer
+        hidden:
+          description: Whether this tag is globally hidden
+          type: boolean
         namespace:
           description: Tag namespace (empty for plain tags)
           type: string
@@ -839,6 +853,48 @@ components:
         - namespace
         - text
         - count
+        - hidden
+      type: object
+    TagVisibilityInputBody:
+      additionalProperties: false
+      properties:
+        hidden:
+          description: "Target visibility: true hides the selected tags, false makes them visible"
+          type: boolean
+        namespace:
+          description: "Criteria mode: restrict to this namespace (omit for all namespaces)"
+          maxLength: 100
+          type: string
+        tags:
+          description: Explicit tag list as namespace:text strings
+          items:
+            type: string
+          maxItems: 500
+          type:
+            - array
+            - "null"
+        weightGte:
+          description: "Criteria mode: only tags carried by at least this many archives"
+          format: int64
+          minimum: 1
+          type: integer
+        weightLt:
+          description: "Criteria mode: only tags carried by fewer than this many archives"
+          format: int64
+          minimum: 1
+          type: integer
+      required:
+        - hidden
+      type: object
+    TagVisibilityOutputBody:
+      additionalProperties: false
+      properties:
+        updated:
+          description: Number of tags whose visibility changed
+          format: int64
+          type: integer
+      required:
+        - updated
       type: object
     TaggerReconcileDTO:
       additionalProperties: false
@@ -1056,6 +1112,13 @@ paths:
           schema:
             description: Exclude archives read to the last page
             type: boolean
+        - description: Include globally hidden tags in search matching (categories and tag terms)
+          explode: false
+          in: query
+          name: includeHiddenTags
+          schema:
+            description: Include globally hidden tags in search matching (categories and tag terms)
+            type: boolean
       responses:
         "200":
           content:
@@ -1199,6 +1262,13 @@ paths:
           name: hideCompleted
           schema:
             description: Exclude archives read to the last page
+            type: boolean
+        - description: Include globally hidden tags in search matching (categories and tag terms)
+          explode: false
+          in: query
+          name: includeHiddenTags
+          schema:
+            description: Include globally hidden tags in search matching (categories and tag terms)
             type: boolean
       responses:
         "200":
@@ -2005,6 +2075,13 @@ paths:
             format: int64
             minimum: 1
             type: integer
+        - description: Include globally hidden tags in the result
+          explode: false
+          in: query
+          name: includeHiddenTags
+          schema:
+            description: Include globally hidden tags in the result
+            type: boolean
       responses:
         "200":
           content:
@@ -2049,6 +2126,32 @@ paths:
                 $ref: "#/components/schemas/Problem"
           description: Error
       summary: Preview newest archives per tag (UI convenience endpoint)
+      tags:
+        - Tags
+  /tags/visibility:
+    post:
+      description: Hide or unhide tags globally. Select tags either by an explicit namespace:text list or by criteria (namespace and archive-count weight bounds) computed server-side. The date_added namespace is reserved and cannot be changed. Hidden tags are excluded from default search matching and tag lists but their data is preserved.
+      operationId: updateTagVisibility
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TagVisibilityInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TagVisibilityOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Set global tag visibility
       tags:
         - Tags
 servers:

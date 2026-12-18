@@ -52,6 +52,7 @@ export function SearchToolbar({ state, onChange, totalCount, hideFavoriteFilter 
     token: activeToken.token,
     isTyping: activeToken.isTyping,
     recentArchives: recentArchivesRes?.items,
+    includeHiddenTags: state.includehiddentags,
   });
 
   const closeSearchPanel = (commitHistory: boolean) => {
@@ -94,7 +95,8 @@ export function SearchToolbar({ state, onChange, totalCount, hideFavoriteFilter 
     Number(state.newonly) +
     Number(!hideFavoriteFilter && state.favoriteonly) +
     Number(state.untaggedonly) +
-    Number(state.hidecompleted);
+    Number(state.hidecompleted) +
+    Number(state.includehiddentags);
 
   return (
     <div ref={containerRef} className="relative mb-3 sm:mb-4">

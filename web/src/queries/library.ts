@@ -31,10 +31,10 @@ export function useMissingArchives(enabled = true) {
   });
 }
 
-export function useTagStats(enabled = true) {
+export function useTagStats(enabled = true, includeHiddenTags = false) {
   return useQuery({
-    queryKey: queryKeys.tagStats,
-    queryFn: () => api.getTagStats(1),
+    queryKey: queryKeys.tagStats(includeHiddenTags),
+    queryFn: () => api.getTagStats(1, includeHiddenTags),
     staleTime: 5 * 60_000,
     enabled,
   });

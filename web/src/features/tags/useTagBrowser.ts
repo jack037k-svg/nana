@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { useQueries } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import type { TagPreviewEntry, TagStat } from '@/api/types';
@@ -30,17 +31,43 @@ export function useTagBrowser(mode: 'tags' | 'artists') {
   const locale = useLocale();
   const [query, setQuery] = useState('');
   const [selectedNs, setSelectedNs] = useState<string>(mode === 'artists' ? 'artist' : 'all');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tagVisibility: 'visible' | 'hidden' =
+    searchParams.get('visibility') === 'hidden' ? 'hidden' : 'visible';
+  const setTagVisibility = useCallback(
+    (next: 'visible' | 'hidden') => {
+      setSearchParams(
+        (prev) => {
+          const unchanged = next === 'hidden' ? prev.get('visibility') === 'hidden' : prev.get('visibility') === null;
+          if (unchanged) return prev;
+          const nextParams = new URLSearchParams(prev);
+          if (next === 'hidden') {
+            nextParams.set('visibility', 'hidden');
+          } else {
+            nextParams.delete('visibility');
+          }
+          return nextParams;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
   const [visibleCount, setVisibleCount] = useState(PREVIEW_CHUNK_SIZE);
   const [randomSeed, setRandomSeed] = useState(() => Math.floor(Math.random() * 0x7fffffff));
 
   const tagViewMode = settings.tagViewMode;
   const sortBy: TagSortBy = settings.tagSortBy;
 
+  const prevModeRef = useRef(mode);
   useEffect(() => {
+    if (prevModeRef.current === mode) return;
+    prevModeRef.current = mode;
     setQuery('');
     setSelectedNs(mode === 'artists' ? 'artist' : 'all');
+    setTagVisibility('visible');
     setVisibleCount(PREVIEW_CHUNK_SIZE);
-  }, [mode]);
+  }, [mode, setTagVisibility]);
 
   const effectiveNs = mode === 'artists' ? 'artist' : selectedNs;
   const isDetailView = mode === 'artists' || effectiveNs !== 'all';
@@ -48,9 +75,13 @@ export function useTagBrowser(mode: 'tags' | 'artists') {
 
   useEffect(() => {
     setVisibleCount(PREVIEW_CHUNK_SIZE);
-  }, [effectiveNs, query, sortBy, tagViewMode, randomSeed]);
+  }, [effectiveNs, query, sortBy, tagViewMode, randomSeed, tagVisibility]);
 
-  const { data: stats = [], isLoading } = useTagStats();
+  const { data: allStats = [], isLoading } = useTagStats(true, true);
+  const stats = useMemo(
+    () => allStats.filter((s) => (tagVisibility === 'hidden' ? !!s.hidden : !s.hidden)),
+    [allStats, tagVisibility]
+  );
 
   const groups = useMemo(() => {
     const all = groupTagStatsByNamespace(stats, locale);
@@ -115,8 +146,8 @@ export function useTagBrowser(mode: 'tags' | 'artists') {
 
   const previewQueryResults = useQueries({
     queries: previewChunks.map((chunk) => ({
-      queryKey: queryKeys.tagPreviews(previewLimit, chunk),
-      queryFn: () => api.getTagPreviews(chunk, previewLimit),
+      queryKey: queryKeys.tagPreviews(previewLimit, chunk, tagVisibility === 'hidden'),
+      queryFn: () => api.getTagPreviews(chunk, previewLimit, tagVisibility === 'hidden'),
       staleTime: 5 * 60_000,
     })),
   });
@@ -156,6 +187,7 @@ export function useTagBrowser(mode: 'tags' | 'artists') {
   const resetView = () => {
     setQuery('');
     setSelectedNs(mode === 'artists' ? 'artist' : 'all');
+    setTagVisibility('visible');
     setVisibleCount(PREVIEW_CHUNK_SIZE);
   };
 
@@ -164,6 +196,8 @@ export function useTagBrowser(mode: 'tags' | 'artists') {
     setQuery,
     selectedNs,
     setSelectedNs,
+    tagVisibility,
+    setTagVisibility,
     tagViewMode,
     sortBy,
     isLoading,

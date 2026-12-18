@@ -4,7 +4,8 @@ export const queryKeys = {
   serverInfo: ['server-info'] as const,
   systemStatus: ['system-status'] as const,
   missingArchives: ['missing-archives'] as const,
-  tagStats: ['tag-stats-all'] as const,
+  tagStatsRoot: ['tag-stats'] as const,
+  tagStats: (includeHiddenTags = false) => ['tag-stats', includeHiddenTags] as const,
   continueReading: ['continue-reading'] as const,
   homeNewArrivals: ['home-new-arrivals'] as const,
   randomArchivesRoot: ['random-archives'] as const,
@@ -22,6 +23,7 @@ export const queryKeys = {
     favoriteonly: boolean;
     untaggedonly: boolean;
     hidecompleted: boolean;
+    includehiddentags?: boolean;
   }) =>
     [
       'library-search',
@@ -34,11 +36,13 @@ export const queryKeys = {
       params.favoriteonly,
       params.untaggedonly,
       params.hidecompleted,
+      params.includehiddentags ?? false,
     ] as const,
   archiveDetail: (id: string) => ['archive-detail', id] as const,
   archiveFiles: (id: string) => ['archive-files', id] as const,
   tagPreviewsRoot: ['tag-previews'] as const,
-  tagPreviews: (limit: number, chunk: readonly string[]) => ['tag-previews', limit, chunk] as const,
+  tagPreviews: (limit: number, chunk: readonly string[], includeHiddenTags = false) =>
+    ['tag-previews', limit, chunk, includeHiddenTags] as const,
   displayPreviewArchives: ['display-preview-archives'] as const,
 };
 
@@ -49,7 +53,7 @@ export async function invalidateArchiveMutations(queryClient: QueryClient, archi
   await Promise.all([
     ...(archiveId ? [queryClient.invalidateQueries({ queryKey: queryKeys.archiveDetail(archiveId) })] : []),
     queryClient.invalidateQueries({ queryKey: queryKeys.librarySearchRoot }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.tagStats }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.tagStatsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.tagPreviewsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.continueReading }),
     queryClient.invalidateQueries({ queryKey: queryKeys.homeNewArrivals }),

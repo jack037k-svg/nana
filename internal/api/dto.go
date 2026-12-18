@@ -12,8 +12,9 @@ type archiveDTO struct {
 	ID           string           `json:"id" doc:"Public archive identifier"`
 	Title        string           `json:"title" doc:"Archive title"`
 	Filename     string           `json:"filename" doc:"Path relative to the content root"`
-	TagsRaw      string           `json:"tagsRaw" doc:"Derived comma-separated tag list (namespace:text entries)"`
-	Tags         []model.Tag      `json:"tags" doc:"Visible tags with their source (auto, manual, or tagger)"`
+	TagsRaw      string           `json:"tagsRaw" doc:"Derived comma-separated visible tag list (namespace:text entries)"`
+	Tags         []model.Tag      `json:"tags" doc:"Visible (non-suppressed, not hidden) tags with their source (auto, manual, or tagger)"`
+	HiddenTags   []model.Tag      `json:"hiddenTags" doc:"Globally hidden tags with their source; populated only on single-archive responses, empty in list responses"`
 	Summary      string           `json:"summary" doc:"Archive summary"`
 	IsNew        bool             `json:"isNew" doc:"Whether the archive is marked new"`
 	IsFavorite   bool             `json:"isFavorite" doc:"Whether the archive is favorited"`
@@ -31,12 +32,16 @@ func toArchiveDTO(a model.Archive) archiveDTO {
 	if tags == nil {
 		tags = []model.Tag{}
 	}
+	hiddenTags := a.HiddenTags
+	if hiddenTags == nil {
+		hiddenTags = []model.Tag{}
+	}
 	toc := a.Toc
 	if toc == nil {
 		toc = []model.TocEntry{}
 	}
 	return archiveDTO{
-		ID: a.ID, Title: a.Title, Filename: a.Filename, TagsRaw: a.TagsRaw, Tags: tags,
+		ID: a.ID, Title: a.Title, Filename: a.Filename, TagsRaw: a.TagsRaw, Tags: tags, HiddenTags: hiddenTags,
 		Summary: a.Summary, IsNew: a.IsNew, IsFavorite: a.IsFavorite, FavoritedAt: a.FavoritedAt,
 		Extension: a.Extension, Progress: a.Progress, PageCount: a.PageCount,
 		LastReadTime: a.LastReadTime, Size: a.Size, Toc: toc,
@@ -141,6 +146,7 @@ type tagStatDTO struct {
 	Namespace string `json:"namespace" doc:"Tag namespace (empty for plain tags)"`
 	Text      string `json:"text" doc:"Tag text"`
 	Count     int    `json:"count" doc:"Number of archives carrying this tag"`
+	Hidden    bool   `json:"hidden" doc:"Whether this tag is globally hidden"`
 }
 
 type cacheClearResultDTO struct {

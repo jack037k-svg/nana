@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import {
   BookOpen,
+  ChevronDown,
   Download,
   Hash,
   Image as ImageIcon,
@@ -35,12 +36,14 @@ interface ArchiveDetailSheetProps {
 export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps) {
   const navigate = useNavigate();
   const openArchive = useOpenArchive();
-  const { locale, t } = useI18n();
+  const { locale, t, formatCount } = useI18n();
   const deleteArchive = useDeleteArchiveMutation();
 
   const [editing, setEditing] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showThumbPicker, setShowThumbPicker] = useState(false);
+  const [hiddenExpanded, setHiddenExpanded] = useState(false);
+  const [showAllHiddenTags, setShowAllHiddenTags] = useState(false);
 
   const archiveId = archive?.id ?? '';
 
@@ -60,6 +63,8 @@ export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps
       setEditing(false);
       setShowRules(false);
       setShowThumbPicker(false);
+      setHiddenExpanded(false);
+      setShowAllHiddenTags(false);
     }
   }, [item?.id]);
 
@@ -67,6 +72,8 @@ export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps
 
   const pct = getProgressPercent(item);
   const isFavorite = item.isFavorite;
+  const hiddenTags = item.hiddenTags ?? [];
+  const shownHiddenTags = showAllHiddenTags ? hiddenTags : hiddenTags.slice(0, 10);
 
   const handleDelete = () => {
     if (!window.confirm(t('detail.deleteConfirm', { title: item.title }))) return;
@@ -225,7 +232,8 @@ export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps
                 key={tag.raw}
                 namespace={tag.namespace}
                 text={tag.text}
-                sourceBadge={(() => {
+                source={tag.source}
+                sourceLabel={(() => {
                   const sourceKey = tagSourceLabelKey(tag.source);
                   return sourceKey ? t(sourceKey) : undefined;
                 })()}
@@ -239,6 +247,55 @@ export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps
           </div>
         )}
       </div>
+
+      {hiddenTags.length > 0 && (
+        <div className="rounded-2xl bg-[var(--surface)] p-4">
+          <button
+            type="button"
+            onClick={() => setHiddenExpanded((v) => !v)}
+            aria-expanded={hiddenExpanded}
+            className="flex w-full items-center justify-between gap-2 text-left"
+          >
+            <span className="flex items-center gap-1.5 text-xs font-bold text-[var(--fg-muted)]">
+              <Hash className="h-3.5 w-3.5" /> {t('detail.hiddenTagsHeading', { count: hiddenTags.length })}
+            </span>
+            <ChevronDown className={`h-4 w-4 text-[var(--fg-muted)] transition-transform ${hiddenExpanded ? 'rotate-180' : ''}`} />
+          </button>
+          {hiddenExpanded && (
+            <div className="mt-3">
+              <div className="flex flex-wrap gap-1.5">
+                {shownHiddenTags.map((tag) => (
+                  <TagChip
+                    key={tag.raw}
+                    namespace={tag.namespace}
+                    text={tag.text}
+                    source={tag.source}
+                    sourceLabel={(() => {
+                      const sourceKey = tagSourceLabelKey(tag.source);
+                      return sourceKey ? t(sourceKey) : undefined;
+                    })()}
+                    disabled={editing}
+                    onClick={() => {
+                      recordTagInteraction(tag.namespace, tag.text);
+                      onClose();
+                      navigate(`/?q=${encodeURIComponent(formatTagQuery(tag.namespace, tag.text))}&includeHidden=1`);
+                    }}
+                  />
+                ))}
+              </div>
+              {!showAllHiddenTags && hiddenTags.length > 10 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllHiddenTags(true)}
+                  className="mt-2.5 text-xs font-semibold text-[var(--accent)] hover:underline"
+                >
+                  {t('tags.showMoreRemaining', { count: formatCount('item', hiddenTags.length - 10) })}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {showRules && <ArchiveRulesPanel key={item.id} archive={item} />}
 

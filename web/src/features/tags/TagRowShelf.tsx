@@ -1,5 +1,5 @@
-import { BookOpen } from 'lucide-react';
-import type { Archive } from '@/api/types';
+import { BookOpen, Eye, EyeOff } from 'lucide-react';
+import type { Archive, TagStat } from '@/api/types';
 import { HorizontalArchiveShelf, SHELF_THUMB_WIDTH_CLASS } from '@/components/HorizontalArchiveShelf';
 import { useI18n } from '@/i18n';
 import { useSettings } from '@/stores/settings';
@@ -13,6 +13,7 @@ export function TagRowShelf({
   onOpenTag,
   onOpenWork,
   onOpenDetails,
+  onToggleVisibility,
 }: {
   item: DisplayTagItem;
   works: Archive[];
@@ -21,10 +22,11 @@ export function TagRowShelf({
   onOpenTag: () => void;
   onOpenWork: (archive: Archive) => void;
   onOpenDetails: (archive: Archive) => void;
+  onToggleVisibility?: (stat: TagStat) => void;
 }) {
   const { shelfThumbSize } = useSettings();
   const { t, formatCount } = useI18n();
-  const { displayLabel } = item;
+  const { stat, displayLabel } = item;
   const shownWorks = works.slice(0, MAX_WORKS_PER_ROW);
   const emptyWidthClass = SHELF_THUMB_WIDTH_CLASS[shelfThumbSize];
 
@@ -38,6 +40,19 @@ export function TagRowShelf({
       totalCount={totalCount}
       onHeaderClick={onOpenTag}
       onViewAll={onOpenTag}
+      headerAction={
+        onToggleVisibility && stat.namespace !== 'date_added' ? (
+          <button
+            type="button"
+            onClick={() => onToggleVisibility(stat)}
+            title={stat.hidden ? t('tags.showTag') : t('tags.hideTag')}
+            aria-label={stat.hidden ? t('tags.showTag') : t('tags.hideTag')}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] text-[var(--fg-muted)] transition hover:text-[var(--fg)]"
+          >
+            {stat.hidden ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          </button>
+        ) : undefined
+      }
       onOpen={(arc) => onOpenWork(arc)}
       onDetails={onOpenDetails}
       emptySlot={
