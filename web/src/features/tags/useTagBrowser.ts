@@ -26,35 +26,114 @@ export const MAX_WORKS_PER_ROW = 12;
 
 export const VIEW_MODE_CYCLE: TagViewMode[] = ['single', 'mosaic', 'rows'];
 
+const TAG_VIEW_STORAGE_PREFIX = 'nana.tagview.v1:';
+
+interface SavedTagView {
+  visibleCount?: number;
+  randomSeed?: number;
+}
+
+function positiveIntOrUndefined(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : undefined;
+}
+
+function readSavedTagView(mode: 'tags' | 'artists'): SavedTagView {
+  try {
+    const raw = sessionStorage.getItem(`${TAG_VIEW_STORAGE_PREFIX}${mode}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<SavedTagView>;
+    return {
+      visibleCount: positiveIntOrUndefined(parsed.visibleCount),
+      randomSeed: positiveIntOrUndefined(parsed.randomSeed),
+    };
+  } catch {
+    return {};
+  }
+}
+
+function saveTagView(mode: 'tags' | 'artists', view: Required<SavedTagView>) {
+  try {
+    sessionStorage.setItem(`${TAG_VIEW_STORAGE_PREFIX}${mode}`, JSON.stringify(view));
+  } catch {
+    // Ignore storage errors (private mode, quota).
+  }
+}
+
 export function useTagBrowser(mode: 'tags' | 'artists') {
   const settings = useSettings();
   const locale = useLocale();
-  const [query, setQuery] = useState('');
-  const [selectedNs, setSelectedNs] = useState<string>(mode === 'artists' ? 'artist' : 'all');
   const [searchParams, setSearchParams] = useSearchParams();
-  const tagVisibility: 'visible' | 'hidden' =
-    searchParams.get('visibility') === 'hidden' ? 'hidden' : 'visible';
-  const setTagVisibility = useCallback(
-    (next: 'visible' | 'hidden') => {
+
+  const updateTagParams = useCallback(
+    (mutate: (params: URLSearchParams) => void) => {
       setSearchParams(
         (prev) => {
-          const unchanged = next === 'hidden' ? prev.get('visibility') === 'hidden' : prev.get('visibility') === null;
-          if (unchanged) return prev;
           const nextParams = new URLSearchParams(prev);
-          if (next === 'hidden') {
-            nextParams.set('visibility', 'hidden');
-          } else {
-            nextParams.delete('visibility');
-          }
-          return nextParams;
+          mutate(nextParams);
+          return nextParams.toString() === prev.toString() ? prev : nextParams;
         },
         { replace: true }
       );
     },
     [setSearchParams]
   );
-  const [visibleCount, setVisibleCount] = useState(PREVIEW_CHUNK_SIZE);
-  const [randomSeed, setRandomSeed] = useState(() => Math.floor(Math.random() * 0x7fffffff));
+
+  const query = searchParams.get('q') ?? '';
+  const setQuery = useCallback(
+    (next: string) => {
+      updateTagParams((params) => {
+        if (next) params.set('q', next);
+        else params.delete('q');
+      });
+    },
+    [updateTagParams]
+  );
+
+  const tagVisibility: 'visible' | 'hidden' =
+    searchParams.get('visibility') === 'hidden' ? 'hidden' : 'visible';
+  const setTagVisibility = useCallback(
+    (next: 'visible' | 'hidden') => {
+      updateTagParams((params) => {
+        if (next === 'hidden') params.set('visibility', 'hidden');
+        else params.delete('visibility');
+      });
+    },
+    [updateTagParams]
+  );
+
+  const rawNs = searchParams.get('ns') ?? 'all';
+  const setSelectedNs = useCallback(
+    (next: string) => {
+      if (mode === 'artists') return;
+      updateTagParams((params) => {
+        if (next === 'all') params.delete('ns');
+        else params.set('ns', next);
+      });
+    },
+    [mode, updateTagParams]
+  );
+
+  const clearTagViewParams = useCallback(() => {
+    updateTagParams((params) => {
+      params.delete('visibility');
+      params.delete('ns');
+      params.delete('q');
+    });
+  }, [updateTagParams]);
+
+  const [savedView] = useState(() => readSavedTagView(mode));
+  const [visibleCount, setVisibleCount] = useState(
+    () => savedView.visibleCount ?? PREVIEW_CHUNK_SIZE
+  );
+  const [randomSeed, setRandomSeed] = useState(
+    () => savedView.randomSeed ?? Math.floor(Math.random() * 0x7fffffff)
+  );
+
+  useEffect(() => {
+    saveTagView(mode, { visibleCount, randomSeed });
+  }, [mode, visibleCount, randomSeed]);
 
   const tagViewMode = settings.tagViewMode;
   const sortBy: TagSortBy = settings.tagSortBy;
@@ -63,19 +142,9 @@ export function useTagBrowser(mode: 'tags' | 'artists') {
   useEffect(() => {
     if (prevModeRef.current === mode) return;
     prevModeRef.current = mode;
-    setQuery('');
-    setSelectedNs(mode === 'artists' ? 'artist' : 'all');
-    setTagVisibility('visible');
+    clearTagViewParams();
     setVisibleCount(PREVIEW_CHUNK_SIZE);
-  }, [mode, setTagVisibility]);
-
-  const effectiveNs = mode === 'artists' ? 'artist' : selectedNs;
-  const isDetailView = mode === 'artists' || effectiveNs !== 'all';
-  const showSortBar = isDetailView && effectiveNs !== 'date_added';
-
-  useEffect(() => {
-    setVisibleCount(PREVIEW_CHUNK_SIZE);
-  }, [effectiveNs, query, sortBy, tagViewMode, randomSeed, tagVisibility]);
+  }, [mode, clearTagViewParams]);
 
   const { data: allStats = [], isLoading } = useTagStats(true, true);
   const stats = useMemo(
@@ -89,6 +158,35 @@ export function useTagBrowser(mode: 'tags' | 'artists') {
       ? all.filter((g) => g.namespace === 'artist')
       : all.filter((g) => g.namespace !== 'artist');
   }, [stats, mode, locale]);
+
+  const knownNamespaces = useMemo(
+    () => new Set(groups.map((g) => g.namespace)),
+    [groups]
+  );
+  // Fall back to the directory when `ns` names nothing under the current
+  // visibility tab (or was hand-edited). While stats are loading the spinner
+  // covers the transition, so the raw value is kept until then.
+  const selectedNs =
+    mode === 'artists'
+      ? 'artist'
+      : rawNs === 'all' || isLoading || knownNamespaces.has(rawNs)
+        ? rawNs
+        : 'all';
+  const effectiveNs = mode === 'artists' ? 'artist' : selectedNs;
+  const isDetailView = mode === 'artists' || effectiveNs !== 'all';
+  const showSortBar = isDetailView && effectiveNs !== 'date_added';
+
+  // Skip the mount run so a session-restored visibleCount survives; the raw
+  // `ns` param (not the validated value) drives resets so the
+  // loading→loaded fallback flip does not clobber it.
+  const skipCountResetRef = useRef(true);
+  useEffect(() => {
+    if (skipCountResetRef.current) {
+      skipCountResetRef.current = false;
+      return;
+    }
+    setVisibleCount(PREVIEW_CHUNK_SIZE);
+  }, [rawNs, query, sortBy, tagViewMode, randomSeed, tagVisibility]);
 
   const preparedGroups = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -185,9 +283,7 @@ export function useTagBrowser(mode: 'tags' | 'artists') {
   const loadMore = () => setVisibleCount((c) => c + PREVIEW_CHUNK_SIZE);
 
   const resetView = () => {
-    setQuery('');
-    setSelectedNs(mode === 'artists' ? 'artist' : 'all');
-    setTagVisibility('visible');
+    clearTagViewParams();
     setVisibleCount(PREVIEW_CHUNK_SIZE);
   };
 

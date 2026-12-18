@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastHost } from '@/components/ToastHost';
@@ -59,6 +59,14 @@ function AppShellRoot() {
 }
 
 export function App() {
+  // Scroll positions are restored per-page by useSessionScrollRestore;
+  // disable the browser's own restoration so the two do not fight.
+  useEffect(() => {
+    if ('scrollRestoration' in history) {
+      history.scrollRestoration = 'manual';
+    }
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
       <JobsProvider>

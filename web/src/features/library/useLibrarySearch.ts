@@ -28,18 +28,14 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites') {
   const categoryParam = searchParams.get('category')?.trim() || undefined;
   const urlQuery = searchParams.get('q') ?? '';
   const includeHiddenParam = searchParams.get('includeHidden') === '1';
+  const flagParams = {
+    newonly: searchParams.get('newonly') === '1',
+    favoriteonly: searchParams.get('favoriteonly') === '1',
+    untaggedonly: searchParams.get('untaggedonly') === '1',
+    hidecompleted: searchParams.get('hidecompleted') === '1',
+  };
 
   const [randomRoll, setRandomRoll] = useState(0);
-  const [favSort, setFavSort] = useState<{ sortby: LibrarySortBy; order: SortOrder }>({
-    sortby: 'favorited',
-    order: 'desc',
-  });
-  const [flags, setFlags] = useState({
-    newonly: false,
-    favoriteonly: false,
-    untaggedonly: false,
-    hidecompleted: false,
-  });
 
   const filterState: LibraryFilterState = useMemo(
     () => ({
@@ -48,18 +44,33 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites') {
         mode === 'history'
           ? 'lastread'
           : mode === 'favorites'
-            ? favSort.sortby
+            ? settings.favoritesSortBy
             : settings.librarySortBy,
       order:
         mode === 'history'
           ? 'desc'
           : mode === 'favorites'
-            ? favSort.order
+            ? settings.favoritesSortOrder
             : settings.librarySortOrder,
-      ...flags,
+      newonly: flagParams.newonly,
+      favoriteonly: flagParams.favoriteonly,
+      untaggedonly: flagParams.untaggedonly,
+      hidecompleted: flagParams.hidecompleted,
       includehiddentags: includeHiddenParam,
     }),
-    [urlQuery, includeHiddenParam, mode, favSort.sortby, favSort.order, settings.librarySortBy, settings.librarySortOrder, flags]
+    [
+      urlQuery,
+      includeHiddenParam,
+      mode,
+      settings.favoritesSortBy,
+      settings.favoritesSortOrder,
+      settings.librarySortBy,
+      settings.librarySortOrder,
+      flagParams.newonly,
+      flagParams.favoriteonly,
+      flagParams.untaggedonly,
+      flagParams.hidecompleted,
+    ]
   );
 
   const deferredFilter = useDeferredValue(filterState.filter);
@@ -170,38 +181,38 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites') {
 
   const handleFilterChange = useCallback(
     (patch: Partial<LibraryFilterState>) => {
+      const urlPatches: Array<[string, boolean, string]> = [];
       if ('filter' in patch) {
-        const nextParams = new URLSearchParams(searchParams);
-        if (patch.filter) nextParams.set('q', patch.filter);
-        else nextParams.delete('q');
-        setSearchParams(nextParams, { replace: true });
+        urlPatches.push(['q', Boolean(patch.filter), patch.filter ?? '']);
       }
       if ('includehiddentags' in patch) {
+        urlPatches.push(['includeHidden', Boolean(patch.includehiddentags), '1']);
+      }
+      for (const key of ['newonly', 'favoriteonly', 'untaggedonly', 'hidecompleted'] as const) {
+        if (key in patch) {
+          urlPatches.push([key, Boolean(patch[key]), '1']);
+        }
+      }
+      if (urlPatches.length > 0) {
         const nextParams = new URLSearchParams(searchParams);
-        if (patch.includehiddentags) nextParams.set('includeHidden', '1');
-        else nextParams.delete('includeHidden');
+        for (const [name, enabled, value] of urlPatches) {
+          if (enabled) nextParams.set(name, value);
+          else nextParams.delete(name);
+        }
         setSearchParams(nextParams, { replace: true });
       }
       if ('sortby' in patch || 'order' in patch) {
         if (mode === 'favorites') {
-          setFavSort((prev) => ({
-            sortby: patch.sortby ?? prev.sortby,
-            order: patch.order ?? prev.order,
-          }));
+          updateSettings({
+            favoritesSortBy: patch.sortby ?? filterState.sortby,
+            favoritesSortOrder: patch.order ?? filterState.order,
+          });
         } else if (mode !== 'history') {
           updateSettings({
             librarySortBy: patch.sortby ?? filterState.sortby,
             librarySortOrder: patch.order ?? filterState.order,
           });
         }
-      }
-      if ('newonly' in patch || 'favoriteonly' in patch || 'untaggedonly' in patch || 'hidecompleted' in patch) {
-        setFlags((prev) => ({
-          newonly: patch.newonly ?? prev.newonly,
-          favoriteonly: patch.favoriteonly ?? prev.favoriteonly,
-          untaggedonly: patch.untaggedonly ?? prev.untaggedonly,
-          hidecompleted: patch.hidecompleted ?? prev.hidecompleted,
-        }));
       }
     },
     [filterState.order, filterState.sortby, mode, searchParams, setSearchParams]
@@ -221,7 +232,6 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites') {
   );
 
   const handleResetView = useCallback(() => {
-    setFlags({ newonly: false, favoriteonly: false, untaggedonly: false, hidecompleted: false });
     if (searchParams.toString()) {
       setSearchParams(new URLSearchParams(), { replace: true });
     }

@@ -9,6 +9,7 @@ import { DeviceBackupSection } from '@/features/settings/DeviceBackupSection';
 import { DisplayPreviewSection } from '@/features/settings/DisplayPreviewSection';
 import { LibraryManagementSection } from '@/features/settings/LibraryManagementSection';
 import { TagConversionSection } from '@/features/settings/TagConversionSection';
+import { useSessionScrollRestore } from '@/hooks/useSessionScrollRestore';
 import { useI18n } from '@/i18n';
 import { queryKeys } from '@/queries/keys';
 import { useDisplayPreviewArchives } from '@/queries/library';
@@ -22,6 +23,7 @@ import {
 } from '@/stores/settings';
 
 export function SettingsPage() {
+  useSessionScrollRestore(true);
   const settings = useSettings();
   const { t } = useI18n();
   const { notify } = useJobActions();

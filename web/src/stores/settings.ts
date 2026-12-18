@@ -166,6 +166,8 @@ export interface NanaSettings {
   tagSortBy: TagSortBy;
   librarySortBy: LibrarySortBy;
   librarySortOrder: SortOrder;
+  favoritesSortBy: LibrarySortBy;
+  favoritesSortOrder: SortOrder;
   gridColumnsMobile: 2 | 3;
   gridColumnsDesktop: 4 | 5 | 6 | 7;
   showRandomCarousel: boolean;
@@ -202,6 +204,8 @@ export const DEFAULT_SETTINGS: NanaSettings = {
   tagSortBy: 'count',
   librarySortBy: 'random',
   librarySortOrder: 'asc',
+  favoritesSortBy: 'favorited',
+  favoritesSortOrder: 'desc',
   gridColumnsMobile: 3,
   gridColumnsDesktop: 5,
   showRandomCarousel: true,
@@ -239,6 +243,8 @@ function normalizeSettings(raw: unknown): NanaSettings {
     tagSortBy: pickFromSet(parsed.tagSortBy, VALID_TAG_SORT_BY, DEFAULT_SETTINGS.tagSortBy),
     librarySortBy: pickFromSet(parsed.librarySortBy, VALID_LIBRARY_SORT_BY, DEFAULT_SETTINGS.librarySortBy),
     librarySortOrder: pickFromSet(parsed.librarySortOrder, VALID_SORT_ORDERS, DEFAULT_SETTINGS.librarySortOrder),
+    favoritesSortBy: pickFromSet(parsed.favoritesSortBy, VALID_LIBRARY_SORT_BY, DEFAULT_SETTINGS.favoritesSortBy),
+    favoritesSortOrder: pickFromSet(parsed.favoritesSortOrder, VALID_SORT_ORDERS, DEFAULT_SETTINGS.favoritesSortOrder),
     gridColumnsMobile: pickFromSet(parsed.gridColumnsMobile, VALID_MOBILE_COLS, DEFAULT_SETTINGS.gridColumnsMobile),
     gridColumnsDesktop: pickFromSet(parsed.gridColumnsDesktop, VALID_DESKTOP_COLS, DEFAULT_SETTINGS.gridColumnsDesktop),
     showRandomCarousel: pickBool(parsed.showRandomCarousel, DEFAULT_SETTINGS.showRandomCarousel),

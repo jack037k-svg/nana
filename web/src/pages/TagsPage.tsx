@@ -12,6 +12,7 @@ import { TagRowShelf } from '@/features/tags/TagRowShelf';
 import { useTagBrowser, VIEW_MODE_CYCLE } from '@/features/tags/useTagBrowser';
 import { api } from '@/api/client';
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll';
+import { useSessionScrollRestore } from '@/hooks/useSessionScrollRestore';
 import { useOpenArchive } from '@/hooks/useOpenArchive';
 import { useI18n, type MessageKey } from '@/i18n';
 import { formatTagQuery, namespaceLabel } from '@/lib/tags';
@@ -70,6 +71,8 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
     loadMore,
     resetView,
   } = useTagBrowser(mode);
+
+  useSessionScrollRestore(!isLoading);
 
   useInfiniteScroll(loadMoreRef, {
     enabled: hasMoreItems,

@@ -5,6 +5,7 @@ import type { Archive } from '@/api/types';
 import { AppShell } from '@/components/AppShell';
 import { LoadMoreFooter } from '@/components/LoadMoreFooter';
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll';
+import { useSessionScrollRestore } from '@/hooks/useSessionScrollRestore';
 import { useOpenArchive } from '@/hooks/useOpenArchive';
 import { useI18n } from '@/i18n';
 import { extractCategoryStats } from '@/lib/tags';
@@ -56,6 +57,8 @@ export function LibraryView({ mode }: LibraryViewProps) {
     handleResetView,
     buildContinuation,
   } = useLibrarySearch(mode);
+
+  useSessionScrollRestore(!isLoading);
 
   useInfiniteScroll(loadMoreRef, {
     enabled: Boolean(hasNextPage) && !isFetchingNextPage && !isLoading,
