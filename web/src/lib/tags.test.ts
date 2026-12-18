@@ -4,9 +4,12 @@ import {
   findDuplicateDateDays,
   formatDateTagValue,
   formatTagDisplayText,
+  formatTagDraft,
+  groupTagConversions,
   groupTagStatsByNamespace,
   normalizeTagKey,
   parseSingleTagInput,
+  parseTagConversionLines,
   parseTagsString,
   serializeTags,
   toTagDrafts,
@@ -88,6 +91,8 @@ describe('tag draft parsing/serialization', () => {
   it('parses a single typed tag with optional namespace prefix', () => {
     expect(parseSingleTagInput('Artist: 山田花子 ')).toEqual({ namespace: 'artist', text: '山田花子' });
     expect(parseSingleTagInput('グルメ')).toEqual({ namespace: '', text: 'グルメ' });
+    // Matches backend ParseSingleTag: whitespace around the colon is trimmed.
+    expect(parseSingleTagInput('genre : SF')).toEqual({ namespace: 'genre', text: 'SF' });
   });
 
   it('converts structured archive tags to drafts and normalizes keys', () => {
@@ -101,6 +106,74 @@ describe('tag draft parsing/serialization', () => {
       { namespace: '', text: 'plain' },
     ]);
     expect(normalizeTagKey('Artist ', ' Foo ')).toBe('artist:foo');
+  });
+});
+
+describe('tag conversion text syntax', () => {
+  it('parses valid lines, skips blanks/comments, and normalizes namespace case', () => {
+    const rows = parseTagConversionLines(
+      [
+        'Genre:SF => GENRE:Sci-Fi',
+        '',
+        '# comment',
+        'plain => character:Hero',
+        'character:Old => character:Hero',
+      ].join('\n')
+    );
+    expect(rows.map((r) => r.line)).toEqual([1, 4, 5]);
+    expect(rows[0]).toMatchObject({
+      source: { namespace: 'genre', text: 'SF' },
+      target: { namespace: 'genre', text: 'Sci-Fi' },
+    });
+    expect(rows[1].source).toEqual({ namespace: '', text: 'plain' });
+    expect(rows.every((r) => !r.error)).toBe(true);
+  });
+
+  it('flags format, comma, reserved, too-long, same, and duplicate errors', () => {
+    const longTarget = `ns:${'x'.repeat(210)}`;
+    const rows = parseTagConversionLines(
+      [
+        'genre:SF -> genre:Sci-Fi',
+        'a => b => c',
+        'tag:one,two => tag:three',
+        'date_added:123 => character:Hero',
+        `genre:Old => ${longTarget}`,
+        'tag:Same => TAG:same',
+        'tag:Dup => tag:A',
+        'TAG:dup => tag:B',
+      ].join('\n')
+    );
+    expect(rows.map((r) => r.error)).toEqual([
+      'format',
+      'format',
+      'comma',
+      'reserved',
+      'targetTooLong',
+      'same',
+      undefined,
+      'duplicate',
+    ]);
+    expect(rows[7].duplicateOfLine).toBe(7);
+  });
+
+  it('groups by target in first-appearance order and skips error rows', () => {
+    const rows = parseTagConversionLines(
+      [
+        'character:OldA => character:Hero',
+        'genre:SF => genre:Sci-Fi',
+        'character:OldB => CHARACTER:hero',
+        'broken line',
+        'character:Hero => character:Legend',
+      ].join('\n')
+    );
+    const groups = groupTagConversions(rows);
+    expect(groups.map((g) => formatTagDraft(g.target))).toEqual([
+      'character:Hero',
+      'genre:Sci-Fi',
+      'character:Legend',
+    ]);
+    expect(groups[0].sources.map(formatTagDraft)).toEqual(['character:OldA', 'character:OldB']);
+    expect(groups[0].lines).toEqual([1, 3]);
   });
 });
 

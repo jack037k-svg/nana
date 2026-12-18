@@ -245,6 +245,9 @@ export const api = {
     weightGte?: number;
   }) => call<{ updated: number }>(http.POST('/tags/visibility', { body })),
 
+  mergeTags: (body: { sources: string[]; target: string }) =>
+    call<{ updatedArchives: number; mergedTags: number }>(http.POST('/tags/merge', { body })),
+
   // Library Operations & Metadata Rules
   extractArchiveMetadata: (id: string, apply = false) =>
     call<MetadataExtractPreview>(

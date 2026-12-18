@@ -139,6 +139,57 @@ func TestBatchTagsAPI(t *testing.T) {
 	}
 }
 
+func TestMergeTagsAPI(t *testing.T) {
+	mux, _ := setupTestAPI(t)
+	id1 := uploadViaV1(t, mux, "MergeOne.cbz", "artist:Alpha, character:OldHero")
+	id2 := uploadViaV1(t, mux, "MergeTwo.cbz", "artist:Alpha, character:Hero")
+
+	if !tagSet(getArchiveV1(t, mux, id1))["character:OldHero"] {
+		t.Fatalf("setup: id1 should carry character:OldHero")
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/tags/merge", strings.NewReader(
+		`{"sources":["character:OldHero"],"target":"character:Hero"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("merge status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var mergeResp struct {
+		UpdatedArchives int `json:"updatedArchives"`
+		MergedTags      int `json:"mergedTags"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &mergeResp)
+	if mergeResp.UpdatedArchives != 1 || mergeResp.MergedTags != 1 {
+		t.Fatalf("merge resp=%+v, want updatedArchives=1 mergedTags=1 body=%s", mergeResp, rec.Body.String())
+	}
+
+	t1 := tagSet(getArchiveV1(t, mux, id1))
+	if t1["character:OldHero"] || !t1["character:Hero"] {
+		t.Fatalf("id1 tags after merge wrong: %v", t1)
+	}
+	if !tagSet(getArchiveV1(t, mux, id2))["character:Hero"] {
+		t.Fatalf("id2 should still carry character:Hero")
+	}
+
+	// Validation: reserved namespace, self-merge, and comma in entry rejected.
+	for name, body := range map[string]string{
+		"reserved target": `{"sources":["character:Hero"],"target":"date_added:123"}`,
+		"reserved source": `{"sources":["date_added:123"],"target":"character:Hero"}`,
+		"self merge":      `{"sources":["character:Hero"],"target":"character:hero"}`,
+		"comma entry":     `{"sources":["character:Hero,character:OldHero"],"target":"character:Hero"}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/tags/merge", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest && rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s: status=%d body=%s, want 4xx validation", name, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestPatchStructuredTagsAndProblemShape(t *testing.T) {
 	mux, _, srv := setupTestServer(t)
 	id := uploadViaV1(t, mux, "PatchBook.cbz", "artist:Alpha")

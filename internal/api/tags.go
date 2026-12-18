@@ -179,6 +179,52 @@ func (s *Server) updateTagVisibility(ctx context.Context, in *tagVisibilityInput
 	return out, nil
 }
 
+type tagMergeInput struct {
+	Body struct {
+		Sources []string `json:"sources" doc:"Source tags to merge away, as namespace:text strings" minItems:"1" maxItems:"100"`
+		Target  string   `json:"target" doc:"Target tag as namespace:text string; created when it does not exist yet" minLength:"1" maxLength:"200"`
+	}
+}
+
+type tagMergeOutput struct {
+	Body struct {
+		UpdatedArchives int `json:"updatedArchives" doc:"Number of archives whose tag links changed"`
+		MergedTags      int `json:"mergedTags" doc:"Number of source tags merged into the target"`
+	}
+}
+
+func (s *Server) mergeTags(ctx context.Context, in *tagMergeInput) (*tagMergeOutput, error) {
+	sources, err := parseTagStrings(in.Body.Sources)
+	if err != nil {
+		return nil, err
+	}
+	targetParsed, err := parseTagStrings([]string{in.Body.Target})
+	if err != nil {
+		return nil, err
+	}
+	if len(targetParsed) != 1 {
+		return nil, validationProblem("invalid target tag")
+	}
+	target := targetParsed[0]
+	if strings.EqualFold(strings.TrimSpace(target.Namespace), "date_added") {
+		return nil, validationProblem("tag namespace \"date_added\" is reserved")
+	}
+	for _, src := range sources {
+		if strings.EqualFold(strings.TrimSpace(src.Namespace), "date_added") {
+			return nil, validationProblem("tag namespace \"date_added\" is reserved")
+		}
+	}
+
+	res, err := s.store.MergeTags(ctx, sources, target)
+	if err != nil {
+		return nil, storeProblem(err, "")
+	}
+	out := &tagMergeOutput{}
+	out.Body.UpdatedArchives = res.UpdatedArchives
+	out.Body.MergedTags = res.MergedTags
+	return out, nil
+}
+
 func (s *Server) registerTags(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "listTags",
@@ -208,4 +254,14 @@ func (s *Server) registerTags(api huma.API) {
 		Description:  "Hide or unhide tags globally. Select tags either by an explicit namespace:text list or by criteria (namespace and archive-count weight bounds) computed server-side. The date_added namespace is reserved and cannot be changed. Hidden tags are excluded from default search matching and tag lists but their data is preserved.",
 		MaxBodyBytes: 256 << 10,
 	}, s.updateTagVisibility)
+
+	huma.Register(api, huma.Operation{
+		OperationID:  "mergeTags",
+		Method:       http.MethodPost,
+		Path:         "/tags/merge",
+		Summary:      "Permanently merge tags into a target tag",
+		Tags:         []string{"Tags"},
+		Description:  "Merge source tags into a target tag permanently: existing archives are re-linked to the target and a persistent alias mapping makes future tagger/rule/manual writes of the source names resolve to the target. The target is created when it does not exist yet (rename, including across namespaces). The date_added namespace is reserved. This operation is irreversible.",
+		MaxBodyBytes: 256 << 10,
+	}, s.mergeTags)
 }

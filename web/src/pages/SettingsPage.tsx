@@ -8,6 +8,7 @@ import { MAX_PREVIEW_PAGES } from '@/features/reader/ReaderSettingsPreviews';
 import { DeviceBackupSection } from '@/features/settings/DeviceBackupSection';
 import { DisplayPreviewSection } from '@/features/settings/DisplayPreviewSection';
 import { LibraryManagementSection } from '@/features/settings/LibraryManagementSection';
+import { TagConversionSection } from '@/features/settings/TagConversionSection';
 import { useI18n } from '@/i18n';
 import { queryKeys } from '@/queries/keys';
 import { useDisplayPreviewArchives } from '@/queries/library';
@@ -151,6 +152,9 @@ export function SettingsPage() {
           <h2 className="text-sm font-bold text-[var(--fg-muted)]">{t('settings.readerHeading')}</h2>
           <ReaderSettingsPanel previewUrls={readerPreviewUrls} />
         </section>
+
+        {/* Tag Conversion & Merge */}
+        <TagConversionSection />
 
         {/* Library Management Dashboard */}
         <LibraryManagementSection />

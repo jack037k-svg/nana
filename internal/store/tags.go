@@ -124,6 +124,67 @@ func filterTagStats(all []model.TagStat, minWeight int, includeHidden bool) []mo
 	return out
 }
 
+// resolveAliasIDTx returns the canonical tag ID for (ns, nameLower) when a
+// persistent merge mapping exists. Merges maintain the invariant that a
+// canonical tag is never itself an alias, so one hop suffices; the bounded
+// loop is defensive against corrupted cyclic mappings.
+func resolveAliasIDTx(ctx context.Context, tx *sql.Tx, ns, nameLower string) (int64, bool, error) {
+	curNS, curLower := ns, nameLower
+	for hop := 0; hop < 16; hop++ {
+		var canonicalID int64
+		err := tx.QueryRowContext(ctx, `SELECT canonical_tag_id FROM tag_aliases WHERE alias_namespace = ? AND alias_name_lower = ?`, curNS, curLower).Scan(&canonicalID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, false, nil
+		}
+		if err != nil {
+			return 0, false, err
+		}
+		var cns, clower string
+		err = tx.QueryRowContext(ctx, `SELECT namespace, name_lower FROM tags WHERE id = ?`, canonicalID).Scan(&cns, &clower)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, false, nil // stale alias row; treat as unmapped
+		}
+		if err != nil {
+			return 0, false, err
+		}
+		// Continue only if the canonical tag is itself aliased (should not
+		// happen under the merge invariant); otherwise we are done.
+		var probe int64
+		perr := tx.QueryRowContext(ctx, `SELECT canonical_tag_id FROM tag_aliases WHERE alias_namespace = ? AND alias_name_lower = ?`, cns, clower).Scan(&probe)
+		if errors.Is(perr, sql.ErrNoRows) {
+			return canonicalID, true, nil
+		}
+		if perr != nil {
+			return 0, false, perr
+		}
+		curNS, curLower = cns, clower
+	}
+	return 0, false, fmt.Errorf("%w: tag alias cycle detected for %s:%s", ErrInvalidInput, ns, nameLower)
+}
+
+// tagSourceRank orders archive_tags sources for merge collisions. The order
+// preserves existing producer semantics: manual additions beat everything,
+// suppressed tombstones beat tagger/auto resurrection, tagger beats auto.
+func tagSourceRank(src string) int {
+	switch src {
+	case "manual":
+		return 3
+	case "suppressed":
+		return 2
+	case "tagger":
+		return 1
+	default: // "auto"
+		return 0
+	}
+}
+
+func higherTagSource(a, b string) string {
+	if tagSourceRank(a) >= tagSourceRank(b) {
+		return a
+	}
+	return b
+}
+
 func ensureTagIDTx(ctx context.Context, tx *sql.Tx, tag model.Tag, tagCache map[string]int64, initialHidden bool) (int64, error) {
 	ns := strings.ToLower(strings.TrimSpace(tag.Namespace))
 	name := strings.TrimSpace(tag.Text)
@@ -137,6 +198,18 @@ func ensureTagIDTx(ctx context.Context, tx *sql.Tx, tag model.Tag, tagCache map[
 			return id, nil
 		}
 	}
+	// Persistent merges: an alias name resolves to its canonical tag, so every
+	// producer (tagger, auto rules, manual edits, imports) attaches the
+	// canonical tag and replays of the old name never resurrect it.
+	if canonicalID, found, aerr := resolveAliasIDTx(ctx, tx, ns, nameLower); aerr != nil {
+		return 0, aerr
+	} else if found {
+		if tagCache != nil {
+			tagCache[cacheKey] = canonicalID
+		}
+		return canonicalID, nil
+	}
+
 	var id int64
 	err := tx.QueryRowContext(ctx, `SELECT id FROM tags WHERE namespace = ? AND name_lower = ?`, ns, nameLower).Scan(&id)
 	if err == nil {
@@ -438,9 +511,10 @@ func syncArchiveFTSTx(ctx context.Context, tx *sql.Tx, archiveID int64) error {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT t.namespace, t.name
+		SELECT t.namespace, t.name, al.alias_namespace, al.alias_name_lower
 		FROM archive_tags at
 		JOIN tags t ON t.id = at.tag_id
+		LEFT JOIN tag_aliases al ON al.canonical_tag_id = t.id
 		WHERE at.archive_id = ? AND at.source != 'suppressed' AND t.is_hidden = 0
 	`, archiveID)
 	if err != nil {
@@ -449,7 +523,8 @@ func syncArchiveFTSTx(ctx context.Context, tx *sql.Tx, archiveID int64) error {
 	var tagParts []string
 	for rows.Next() {
 		var ns, name string
-		if err := rows.Scan(&ns, &name); err != nil {
+		var aliasNS, aliasLower sql.NullString
+		if err := rows.Scan(&ns, &name, &aliasNS, &aliasLower); err != nil {
 			rows.Close()
 			return err
 		}
@@ -457,6 +532,14 @@ func syncArchiveFTSTx(ctx context.Context, tx *sql.Tx, archiveID int64) error {
 			tagParts = append(tagParts, model.FormatTag(ns, name), name)
 		} else {
 			tagParts = append(tagParts, name)
+		}
+		// Alias names are indexed alongside the canonical tag so free-text
+		// searches by an old spelling still hit (synonym semantics).
+		if aliasLower.Valid && aliasLower.String != "" {
+			if aliasNS.Valid && aliasNS.String != "" {
+				tagParts = append(tagParts, model.FormatTag(aliasNS.String, aliasLower.String))
+			}
+			tagParts = append(tagParts, aliasLower.String)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -698,6 +781,208 @@ func (s *Store) SetTagsVisibility(ctx context.Context, hidden bool, tags []model
 	return changedCount, nil
 }
 
+// TagMergeResult reports how a persistent tag merge changed the library.
+type TagMergeResult struct {
+	// UpdatedArchives is the number of distinct archives whose archive_tags
+	// rows were rewritten or removed by the merge.
+	UpdatedArchives int
+	// MergedTags is the number of source tags (deduplicated by raw name) that
+	// were merged into the target; sources already resolving to the target
+	// are skipped and not counted.
+	MergedTags int
+}
+
+// MergeTags permanently merges source tags into a target tag: existing
+// archive_tags rows are rewritten to the target (collisions keep the higher
+// ranked source per tagSourceRank), alias mappings alias->target are stored
+// so future producer writes resolve to the target, existing aliases of a
+// merged source are repointed, and merged source tags are hidden. The target
+// is created (visible) when it does not exist yet, which doubles as rename
+// (including across namespaces). Affected archives plus archives already
+// carrying the target get their FTS rows rebuilt in the same transaction.
+func (s *Store) MergeTags(ctx context.Context, sources []model.Tag, target model.Tag) (TagMergeResult, error) {
+	var result TagMergeResult
+	if len(sources) == 0 {
+		return result, fmt.Errorf("%w: at least one source tag is required", ErrInvalidInput)
+	}
+	if _, err := validateBatchTag(target); err != nil {
+		return result, err
+	}
+	seenSourceKeys := make(map[string]struct{}, len(sources))
+	uniqSources := make([]model.Tag, 0, len(sources))
+	for _, src := range sources {
+		key, err := validateBatchTag(src)
+		if err != nil {
+			return result, err
+		}
+		if _, dup := seenSourceKeys[key]; dup {
+			continue
+		}
+		seenSourceKeys[key] = struct{}{}
+		uniqSources = append(uniqSources, src)
+	}
+
+	targetNS := strings.ToLower(strings.TrimSpace(target.Namespace))
+	targetLower := strings.ToLower(strings.TrimSpace(target.Text))
+	targetKey := targetNS + "\x00" + targetLower
+
+	err := s.withTagWriteTx(ctx, func(tx *sql.Tx) error {
+		tagCache := make(map[string]int64, 4)
+		// Create/resolve the target first: alias rows reference it by FK.
+		// ensureTagIDTx resolves the target through existing aliases too.
+		targetID, err := ensureTagIDTx(ctx, tx, model.Tag{Namespace: targetNS, Text: strings.TrimSpace(target.Text)}, tagCache, false)
+		if err != nil {
+			return err
+		}
+
+		updatedArchives := make(map[int64]bool)
+		processedSourceIDs := make(map[int64]bool)
+		merged := 0
+
+		for _, src := range uniqSources {
+			srcNS := strings.ToLower(strings.TrimSpace(src.Namespace))
+			srcLower := strings.ToLower(strings.TrimSpace(src.Text))
+			if srcNS+"\x00"+srcLower == targetKey {
+				continue
+			}
+
+			// Effective source: follow an existing alias to its canonical
+			// tag; otherwise use the tag row itself when present.
+			var effID int64
+			if canonicalID, found, aerr := resolveAliasIDTx(ctx, tx, srcNS, srcLower); aerr != nil {
+				return aerr
+			} else if found {
+				effID = canonicalID
+			} else {
+				id, found, ferr := findRawTagIDTx(ctx, tx, srcNS, srcLower)
+				if ferr != nil {
+					return ferr
+				}
+				if found {
+					effID = id
+				}
+			}
+			if effID != 0 && effID == targetID {
+				continue // already resolves to the target
+			}
+
+			// Record the persistent mapping for this exact spelling, even
+			// when no tag row exists yet (prevents resurrection by name).
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO tag_aliases (alias_namespace, alias_name_lower, canonical_tag_id) VALUES (?, ?, ?)`, srcNS, srcLower, targetID); err != nil {
+				return err
+			}
+			merged++
+
+			if effID == 0 || processedSourceIDs[effID] {
+				continue
+			}
+			processedSourceIDs[effID] = true
+
+			// Repoint every existing alias of the merged source so chains
+			// never form (canonical tags are never aliases themselves).
+			if _, err := tx.ExecContext(ctx, `UPDATE tag_aliases SET canonical_tag_id = ? WHERE canonical_tag_id = ?`, targetID, effID); err != nil {
+				return err
+			}
+
+			rows, err := tx.QueryContext(ctx, `SELECT archive_id, source FROM archive_tags WHERE tag_id = ?`, effID)
+			if err != nil {
+				return err
+			}
+			type sourceRow struct {
+				archiveID int64
+				source    string
+			}
+			var srows []sourceRow
+			for rows.Next() {
+				var r sourceRow
+				if err := rows.Scan(&r.archiveID, &r.source); err != nil {
+					rows.Close()
+					return err
+				}
+				srows = append(srows, r)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+
+			for _, r := range srows {
+				updatedArchives[r.archiveID] = true
+				tgtSrc, exists, serr := archiveTagSourceTx(ctx, tx, r.archiveID, targetID)
+				if serr != nil {
+					return serr
+				}
+				if !exists {
+					if _, err := tx.ExecContext(ctx, `UPDATE archive_tags SET tag_id = ? WHERE archive_id = ? AND tag_id = ?`, targetID, r.archiveID, effID); err != nil {
+						return err
+					}
+					continue
+				}
+				keep := higherTagSource(r.source, tgtSrc)
+				if _, err := tx.ExecContext(ctx, `UPDATE archive_tags SET source = ? WHERE archive_id = ? AND tag_id = ?`, keep, r.archiveID, targetID); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `DELETE FROM archive_tags WHERE archive_id = ? AND tag_id = ?`, r.archiveID, effID); err != nil {
+					return err
+				}
+			}
+
+			// Hide the merged source tag itself (rows are gone, so it also
+			// drops out of tag statistics; hiding is defensive).
+			if _, err := tx.ExecContext(ctx, `UPDATE tags SET is_hidden = 1 WHERE id = ?`, effID); err != nil {
+				return err
+			}
+		}
+
+		if merged == 0 {
+			return fmt.Errorf("%w: all source tags already resolve to the target tag", ErrInvalidInput)
+		}
+		result.MergedTags = merged
+		result.UpdatedArchives = len(updatedArchives)
+
+		// FTS rebuild set: archives whose rows changed, plus archives that
+		// already carry the target (they gain the alias spellings in FTS).
+		ftsSet := make(map[int64]bool, len(updatedArchives))
+		for aid := range updatedArchives {
+			ftsSet[aid] = true
+		}
+		trows, err := tx.QueryContext(ctx, `SELECT archive_id FROM archive_tags WHERE tag_id = ? AND source != 'suppressed'`, targetID)
+		if err != nil {
+			return err
+		}
+		for trows.Next() {
+			var aid int64
+			if err := trows.Scan(&aid); err != nil {
+				trows.Close()
+				return err
+			}
+			ftsSet[aid] = true
+		}
+		if err := trows.Err(); err != nil {
+			trows.Close()
+			return err
+		}
+		trows.Close()
+
+		ftsIDs := make([]int64, 0, len(ftsSet))
+		for aid := range ftsSet {
+			ftsIDs = append(ftsIDs, aid)
+		}
+		sort.Slice(ftsIDs, func(i, j int) bool { return ftsIDs[i] < ftsIDs[j] })
+		for _, aid := range ftsIDs {
+			if err := syncArchiveFTSTx(ctx, tx, aid); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return TagMergeResult{}, err
+	}
+	return result, nil
+}
+
 func loadTocForArchives(ctx context.Context, q queryer, ids []int64) (map[int64][]model.TocEntry, error) {
 	result := make(map[int64][]model.TocEntry, len(ids))
 	if len(ids) == 0 {
@@ -919,9 +1204,9 @@ func dedupeTags(tags []model.Tag) []model.Tag {
 	return out
 }
 
-func findTagIDTx(ctx context.Context, tx *sql.Tx, tag model.Tag) (int64, bool, error) {
-	ns := strings.ToLower(strings.TrimSpace(tag.Namespace))
-	nameLower := strings.ToLower(strings.TrimSpace(tag.Text))
+// findRawTagIDTx looks up a tag row by exact (namespace, name_lower) without
+// alias resolution.
+func findRawTagIDTx(ctx context.Context, tx *sql.Tx, ns, nameLower string) (int64, bool, error) {
 	var id int64
 	err := tx.QueryRowContext(ctx, `SELECT id FROM tags WHERE namespace = ? AND name_lower = ?`, ns, nameLower).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -931,6 +1216,20 @@ func findTagIDTx(ctx context.Context, tx *sql.Tx, tag model.Tag) (int64, bool, e
 		return 0, false, err
 	}
 	return id, true, nil
+}
+
+// findTagIDTx resolves a tag addressed by API clients: alias spellings map
+// to their canonical tag, so batch removals and visibility changes behave
+// consistently when given an old name.
+func findTagIDTx(ctx context.Context, tx *sql.Tx, tag model.Tag) (int64, bool, error) {
+	ns := strings.ToLower(strings.TrimSpace(tag.Namespace))
+	nameLower := strings.ToLower(strings.TrimSpace(tag.Text))
+	if canonicalID, found, err := resolveAliasIDTx(ctx, tx, ns, nameLower); err != nil {
+		return 0, false, err
+	} else if found {
+		return canonicalID, true, nil
+	}
+	return findRawTagIDTx(ctx, tx, ns, nameLower)
 }
 
 func archiveTagSourceTx(ctx context.Context, tx *sql.Tx, archiveID, tagID int64) (string, bool, error) {

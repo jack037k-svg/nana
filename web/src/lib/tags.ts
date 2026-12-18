@@ -75,7 +75,7 @@ function splitTagSegment(segment: string): TagDraft {
   const trimmed = segment.trim();
   const colonIdx = trimmed.indexOf(':');
   if (colonIdx > 0) {
-    const ns = trimmed.slice(0, colonIdx);
+    const ns = trimmed.slice(0, colonIdx).trim();
     const text = trimmed.slice(colonIdx + 1).trim();
     if (TAG_NAMESPACE_RE.test(ns) && text) {
       return { namespace: ns.toLowerCase(), text };
@@ -126,6 +126,102 @@ export function serializeTags(tags: readonly TagDraft[]): string {
 /** Parses a single tag typed into the chip editor's add field (`ns:text` or plain text). */
 export function parseSingleTagInput(raw: string): TagDraft {
   return splitTagSegment(raw);
+}
+
+/** Serializes one tag draft back to `ns:text` (or bare text when namespace-less). */
+export function formatTagDraft(tag: Pick<TagDraft, 'namespace' | 'text'>): string {
+  const ns = tag.namespace.trim();
+  const text = tag.text.trim();
+  return ns ? `${ns}:${text}` : text;
+}
+
+export type TagConversionError = 'format' | 'comma' | 'reserved' | 'targetTooLong' | 'same' | 'duplicate';
+
+export interface TagConversionRow {
+  /** 1-based line number in the source text. */
+  line: number;
+  raw: string;
+  source: TagDraft | null;
+  target: TagDraft | null;
+  error?: TagConversionError;
+  /** For `duplicate` errors: line number of the first occurrence of the source. */
+  duplicateOfLine?: number;
+}
+
+/**
+ * Parses the text conversion syntax (`source => target`, one per line) used by
+ * the settings tag-conversion section. Blank lines and `#` comments are
+ * skipped. Validation mirrors the merge API: comma-free entries, no reserved
+ * `date_added` namespace, target length within the API limit, no self-merge,
+ * and each source may appear only once. Existence/count checks against tag
+ * stats are left to the caller.
+ */
+export function parseTagConversionLines(text: string): TagConversionRow[] {
+  const rows: TagConversionRow[] = [];
+  const seenSources = new Map<string, number>();
+  text.split(/\r?\n/).forEach((rawLine, idx) => {
+    const line = idx + 1;
+    const raw = rawLine.trim();
+    if (!raw || raw.startsWith('#')) return;
+    const parts = raw.split('=>');
+    if (parts.length !== 2 || !parts[0].trim() || !parts[1].trim()) {
+      rows.push({ line, raw, source: null, target: null, error: 'format' });
+      return;
+    }
+    const source = parseSingleTagInput(parts[0]);
+    const target = parseSingleTagInput(parts[1]);
+    if (source.text.includes(',') || target.text.includes(',')) {
+      rows.push({ line, raw, source, target, error: 'comma' });
+      return;
+    }
+    if (source.namespace === 'date_added' || target.namespace === 'date_added') {
+      rows.push({ line, raw, source, target, error: 'reserved' });
+      return;
+    }
+    if (Array.from(formatTagDraft(target)).length > 200) {
+      rows.push({ line, raw, source, target, error: 'targetTooLong' });
+      return;
+    }
+    if (normalizeTagKey(source.namespace, source.text) === normalizeTagKey(target.namespace, target.text)) {
+      rows.push({ line, raw, source, target, error: 'same' });
+      return;
+    }
+    const sourceKey = normalizeTagKey(source.namespace, source.text);
+    const firstLine = seenSources.get(sourceKey);
+    if (firstLine !== undefined) {
+      rows.push({ line, raw, source, target, error: 'duplicate', duplicateOfLine: firstLine });
+      return;
+    }
+    seenSources.set(sourceKey, line);
+    rows.push({ line, raw, source, target });
+  });
+  return rows;
+}
+
+export interface TagConversionGroup {
+  target: TagDraft;
+  targetKey: string;
+  sources: TagDraft[];
+  lines: number[];
+}
+
+/** Groups valid conversion rows by target, preserving first-appearance order of both groups and sources. */
+export function groupTagConversions(rows: readonly TagConversionRow[]): TagConversionGroup[] {
+  const groups: TagConversionGroup[] = [];
+  const byKey = new Map<string, TagConversionGroup>();
+  for (const row of rows) {
+    if (row.error || !row.source || !row.target) continue;
+    const targetKey = normalizeTagKey(row.target.namespace, row.target.text);
+    let group = byKey.get(targetKey);
+    if (!group) {
+      group = { target: row.target, targetKey, sources: [], lines: [] };
+      byKey.set(targetKey, group);
+      groups.push(group);
+    }
+    group.sources.push(row.source);
+    group.lines.push(row.line);
+  }
+  return groups;
 }
 
 /** Converts structured archive tags into editable drafts, preserving order. */

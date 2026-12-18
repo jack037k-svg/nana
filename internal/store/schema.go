@@ -61,6 +61,18 @@ CREATE TABLE IF NOT EXISTS archive_tags (
 CREATE INDEX IF NOT EXISTS idx_archive_tags_active_tag ON archive_tags(tag_id, archive_id) WHERE source != 'suppressed';
 CREATE INDEX IF NOT EXISTS idx_archive_tags_active_arc ON archive_tags(archive_id, tag_id) WHERE source != 'suppressed';
 
+-- Persistent tag merges: alias (namespace, name_lower) always resolves to the
+-- canonical tag. Invariant: a canonical tag is never itself an alias (merges
+-- repoint existing aliases), so resolution is a single hop.
+CREATE TABLE IF NOT EXISTS tag_aliases (
+    alias_namespace TEXT NOT NULL,
+    alias_name_lower TEXT NOT NULL,
+    canonical_tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (alias_namespace, alias_name_lower)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tag_aliases_canonical ON tag_aliases(canonical_tag_id);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS archives_fts USING fts5(
 	title,
 	summary,

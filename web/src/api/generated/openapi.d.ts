@@ -560,6 +560,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tags/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Permanently merge tags into a target tag
+         * @description Merge source tags into a target tag permanently: existing archives are re-linked to the target and a persistent alias mapping makes future tagger/rule/manual writes of the source names resolve to the target. The target is created when it does not exist yet (rename, including across namespaces). The date_added namespace is reserved. This operation is irreversible.
+         */
+        post: operations["mergeTags"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tags/previews": {
         parameters: {
             query?: never;
@@ -1104,6 +1124,24 @@ export interface components {
             raw: string;
             source?: string;
             text: string;
+        };
+        TagMergeInputBody: {
+            /** @description Source tags to merge away, as namespace:text strings */
+            sources: string[] | null;
+            /** @description Target tag as namespace:text string; created when it does not exist yet */
+            target: string;
+        };
+        TagMergeOutputBody: {
+            /**
+             * Format: int64
+             * @description Number of source tags merged into the target
+             */
+            mergedTags: number;
+            /**
+             * Format: int64
+             * @description Number of archives whose tag links changed
+             */
+            updatedArchives: number;
         };
         TagPreviewEntryDTO: {
             /** @description Newest archives carrying the tag */
@@ -2287,6 +2325,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TagStatDTO"][] | null;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    mergeTags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagMergeInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagMergeOutputBody"];
                 };
             };
             /** @description Error */

@@ -780,6 +780,42 @@ components:
         - namespace
         - text
       type: object
+    TagMergeInputBody:
+      additionalProperties: false
+      properties:
+        sources:
+          description: Source tags to merge away, as namespace:text strings
+          items:
+            type: string
+          maxItems: 100
+          minItems: 1
+          type:
+            - array
+            - "null"
+        target:
+          description: Target tag as namespace:text string; created when it does not exist yet
+          maxLength: 200
+          minLength: 1
+          type: string
+      required:
+        - sources
+        - target
+      type: object
+    TagMergeOutputBody:
+      additionalProperties: false
+      properties:
+        mergedTags:
+          description: Number of source tags merged into the target
+          format: int64
+          type: integer
+        updatedArchives:
+          description: Number of archives whose tag links changed
+          format: int64
+          type: integer
+      required:
+        - updatedArchives
+        - mergedTags
+      type: object
     TagPreviewEntryDTO:
       additionalProperties: false
       properties:
@@ -2100,6 +2136,32 @@ paths:
                 $ref: "#/components/schemas/Problem"
           description: Error
       summary: List tags with archive counts
+      tags:
+        - Tags
+  /tags/merge:
+    post:
+      description: "Merge source tags into a target tag permanently: existing archives are re-linked to the target and a persistent alias mapping makes future tagger/rule/manual writes of the source names resolve to the target. The target is created when it does not exist yet (rename, including across namespaces). The date_added namespace is reserved. This operation is irreversible."
+      operationId: mergeTags
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TagMergeInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TagMergeOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Permanently merge tags into a target tag
       tags:
         - Tags
   /tags/previews:
