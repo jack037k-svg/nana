@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
+import { Cloud, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
-import { ToggleRow } from '@/components/ToggleRow';
 import { ReaderSettingsPanel } from '@/features/reader/ReaderSettingsPanel';
 import { MAX_PREVIEW_PAGES } from '@/features/reader/ReaderSettingsPreviews';
 import { DeviceBackupSection } from '@/features/settings/DeviceBackupSection';
@@ -11,9 +11,12 @@ import { LibraryManagementSection } from '@/features/settings/LibraryManagementS
 import { TagConversionSection } from '@/features/settings/TagConversionSection';
 import { useSessionScrollRestore } from '@/hooks/useSessionScrollRestore';
 import { useI18n } from '@/i18n';
+import { createDefaultHomePreferences } from '@/lib/homeShelves';
 import { queryKeys } from '@/queries/keys';
-import { useDisplayPreviewArchives } from '@/queries/library';
+import { useDisplayPreviewArchives, useHomePreferences } from '@/queries/library';
+import { useUpdateHomePreferencesMutation } from '@/queries/mutations';
 import { useJobActions } from '@/stores/jobs';
+import { useOverlays } from '@/stores/overlays';
 import {
   DEFAULT_SIDEBAR_NAV_ITEMS,
   updateSettings,
@@ -27,6 +30,11 @@ export function SettingsPage() {
   const settings = useSettings();
   const { t } = useI18n();
   const { notify } = useJobActions();
+  const { openHomeEditor } = useOverlays();
+  const { data: homePrefsData } = useHomePreferences(true);
+  const updateHomePrefs = useUpdateHomePreferencesMutation();
+  const homePrefs = homePrefsData ?? createDefaultHomePreferences();
+  const visibleShelfCount = homePrefs.shelves.filter((s) => s.visible).length;
 
   const { data: previewSearch } = useDisplayPreviewArchives();
   const sampleArchiveId = useMemo(
@@ -110,43 +118,56 @@ export function SettingsPage() {
 
         {/* Home Shelves */}
         <section className="space-y-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
-          <h2 className="text-sm font-bold text-[var(--fg-muted)]">{t('settings.homeShelvesHeading')}</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-[var(--fg-muted)]">{t('settings.homeShelvesHeading')}</h2>
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-2)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--fg-muted)]">
+              <Cloud className="h-3 w-3" />
+              <span>{t('homeEditor.syncedBadge')}</span>
+            </span>
+          </div>
 
-          <ToggleRow
-            label={t('settings.showHomeShelves')}
-            desc={t('settings.showHomeShelvesDesc')}
-            checked={settings.showRandomCarousel}
-            onChange={(v) => updateSettings({ showRandomCarousel: v })}
-          />
+          <p className="text-xs text-[var(--fg-muted)]">{t('settings.homeShelvesSummaryDesc')}</p>
 
-          {settings.showRandomCarousel && (
-            <div className="space-y-3.5 border-t border-[var(--border)] pt-3.5">
-              <ToggleRow
-                label={t('settings.homeContinue')}
-                desc={t('settings.homeContinueDesc')}
-                checked={settings.showHomeContinue}
-                onChange={(v) => updateSettings({ showHomeContinue: v })}
-              />
-              <ToggleRow
-                label={t('settings.homeRandom')}
-                desc={t('settings.homeRandomDesc')}
-                checked={settings.showHomeRandom}
-                onChange={(v) => updateSettings({ showHomeRandom: v })}
-              />
-              <ToggleRow
-                label={t('settings.homeNew')}
-                desc={t('settings.homeNewDesc')}
-                checked={settings.showHomeNew}
-                onChange={(v) => updateSettings({ showHomeNew: v })}
-              />
-              <ToggleRow
-                label={t('settings.homeArtists')}
-                desc={t('settings.homeArtistsDesc')}
-                checked={settings.showHomeArtists}
-                onChange={(v) => updateSettings({ showHomeArtists: v })}
-              />
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3">
+              <div className="text-[11px] text-[var(--fg-muted)]">{t('settings.homeActiveShelves')}</div>
+              <div className="mt-0.5 text-base font-bold tabular-nums">
+                {visibleShelfCount}{' '}
+                <span className="text-xs font-normal text-[var(--fg-muted)]">/ {homePrefs.shelves.length}</span>
+              </div>
             </div>
-          )}
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3">
+              <div className="text-[11px] text-[var(--fg-muted)]">{t('settings.homeAllBooksStatus')}</div>
+              <div className="mt-0.5 text-base font-bold">
+                {homePrefs.showAllBooks ? t('nav.show') : t('nav.hide')}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => openHomeEditor()}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white transition hover:opacity-90"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>{t('homeEditor.editHome')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const def = createDefaultHomePreferences();
+                updateHomePrefs.mutate({
+                  body: { showAllBooks: def.showAllBooks, shelves: def.shelves },
+                  toastMessage: t('homeEditor.resetToast'),
+                });
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold transition hover:bg-[var(--surface-3)]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>{t('common.reset')}</span>
+            </button>
+          </div>
         </section>
 
         {/* Reader settings */}

@@ -10,9 +10,10 @@ import { TagChipEditor } from './TagChipEditor';
 interface ArchiveMetadataEditorProps {
   archive: Archive;
   onSaved: () => void;
+  onCancel?: () => void;
 }
 
-export function ArchiveMetadataEditor({ archive, onSaved }: ArchiveMetadataEditorProps) {
+export function ArchiveMetadataEditor({ archive, onSaved, onCancel }: ArchiveMetadataEditorProps) {
   const { t, formatCount } = useI18n();
   const updateArchive = useUpdateArchiveMutation();
 
@@ -97,7 +98,17 @@ export function ArchiveMetadataEditor({ archive, onSaved }: ArchiveMetadataEdito
           className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-base focus:border-[var(--accent)] focus:outline-none sm:text-sm"
         />
       </div>
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
+        {onCancel && (
+          <button
+            type="button"
+            disabled={updateArchive.isPending}
+            onClick={onCancel}
+            className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold text-[var(--fg)] transition hover:bg-[var(--surface-3)] disabled:opacity-50"
+          >
+            {t('common.cancel')}
+          </button>
+        )}
         <button
           type="button"
           disabled={updateArchive.isPending}

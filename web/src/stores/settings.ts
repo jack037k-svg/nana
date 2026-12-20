@@ -5,7 +5,7 @@ export type { LanguageSetting, Locale };
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type ViewMode = 'grid' | 'list';
 export type ShelfThumbSize = 'sm' | 'md' | 'lg';
-export type SidebarNavId = 'favorites' | 'artists' | 'history' | 'tags';
+export type SidebarNavId = 'books' | 'favorites' | 'artists' | 'history' | 'tags';
 export interface SidebarNavItemConfig {
   id: SidebarNavId;
   visible: boolean;
@@ -26,6 +26,7 @@ export type VerticalTapDirection = 'horizontal' | 'vertical';
 export type FitMode = 'contain' | 'width' | 'height';
 
 export const DEFAULT_SIDEBAR_NAV_ITEMS: readonly SidebarNavItemConfig[] = [
+  { id: 'books', visible: true },
   { id: 'favorites', visible: true },
   { id: 'artists', visible: true },
   { id: 'history', visible: true },
@@ -170,11 +171,6 @@ export interface NanaSettings {
   favoritesSortOrder: SortOrder;
   gridColumnsMobile: 2 | 3;
   gridColumnsDesktop: 4 | 5 | 6 | 7;
-  showRandomCarousel: boolean;
-  showHomeContinue: boolean;
-  showHomeRandom: boolean;
-  showHomeNew: boolean;
-  showHomeArtists: boolean;
   // Reader settings
   readingMode: ReadingMode;
   fitMode: FitMode;
@@ -208,11 +204,6 @@ export const DEFAULT_SETTINGS: NanaSettings = {
   favoritesSortOrder: 'desc',
   gridColumnsMobile: 3,
   gridColumnsDesktop: 5,
-  showRandomCarousel: true,
-  showHomeContinue: true,
-  showHomeRandom: true,
-  showHomeNew: true,
-  showHomeArtists: true,
   readingMode: 'single-ltr',
   fitMode: 'contain',
   spreadCoverOffset: true,
@@ -247,11 +238,6 @@ function normalizeSettings(raw: unknown): NanaSettings {
     favoritesSortOrder: pickFromSet(parsed.favoritesSortOrder, VALID_SORT_ORDERS, DEFAULT_SETTINGS.favoritesSortOrder),
     gridColumnsMobile: pickFromSet(parsed.gridColumnsMobile, VALID_MOBILE_COLS, DEFAULT_SETTINGS.gridColumnsMobile),
     gridColumnsDesktop: pickFromSet(parsed.gridColumnsDesktop, VALID_DESKTOP_COLS, DEFAULT_SETTINGS.gridColumnsDesktop),
-    showRandomCarousel: pickBool(parsed.showRandomCarousel, DEFAULT_SETTINGS.showRandomCarousel),
-    showHomeContinue: pickBool(parsed.showHomeContinue, DEFAULT_SETTINGS.showHomeContinue),
-    showHomeRandom: pickBool(parsed.showHomeRandom, DEFAULT_SETTINGS.showHomeRandom),
-    showHomeNew: pickBool(parsed.showHomeNew, DEFAULT_SETTINGS.showHomeNew),
-    showHomeArtists: pickBool(parsed.showHomeArtists, DEFAULT_SETTINGS.showHomeArtists),
     readingMode: pickFromSet(parsed.readingMode, VALID_READING_MODES, DEFAULT_SETTINGS.readingMode),
     fitMode: normalizeFitMode(parsed.fitMode),
     spreadCoverOffset: pickBool(parsed.spreadCoverOffset, DEFAULT_SETTINGS.spreadCoverOffset),
@@ -325,6 +311,55 @@ export function importSettingsJSON(jsonText: string): boolean {
   } catch {
     return false;
   }
+}
+
+export interface LegacyHomeShelfFlags {
+  showRandomCarousel?: boolean;
+  showHomeContinue?: boolean;
+  showHomeRandom?: boolean;
+  showHomeNew?: boolean;
+  showHomeArtists?: boolean;
+}
+
+const LEGACY_HOME_FLAG_KEYS = [
+  'showRandomCarousel',
+  'showHomeContinue',
+  'showHomeRandom',
+  'showHomeNew',
+  'showHomeArtists',
+] as const;
+
+/**
+ * Reads legacy device-local home shelf visibility flags left behind by pre-Phase-2
+ * builds in `localStorage` so they can be migrated once into server-synced preferences.
+ */
+export function readLegacyHomeShelfFlags(): LegacyHomeShelfFlags | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    const flags: LegacyHomeShelfFlags = {};
+    let found = false;
+    for (const key of LEGACY_HOME_FLAG_KEYS) {
+      if (typeof record[key] === 'boolean') {
+        flags[key] = record[key] as boolean;
+        found = true;
+      }
+    }
+    return found ? flags : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Rewrites normalized settings to `localStorage` to strip migrated legacy home flags.
+ */
+export function clearLegacyHomeShelfFlags() {
+  settingsStore.set(normalizeSettings(settingsStore.get()));
 }
 
 export function useSettings(): NanaSettings {

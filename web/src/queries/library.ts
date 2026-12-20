@@ -59,6 +59,15 @@ export function useContinueReading(enabled = true) {
   });
 }
 
+export function useHomePreferences(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.homePreferences,
+    queryFn: api.getHomePreferences,
+    staleTime: 5 * 60_000,
+    enabled,
+  });
+}
+
 export function useDisplayPreviewArchives(enabled = true) {
   return useQuery({
     queryKey: queryKeys.displayPreviewArchives,

@@ -1,12 +1,19 @@
 import { useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { api } from '@/api/client';
-import type { Archive, CacheClearTarget, JobTask, RandomResponse, SearchResponse, TagPreviewsResponse } from '@/api/types';
+import type {
+  Archive,
+  CacheClearTarget,
+  HomePreferences,
+  HomePreferencesUpdateBody,
+  JobTask,
+  RandomResponse,
+  SearchResponse,
+  TagPreviewsResponse,
+} from '@/api/types';
 import { useI18n, type MessageKey } from '@/i18n';
 import { formatBytes } from '@/lib/format';
-import {
-  invalidateArchiveMutations,
-  queryKeys,
-} from '@/queries/keys';
+import { invalidateArchiveMutations, queryKeys } from '@/queries/keys';
+import { setCoverPageOverride } from '@/stores/coverOverride';
 import { useJobActions } from '@/stores/jobs';
 
 function patchArchiveFavoriteInList(list: Archive[] | undefined, archiveId: string, isFavorite: boolean, favoritedAt: number) {
@@ -49,7 +56,10 @@ export function useToggleFavoriteMutation() {
       queryClient.setQueriesData<SearchResponse>({ queryKey: queryKeys.continueReading }, (old) =>
         old ? { ...old, items: patchArchiveFavoriteInList(old.items, archiveId, isFavorite, favoritedAt) ?? old.items } : old
       );
-      queryClient.setQueriesData<SearchResponse>({ queryKey: queryKeys.homeNewArrivals }, (old) =>
+      queryClient.setQueriesData<SearchResponse | RandomResponse>({ queryKey: queryKeys.homeShelfQueryRoot }, (old) =>
+        old ? { ...old, items: patchArchiveFavoriteInList(old.items, archiveId, isFavorite, favoritedAt) ?? old.items } : old
+      );
+      queryClient.setQueriesData<SearchResponse | RandomResponse>({ queryKey: queryKeys.homeShelfPreviewRoot }, (old) =>
         old ? { ...old, items: patchArchiveFavoriteInList(old.items, archiveId, isFavorite, favoritedAt) ?? old.items } : old
       );
       queryClient.setQueriesData<RandomResponse>({ queryKey: queryKeys.randomArchivesRoot }, (old) =>
@@ -69,6 +79,7 @@ export function useToggleFavoriteMutation() {
 
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.librarySearchRoot }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.homeShelfQueryRoot }),
         queryClient.invalidateQueries({ queryKey: queryKeys.archiveDetail(archiveId) }),
       ]);
       notify(t(isFavorite ? 'bookmark.added' : 'bookmark.removed'), isFavorite ? 'success' : 'info');
@@ -130,6 +141,7 @@ export function useUpdateThumbnailPageMutation() {
     mutationFn: ({ archiveId, page }: { archiveId: string; page: number }) =>
       api.updateThumbnailPage(archiveId, page),
     onSuccess: async (_data, { archiveId, page }) => {
+      setCoverPageOverride(archiveId, page);
       await invalidateArchiveMutations(queryClient, archiveId);
       notify(t('thumbPicker.updated', { page }), 'success');
     },
@@ -233,6 +245,40 @@ export function usePurgeMissingAllMutation() {
       notify(t('settings.missingPurged', { count: formatCount('item', res.purged ?? fallbackCount) }), 'success');
     },
     onError: (err) => {
+      notify(translateError(err, 'common.failed'), 'error');
+    },
+  });
+}
+
+export function useUpdateHomePreferencesMutation() {
+  const queryClient = useQueryClient();
+  const { notify } = useJobActions();
+  const { translateError } = useI18n();
+
+  return useMutation({
+    mutationFn: (vars: { body: HomePreferencesUpdateBody; toastMessage?: string; silent?: boolean }) =>
+      api.updateHomePreferences(vars.body),
+    onMutate: async ({ body }) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.homePreferences });
+      const previous = queryClient.getQueryData<HomePreferences>(queryKeys.homePreferences);
+      queryClient.setQueryData<HomePreferences>(queryKeys.homePreferences, {
+        version: 1,
+        customized: true,
+        showAllBooks: body.showAllBooks,
+        shelves: body.shelves,
+      });
+      return { previous };
+    },
+    onSuccess: (data, vars) => {
+      queryClient.setQueryData<HomePreferences>(queryKeys.homePreferences, data);
+      if (!vars.silent && vars.toastMessage) {
+        notify(vars.toastMessage, 'success');
+      }
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.previous) {
+        queryClient.setQueryData(queryKeys.homePreferences, ctx.previous);
+      }
       notify(translateError(err, 'common.failed'), 'error');
     },
   });

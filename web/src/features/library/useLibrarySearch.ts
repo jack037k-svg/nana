@@ -21,7 +21,15 @@ export interface LibraryFilterState {
   includehiddentags: boolean;
 }
 
-export function useLibrarySearch(mode: 'all' | 'history' | 'favorites') {
+export interface UseLibrarySearchOptions {
+  /** Skip querying the list while on the default home view (no category/search/filter). */
+  disableDefaultHomeList?: boolean;
+}
+
+export function useLibrarySearch(
+  mode: 'all' | 'books' | 'history' | 'favorites',
+  options?: UseLibrarySearchOptions
+) {
   const [searchParams, setSearchParams] = useSearchParams();
   const settings = useSettings();
 
@@ -76,9 +84,24 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites') {
   const deferredFilter = useDeferredValue(filterState.filter);
   const normalizedFilter = useMemo(() => normalizeSearchFilter(deferredFilter), [deferredFilter]);
 
-  const effectiveCategory = mode === 'all' ? categoryParam : undefined;
+  const effectiveCategory = mode === 'all' || mode === 'books' ? categoryParam : undefined;
   const effectiveFavoriteOnly = mode === 'favorites' || filterState.favoriteonly;
   const isRandomSort = filterState.sortby === 'random';
+
+  const hasActiveSearchOrFilter =
+    Boolean(filterState.filter.trim()) ||
+    filterState.newonly ||
+    filterState.favoriteonly ||
+    filterState.untaggedonly ||
+    filterState.hidecompleted ||
+    filterState.includehiddentags;
+
+  const shouldEnableQuery = !(
+    options?.disableDefaultHomeList &&
+    mode === 'all' &&
+    !effectiveCategory &&
+    !hasActiveSearchOrFilter
+  );
 
   const query = useInfiniteQuery({
     queryKey: queryKeys.librarySearch({
@@ -148,7 +171,7 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites') {
       if (loadedRaw >= lastPage.total) return undefined;
       return loadedRaw;
     },
-    enabled: true,
+    enabled: shouldEnableQuery,
     staleTime: isRandomSort ? 5 * 60_000 : 30_000,
   });
 
@@ -167,14 +190,6 @@ export function useLibrarySearch(mode: 'all' | 'history' | 'favorites') {
       ),
     [query.data, mode]
   );
-
-  const hasActiveSearchOrFilter =
-    Boolean(filterState.filter.trim()) ||
-    filterState.newonly ||
-    filterState.favoriteonly ||
-    filterState.untaggedonly ||
-    filterState.hidecompleted ||
-    filterState.includehiddentags;
 
   const knownFilteredTotal =
     !isRandomSort && mode !== 'history' && firstPage ? firstPage.total : undefined;

@@ -15,6 +15,9 @@ const ArchiveDetailSheet = lazy(() =>
 const UploadModal = lazy(() =>
   import('@/features/operations/UploadModal').then((m) => ({ default: m.UploadModal }))
 );
+const HomeEditorModal = lazy(() =>
+  import('@/features/library/HomeEditorModal').then((m) => ({ default: m.HomeEditorModal }))
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -26,13 +29,14 @@ const queryClient = new QueryClient({
 });
 
 function AppShellRoot() {
-  const { detailArchive, closeDetails, uploadOpen, closeUpload } = useOverlays();
+  const { detailArchive, closeDetails, uploadOpen, closeUpload, homeEditorState, closeHomeEditor } = useOverlays();
 
   return (
     <>
       <Suspense fallback={null}>
         <Routes>
           <Route path="/" element={<LibraryView mode="all" />} />
+          <Route path="/books" element={<LibraryView mode="books" />} />
           <Route path="/favorites" element={<LibraryView mode="favorites" />} />
           <Route path="/history" element={<LibraryView mode="history" />} />
           <Route path="/artists" element={<TagsPage mode="artists" />} />
@@ -51,6 +55,15 @@ function AppShellRoot() {
       {uploadOpen && (
         <Suspense fallback={null}>
           <UploadModal open={uploadOpen} onClose={closeUpload} />
+        </Suspense>
+      )}
+      {homeEditorState.open && (
+        <Suspense fallback={null}>
+          <HomeEditorModal
+            open={homeEditorState.open}
+            initialDraft={homeEditorState.initialDraft}
+            onClose={closeHomeEditor}
+          />
         </Suspense>
       )}
       <ToastHost />

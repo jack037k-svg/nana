@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, BookOpen, ChevronDown, LayoutGrid, List, RefreshCw } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, BookmarkPlus, ChevronDown, LayoutGrid, List, RefreshCw } from 'lucide-react';
 import { useI18n, type MessageKey } from '@/i18n';
 import { updateSettings, useSettings, type LibrarySortBy } from '@/stores/settings';
 import type { LibraryFilterState } from './useLibrarySearch';
@@ -20,6 +20,7 @@ interface LibrarySortHeaderProps {
   showFavoritedSort?: boolean;
   onChangeFilter: (patch: Partial<LibraryFilterState>) => void;
   onRerollRandom: () => void;
+  onPinToHome?: () => void;
 }
 
 export function LibrarySortHeader({
@@ -31,6 +32,7 @@ export function LibrarySortHeader({
   showFavoritedSort = false,
   onChangeFilter,
   onRerollRandom,
+  onPinToHome,
 }: LibrarySortHeaderProps) {
   const settings = useSettings();
   const { t } = useI18n();
@@ -51,6 +53,19 @@ export function LibrarySortHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
+        {onPinToHome && (
+          <button
+            type="button"
+            onClick={onPinToHome}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent)]/45 bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--accent)] transition hover:bg-[var(--accent)]/20 sm:px-3 sm:py-1.5"
+            title={t('homeEditor.pinAsShelf')}
+            aria-label={t('homeEditor.pinAsShelf')}
+          >
+            <BookmarkPlus className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">{t('homeEditor.pinAsShelf')}</span>
+          </button>
+        )}
+
         <div
           className="inline-flex shrink-0 items-center overflow-hidden rounded-full border border-[var(--border)] bg-[var(--surface-2)]"
           role="group"

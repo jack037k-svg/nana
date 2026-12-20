@@ -44,6 +44,8 @@ export interface TagChipProps {
   source?: string;
   /** Translated origin label used as the icon's tooltip / accessible name. */
   sourceLabel?: string;
+  /** Visually omit the `general:` namespace prefix while keeping it in the title tooltip. */
+  omitGeneralNamespace?: boolean;
   highlight?: string;
   selected?: boolean;
   active?: boolean;
@@ -66,6 +68,7 @@ export function TagChip({
   count,
   source,
   sourceLabel,
+  omitGeneralNamespace = false,
   highlight,
   selected = false,
   active = false,
@@ -80,6 +83,8 @@ export function TagChip({
   const nsClass = getNamespaceColorClass(cleanNs);
 
   const SourceIcon = source ? SOURCE_ICONS[source] : undefined;
+  const isTagger = (source ?? '').trim().toLowerCase() === 'tagger';
+  const showNsPrefix = Boolean(cleanNs) && !(omitGeneralNamespace && cleanNs.toLowerCase() === 'general');
 
   return (
     <button
@@ -88,14 +93,14 @@ export function TagChip({
       onMouseDown={onMouseDown}
       onClick={onClick}
       title={title ?? (cleanNs ? `${cleanNs}:${displayText}` : displayText)}
-      className={`tag-chip ${nsClass} ${selected ? 'is-selected' : ''} ${active ? 'is-active' : ''} ${disabled ? 'opacity-60' : 'cursor-pointer'} inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-left text-xs focus:outline-none ${className}`}
+      className={`tag-chip ${nsClass} ${isTagger ? 'tag-chip-tagger' : ''} ${selected ? 'is-selected' : ''} ${active ? 'is-active' : ''} ${disabled ? 'opacity-60' : 'cursor-pointer'} inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-left text-xs focus:outline-none ${className}`}
     >
       {SourceIcon && sourceLabel ? (
         <span
           title={sourceLabel}
           aria-label={sourceLabel}
           role="img"
-          className="flex-none text-[var(--tag-accent)]"
+          className={`flex-none text-[var(--tag-accent)] ${isTagger ? 'opacity-75' : ''}`}
         >
           <SourceIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={2.25} />
         </span>
@@ -104,7 +109,7 @@ export function TagChip({
       )}
       <span className="inline-flex min-w-0 items-center gap-0.5 leading-snug">
         {selected && <Check className="tag-chip-ns mr-0.5 h-3 w-3 shrink-0 stroke-[2.75]" />}
-        {cleanNs && (
+        {showNsPrefix && (
           <span className="tag-chip-ns shrink-0 font-semibold">
             {renderHighlighted(cleanNs, highlight)}:
           </span>

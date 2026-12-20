@@ -2,6 +2,7 @@ import React, { memo, useRef } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { Archive } from '@/api/types';
 import { useI18n } from '@/i18n';
+import { useHorizontalDragScroll } from '@/hooks/useHorizontalDragScroll';
 import { useSettings, type ShelfThumbSize } from '@/stores/settings';
 import { ArchiveCoverTile } from './ArchiveCoverTile';
 
@@ -64,6 +65,7 @@ export const HorizontalArchiveShelf = memo(function HorizontalArchiveShelf({
   deferRender = false,
 }: HorizontalArchiveShelfProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const { handlers: dragHandlers } = useHorizontalDragScroll(scrollerRef);
   const { shelfThumbSize } = useSettings();
   const { t } = useI18n();
   const resolvedViewAllLabel = viewAllLabel ?? t('common.viewAllArrow');
@@ -151,7 +153,8 @@ export const HorizontalArchiveShelf = memo(function HorizontalArchiveShelf({
 
       <div
         ref={scrollerRef}
-        className={`no-scrollbar flex snap-x snap-mandatory overflow-x-auto py-1 ${
+        {...dragHandlers}
+        className={`no-scrollbar flex snap-x snap-mandatory cursor-grab select-none overflow-x-auto py-1 active:cursor-grabbing sm:snap-proximity ${
           preview
             ? 'mx-0 gap-2 px-0.5 sm:gap-3'
             : '-mx-4 gap-2 px-4 sm:mx-0 sm:gap-3 sm:px-0.5 sm:py-1.5'

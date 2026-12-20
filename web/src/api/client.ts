@@ -6,6 +6,8 @@ import type {
   CacheClearResult,
   CacheClearTarget,
   FilesResponse,
+  HomePreferences,
+  HomePreferencesUpdateBody,
   JobStatus,
   JobsListResponse,
   MetadataExtractPreview,
@@ -279,6 +281,11 @@ export const api = {
 
   purgeMissingArchives: (opts: { all?: boolean; ids?: string[] }) =>
     call<{ purged: number }>(http.POST('/missing-archives/purge', { body: opts })),
+
+  getHomePreferences: () => call<HomePreferences>(http.GET('/preferences/home')),
+
+  updateHomePreferences: (body: HomePreferencesUpdateBody) =>
+    call<HomePreferences>(http.PUT('/preferences/home', { body })),
 
   backupDownloadUrl: () => `${V1}/system/backup`,
 };

@@ -43,3 +43,15 @@ export function getReadStatus(
   if (archive.isNew) return 'new';
   return 'unread';
 }
+
+/** Splits a content-root-relative archive path into directory path and basename. */
+export function splitArchivePath(filename: string): { dirPath: string; basename: string } {
+  const normalized = filename.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!normalized) return { dirPath: '', basename: '' };
+  const slashIdx = normalized.lastIndexOf('/');
+  if (slashIdx === -1) return { dirPath: '', basename: normalized };
+  return {
+    dirPath: normalized.slice(0, slashIdx),
+    basename: normalized.slice(slashIdx + 1),
+  };
+}

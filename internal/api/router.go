@@ -65,6 +65,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	s.registerArchives(api)
 	s.registerSearch(api)
 	s.registerTags(api)
+	s.registerPreferences(api)
 	s.registerSystem(api)
 
 	applySpecFixups(api)

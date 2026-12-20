@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import { api } from '@/api/client';
+import { useCoverPageOverride } from '@/stores/coverOverride';
 
 interface ArchiveThumbnailProps {
   id: string;
@@ -17,7 +18,9 @@ export const ArchiveThumbnail = memo(function ArchiveThumbnail({
   priority = false,
   className = '',
 }: ArchiveThumbnailProps) {
-  const src = api.thumbnailUrl(id, { page });
+  const overridePage = useCoverPageOverride(id);
+  const effectivePage = page ?? overridePage;
+  const src = api.thumbnailUrl(id, { page: effectivePage });
   const imgRef = useRef<HTMLImageElement>(null);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -50,6 +53,7 @@ export const ArchiveThumbnail = memo(function ArchiveThumbnail({
         loading={priority ? 'eager' : 'lazy'}
         fetchPriority={priority ? 'high' : undefined}
         decoding="async"
+        draggable={false}
         onLoad={() => setLoaded(true)}
         onError={() => setFailed(true)}
         className={

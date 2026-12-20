@@ -5,7 +5,7 @@ import type { PageItem } from '@/api/types';
 
 const THUMB_DEBOUNCE_MS = 80;
 
-interface ReaderScrubBarProps {
+export interface PageScrubBarProps {
   archiveId: string;
   pages: readonly PageItem[];
   value: number;
@@ -21,7 +21,7 @@ interface ReaderScrubBarProps {
   ariaLabel: string;
 }
 
-export function ReaderScrubBar({
+export function PageScrubBar({
   archiveId,
   pages,
   value,
@@ -35,7 +35,7 @@ export function ReaderScrubBar({
   onChange,
   onKeyUp,
   ariaLabel,
-}: ReaderScrubBarProps) {
+}: PageScrubBarProps) {
   const [internalDragging, setInternalDragging] = useState(false);
   const dragging = isScrubbing ?? internalDragging;
 

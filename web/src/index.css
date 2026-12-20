@@ -264,6 +264,16 @@ html {
   background-color: rgba(var(--tag-rgb), 0.25);
   border-color: rgba(var(--tag-rgb), 0.8);
 }
+.tag-chip.tag-chip-tagger {
+  background-color: rgba(var(--tag-rgb), 0.06);
+  border-style: dashed;
+  border-color: rgba(var(--tag-rgb), 0.34);
+}
+.tag-chip.tag-chip-tagger:hover,
+.tag-chip.tag-chip-tagger.is-active {
+  background-color: rgba(var(--tag-rgb), 0.14);
+  border-color: rgba(var(--tag-rgb), 0.62);
+}
 .tag-chip-dot {
   background-color: var(--tag-accent);
 }

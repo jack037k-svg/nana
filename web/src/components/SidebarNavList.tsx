@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
 import {
+  BookOpen,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -29,6 +30,7 @@ const CUSTOMIZABLE_NAV_META: Record<
   SidebarNavId,
   { to: string; labelKey: MessageKey; icon: typeof Star }
 > = {
+  books: { to: '/books', labelKey: 'nav.allBooks', icon: BookOpen },
   favorites: { to: '/favorites', labelKey: 'nav.favorites', icon: Star },
   artists: { to: '/artists', labelKey: 'nav.artists', icon: UserRound },
   history: { to: '/history', labelKey: 'nav.history', icon: Clock },

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { LoaderCircle, Sparkles } from 'lucide-react';
+import { LoaderCircle, Sparkles, X } from 'lucide-react';
 import { api } from '@/api/client';
 import type { Archive, MetadataExtractPreview } from '@/api/types';
 import { useI18n } from '@/i18n';
@@ -9,9 +9,10 @@ import { useJobActions } from '@/stores/jobs';
 
 interface ArchiveRulesPanelProps {
   archive: Archive;
+  onClose?: () => void;
 }
 
-export function ArchiveRulesPanel({ archive }: ArchiveRulesPanelProps) {
+export function ArchiveRulesPanel({ archive, onClose }: ArchiveRulesPanelProps) {
   const { notify } = useJobActions();
   const { t, translateError } = useI18n();
   const updateArchive = useUpdateArchiveMutation();
@@ -61,10 +62,22 @@ export function ArchiveRulesPanel({ archive }: ArchiveRulesPanelProps) {
   };
 
   return (
-    <div className="space-y-3 rounded-2xl bg-[var(--surface)] p-4">
-      <h3 className="flex items-center gap-1.5 text-xs font-bold text-[var(--fg-muted)]">
-        <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" /> {t('pluginPanel.heading')}
-      </h3>
+    <div className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="flex items-center gap-1.5 text-xs font-bold text-[var(--fg-muted)]">
+          <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" /> {t('pluginPanel.heading')}
+        </h3>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t('common.close')}
+            className="rounded-full p-1 text-[var(--fg-muted)] transition hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
       <p className="break-all font-mono text-[11px] text-[var(--fg-muted)]">{archive.filename}</p>
       <div className="flex gap-2">
         <button

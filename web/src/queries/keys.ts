@@ -7,7 +7,11 @@ export const queryKeys = {
   tagStatsRoot: ['tag-stats'] as const,
   tagStats: (includeHiddenTags = false) => ['tag-stats', includeHiddenTags] as const,
   continueReading: ['continue-reading'] as const,
-  homeNewArrivals: ['home-new-arrivals'] as const,
+  homePreferences: ['home-preferences'] as const,
+  homeShelfQueryRoot: ['home-shelf-query'] as const,
+  homeShelfQuery: (shelfKey: string, seed: number) => ['home-shelf-query', shelfKey, seed] as const,
+  homeShelfPreviewRoot: ['home-shelf-preview'] as const,
+  homeShelfPreview: (paramsKey: string, seed: number) => ['home-shelf-preview', paramsKey, seed] as const,
   randomArchivesRoot: ['random-archives'] as const,
   randomArchives: (seed: number) => ['random-archives', seed] as const,
   homeArtistPreviewsRoot: ['home-artist-previews'] as const,
@@ -56,7 +60,7 @@ export async function invalidateArchiveMutations(queryClient: QueryClient, archi
     queryClient.invalidateQueries({ queryKey: queryKeys.tagStatsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.tagPreviewsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.continueReading }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.homeNewArrivals }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.homeShelfQueryRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.homeArtistPreviewsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.randomArchivesRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.serverInfo }),
@@ -67,6 +71,7 @@ export async function invalidateArchiveMutations(queryClient: QueryClient, archi
 export async function invalidateReadingProgress(queryClient: QueryClient, archiveId: string) {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.continueReading }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.homeShelfQueryRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.archiveDetail(archiveId) }),
     queryClient.invalidateQueries({ queryKey: queryKeys.librarySearchRoot }),
   ]);

@@ -253,6 +253,99 @@ components:
       required:
         - status
       type: object
+    HomePreferencesDTO:
+      additionalProperties: false
+      properties:
+        customized:
+          description: True once preferences have been explicitly saved
+          type: boolean
+        shelves:
+          description: Ordered list of home shelves
+          items:
+            $ref: "#/components/schemas/HomeShelfDTO"
+          type:
+            - array
+            - "null"
+        showAllBooks:
+          description: Whether the full archive grid is rendered below shelves on the home screen
+          type: boolean
+        version:
+          description: Schema version
+          format: int64
+          type: integer
+      required:
+        - version
+        - customized
+        - showAllBooks
+        - shelves
+      type: object
+    HomeShelfDTO:
+      additionalProperties: false
+      properties:
+        category:
+          description: Category tag filter (query shelves only)
+          maxLength: 200
+          type: string
+        favoriteOnly:
+          description: Restrict to favorited archives (query shelves only)
+          type: boolean
+        filter:
+          description: Search/tag query expression (query shelves only)
+          maxLength: 2000
+          type: string
+        hideCompleted:
+          description: Exclude completed archives (query shelves only)
+          type: boolean
+        id:
+          description: Unique shelf identifier
+          maxLength: 64
+          minLength: 1
+          type: string
+        limit:
+          description: Maximum items displayed in the shelf (1-24)
+          format: int64
+          maximum: 24
+          minimum: 0
+          type: integer
+        newOnly:
+          description: Restrict to archives marked new (query shelves only)
+          type: boolean
+        order:
+          description: "Sort direction (query shelves only): asc or desc"
+          maxLength: 8
+          type: string
+        rowCount:
+          description: Number of random artist rows (random_artists shelves only, 1-5)
+          format: int64
+          maximum: 5
+          minimum: 0
+          type: integer
+        sort:
+          description: "Sort field (query shelves only): random, dateAdded, lastRead, favoritedAt, title, pageCount, artist"
+          maxLength: 32
+          type: string
+        title:
+          description: Optional custom shelf title; auto-generated when empty
+          maxLength: 120
+          type: string
+        type:
+          description: Shelf type
+          enum:
+            - continue
+            - random_artists
+            - query
+          type: string
+        untaggedOnly:
+          description: Restrict to archives without visible tags (query shelves only)
+          type: boolean
+        visible:
+          description: Whether the shelf is shown on the home screen
+          type: boolean
+      required:
+        - id
+        - type
+        - visible
+      type: object
     JobDTO:
       additionalProperties: false
       properties:
@@ -998,6 +1091,24 @@ components:
       required:
         - name
         - page
+      type: object
+    UpdateHomePreferencesInputBody:
+      additionalProperties: false
+      properties:
+        shelves:
+          description: Ordered list of home shelves (maximum 30)
+          items:
+            $ref: "#/components/schemas/HomeShelfDTO"
+          maxItems: 30
+          type:
+            - array
+            - "null"
+        showAllBooks:
+          description: Whether the full archive grid is rendered below shelves on the home screen
+          type: boolean
+      required:
+        - showAllBooks
+        - shelves
       type: object
     UpdateThumbnailInputBody:
       additionalProperties: false
@@ -2012,6 +2123,51 @@ paths:
       summary: Purge one missing archive
       tags:
         - Library
+  /preferences/home:
+    get:
+      description: Return the server-synced home shelf layout and All Books visibility setting. Returns default configuration with customized=false until saved.
+      operationId: getHomePreferences
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HomePreferencesDTO"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Get synchronized home screen layout preferences
+      tags:
+        - System
+    put:
+      description: Validate and persist the server-synced home shelf layout and All Books visibility setting in app_settings.
+      operationId: updateHomePreferences
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateHomePreferencesInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HomePreferencesDTO"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      summary: Save synchronized home screen layout preferences
+      tags:
+        - System
   /server-info:
     get:
       description: Server information and library counters, including the default archive page size.

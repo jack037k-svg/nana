@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   filterTagStatCandidates,
+  findCreatorTag,
   findDuplicateDateDays,
   formatDateTagValue,
   formatTagDisplayText,
@@ -11,7 +12,9 @@ import {
   parseSingleTagInput,
   parseTagConversionLines,
   parseTagsString,
+  partitionTagsForDetail,
   serializeTags,
+  sortTagsBySource,
   toTagDrafts,
 } from './tags';
 
@@ -200,5 +203,62 @@ describe('filterTagStatCandidates', () => {
 
   it('returns nothing for an empty token', () => {
     expect(filterTagStatCandidates(stats, '  ')).toEqual([]);
+  });
+});
+
+describe('detail tag ordering and creator extraction', () => {
+  it('stably sorts tags as auto -> manual -> unknown -> tagger', () => {
+    const input = [
+      { raw: 'general:sketch', namespace: 'general', text: 'sketch', source: 'tagger' },
+      { raw: 'note:favorite', namespace: 'note', text: 'favorite', source: 'manual' },
+      { raw: 'misc:legacy', namespace: 'misc', text: 'legacy' },
+      { raw: 'artist:example', namespace: 'artist', text: 'example', source: 'auto' },
+      { raw: 'general:monochrome', namespace: 'general', text: 'monochrome', source: 'tagger' },
+      { raw: 'group:sample-circle', namespace: 'group', text: 'sample-circle', source: 'auto' },
+      { raw: 'series:demo', namespace: 'series', text: 'demo', source: 'manual' },
+    ];
+
+    expect(sortTagsBySource(input).map((t) => t.raw)).toEqual([
+      'artist:example',
+      'group:sample-circle',
+      'note:favorite',
+      'series:demo',
+      'misc:legacy',
+      'general:sketch',
+      'general:monochrome',
+    ]);
+
+    const partitioned = partitionTagsForDetail(input);
+    expect(partitioned.primary.map((t) => t.raw)).toEqual([
+      'artist:example',
+      'group:sample-circle',
+      'note:favorite',
+      'series:demo',
+      'misc:legacy',
+    ]);
+    expect(partitioned.tagger.map((t) => t.raw)).toEqual([
+      'general:sketch',
+      'general:monochrome',
+    ]);
+  });
+
+  it('prefers artist over group for creator eyebrow and ignores blanks', () => {
+    expect(
+      findCreatorTag([
+        { namespace: 'group', text: 'Sample Circle' },
+        { namespace: 'Artist', text: 'Example Author' },
+      ])
+    ).toEqual({ namespace: 'artist', text: 'Example Author' });
+
+    expect(
+      findCreatorTag([
+        { namespace: 'artist', text: '   ' },
+        { namespace: 'GROUP', text: 'Sample Circle' },
+      ])
+    ).toEqual({ namespace: 'group', text: 'Sample Circle' });
+
+    expect(
+      findCreatorTag([{ namespace: 'general', text: 'sketch' }])
+    ).toBeNull();
   });
 });

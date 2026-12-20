@@ -68,6 +68,62 @@ export function tagSourceLabelKey(source: string | null | undefined): MessageKey
   }
 }
 
+function tagSourceRank(source: string | null | undefined): number {
+  switch ((source ?? '').trim().toLowerCase()) {
+    case 'auto':
+      return 0;
+    case 'manual':
+      return 1;
+    case 'tagger':
+      return 3;
+    default:
+      return 2;
+  }
+}
+
+/**
+ * Stably sorts tags by origin: auto (rule) -> manual -> unknown/empty -> tagger.
+ * Relative order inside each origin bucket is preserved.
+ */
+export function sortTagsBySource<T extends Pick<Tag, 'source'>>(tags: readonly T[]): T[] {
+  return tags
+    .map((tag, index) => ({ tag, rank: tagSourceRank(tag.source), index }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((entry) => entry.tag);
+}
+
+/** Splits tags (sorted by origin) into non-tagger primary tags and tagger tags. */
+export function partitionTagsForDetail<T extends Pick<Tag, 'source'>>(
+  tags: readonly T[]
+): { primary: T[]; tagger: T[]; sorted: T[] } {
+  const sorted = sortTagsBySource(tags);
+  const primary: T[] = [];
+  const tagger: T[] = [];
+  for (const tag of sorted) {
+    if ((tag.source ?? '').trim().toLowerCase() === 'tagger') {
+      tagger.push(tag);
+    } else {
+      primary.push(tag);
+    }
+  }
+  return { primary, tagger, sorted };
+}
+
+/** Returns the first artist tag, falling back to the first group tag. */
+export function findCreatorTag(
+  tags: readonly Pick<Tag, 'namespace' | 'text'>[]
+): { namespace: 'artist' | 'group'; text: string } | null {
+  let groupMatch: string | null = null;
+  for (const tag of tags) {
+    const ns = (tag.namespace ?? '').trim().toLowerCase();
+    const text = tag.text.trim();
+    if (!text) continue;
+    if (ns === 'artist') return { namespace: 'artist', text };
+    if (ns === 'group' && groupMatch === null) groupMatch = text;
+  }
+  return groupMatch ? { namespace: 'group', text: groupMatch } : null;
+}
+
 export const TAG_NAMESPACE_RE = /^[a-zA-Z_][\w-]*$/;
 
 /** Splits one comma-separated segment into namespace/text (namespace-less when no valid `ns:` prefix). */

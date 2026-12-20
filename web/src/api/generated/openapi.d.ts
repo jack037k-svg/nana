@@ -460,6 +460,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/preferences/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get synchronized home screen layout preferences
+         * @description Return the server-synced home shelf layout and All Books visibility setting. Returns default configuration with customized=false until saved.
+         */
+        get: operations["getHomePreferences"];
+        /**
+         * Save synchronized home screen layout preferences
+         * @description Validate and persist the server-synced home shelf layout and All Books visibility setting in app_settings.
+         */
+        put: operations["updateHomePreferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/server-info": {
         parameters: {
             query?: never;
@@ -768,6 +792,58 @@ export interface components {
              * @example ok
              */
             status: string;
+        };
+        HomePreferencesDTO: {
+            /** @description True once preferences have been explicitly saved */
+            customized: boolean;
+            /** @description Ordered list of home shelves */
+            shelves: components["schemas"]["HomeShelfDTO"][] | null;
+            /** @description Whether the full archive grid is rendered below shelves on the home screen */
+            showAllBooks: boolean;
+            /**
+             * Format: int64
+             * @description Schema version
+             */
+            version: number;
+        };
+        HomeShelfDTO: {
+            /** @description Category tag filter (query shelves only) */
+            category?: string;
+            /** @description Restrict to favorited archives (query shelves only) */
+            favoriteOnly?: boolean;
+            /** @description Search/tag query expression (query shelves only) */
+            filter?: string;
+            /** @description Exclude completed archives (query shelves only) */
+            hideCompleted?: boolean;
+            /** @description Unique shelf identifier */
+            id: string;
+            /**
+             * Format: int64
+             * @description Maximum items displayed in the shelf (1-24)
+             */
+            limit?: number;
+            /** @description Restrict to archives marked new (query shelves only) */
+            newOnly?: boolean;
+            /** @description Sort direction (query shelves only): asc or desc */
+            order?: string;
+            /**
+             * Format: int64
+             * @description Number of random artist rows (random_artists shelves only, 1-5)
+             */
+            rowCount?: number;
+            /** @description Sort field (query shelves only): random, dateAdded, lastRead, favoritedAt, title, pageCount, artist */
+            sort?: string;
+            /** @description Optional custom shelf title; auto-generated when empty */
+            title?: string;
+            /**
+             * @description Shelf type
+             * @enum {string}
+             */
+            type: "continue" | "random_artists" | "query";
+            /** @description Restrict to archives without visible tags (query shelves only) */
+            untaggedOnly?: boolean;
+            /** @description Whether the shelf is shown on the home screen */
+            visible: boolean;
         };
         JobDTO: {
             /**
@@ -1227,6 +1303,12 @@ export interface components {
             name: string;
             /** Format: int64 */
             page: number;
+        };
+        UpdateHomePreferencesInputBody: {
+            /** @description Ordered list of home shelves (maximum 30) */
+            shelves: components["schemas"]["HomeShelfDTO"][] | null;
+            /** @description Whether the full archive grid is rendered below shelves on the home screen */
+            showAllBooks: boolean;
         };
         UpdateThumbnailInputBody: {
             /**
@@ -2174,6 +2256,68 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getHomePreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomePreferencesDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateHomePreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateHomePreferencesInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomePreferencesDTO"];
+                };
             };
             /** @description Error */
             default: {

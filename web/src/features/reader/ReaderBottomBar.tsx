@@ -1,7 +1,7 @@
 import { Play, SkipBack, SkipForward, Square } from 'lucide-react';
 import type { PageItem } from '@/api/types';
 import { useI18n } from '@/i18n';
-import { ReaderScrubBar } from './ReaderScrubBar';
+import { PageScrubBar } from '@/components/thumbStrip/PageScrubBar';
 
 const INTERVAL_PRESETS = [2, 4, 6] as const;
 const SPEED_PRESETS = [
@@ -208,7 +208,7 @@ export function ReaderBottomBar({
         </div>
 
         {totalPages > 1 && (
-          <ReaderScrubBar
+          <PageScrubBar
             archiveId={archiveId}
             pages={pages}
             value={currentPage}

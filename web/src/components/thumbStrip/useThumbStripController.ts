@@ -1,6 +1,11 @@
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getThumbWindow, shouldShiftThumbWindow, thumbCenterPage, type ThumbWindow } from './engine';
+import {
+  getThumbWindow,
+  shouldShiftThumbWindow,
+  thumbCenterPage,
+  type ThumbWindow,
+} from './thumbWindow';
 
 const CLOSE_DRAG_THRESHOLD_PX = 56;
 

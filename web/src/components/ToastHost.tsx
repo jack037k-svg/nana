@@ -12,7 +12,7 @@ export function ToastHost() {
 
   return (
     <div
-      className={`pointer-events-none fixed inset-x-0 z-50 flex flex-col items-center gap-2 px-4 ${
+      className={`pointer-events-none fixed inset-x-0 z-[70] flex flex-col items-center gap-2 px-4 ${
         isReaderRoute
           ? 'top-[calc(4.5rem+env(safe-area-inset-top,0px))]'
           : 'bottom-[calc(1rem+env(safe-area-inset-bottom,0px))]'

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  clearLegacyHomeShelfFlags,
   DEFAULT_SETTINGS,
   DEFAULT_SIDEBAR_NAV_ITEMS,
   exportSettingsJSON,
@@ -10,6 +11,7 @@ import {
   normalizeSidebarNavItems,
   normalizeVerticalAutoScrollMode,
   normalizeVerticalTapDirection,
+  readLegacyHomeShelfFlags,
   resetSettings,
   updateSettings,
 } from './settings';
@@ -40,6 +42,7 @@ describe('settings normalization and persistence', () => {
       { id: 'tags', visible: false },
       { id: 'favorites', visible: true },
       { id: 'history', visible: true },
+      { id: 'books', visible: true },
       { id: 'artists', visible: true },
     ]);
   });
@@ -169,5 +172,55 @@ describe('settings normalization and persistence', () => {
     expect(parsed.autoScrollVerticalSpeed).toBe(20);
     expect(parsed.preloadAhead).toBe(0);
     expect(parsed.unknownExtraField).toBeUndefined();
+  });
+
+  it('reads and clears legacy home shelf flags cleanly', () => {
+    const store = new Map<string, string>();
+    const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      },
+    });
+    try {
+      globalThis.localStorage.setItem(
+        'nana.settings.v1',
+        JSON.stringify({
+          theme: 'dark',
+          showRandomCarousel: true,
+          showHomeContinue: true,
+          showHomeRandom: false,
+          showHomeNew: true,
+          showHomeArtists: false,
+        })
+      );
+
+      expect(readLegacyHomeShelfFlags()).toEqual({
+        showRandomCarousel: true,
+        showHomeContinue: true,
+        showHomeRandom: false,
+        showHomeNew: true,
+        showHomeArtists: false,
+      });
+
+      clearLegacyHomeShelfFlags();
+      expect(readLegacyHomeShelfFlags()).toBeNull();
+      const raw = JSON.parse(globalThis.localStorage.getItem('nana.settings.v1') ?? '{}') as Record<string, unknown>;
+      expect(raw.showHomeRandom).toBeUndefined();
+      expect(raw.showRandomCarousel).toBeUndefined();
+    } finally {
+      if (prevStorage) {
+        Object.defineProperty(globalThis, 'localStorage', prevStorage);
+      } else {
+        delete (globalThis as { localStorage?: unknown }).localStorage;
+      }
+    }
   });
 });

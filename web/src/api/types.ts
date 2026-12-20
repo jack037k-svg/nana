@@ -71,3 +71,27 @@ export interface MissingArchivesResponse extends Omit<S['MissingListOutputBody']
 
 export type CacheClearTarget = S['CacheClearInputBody']['target'];
 export type CacheClearResult = S['CacheClearResultDTO'];
+
+export type HomeShelfType = S['HomeShelfDTO']['type'];
+export type HomeShelfSort =
+  | 'random'
+  | 'dateAdded'
+  | 'lastRead'
+  | 'favoritedAt'
+  | 'title'
+  | 'pageCount'
+  | 'artist';
+
+export interface HomeShelf extends Omit<S['HomeShelfDTO'], 'sort' | 'order'> {
+  sort?: HomeShelfSort;
+  order?: 'asc' | 'desc';
+}
+
+export interface HomePreferences extends Omit<S['HomePreferencesDTO'], 'shelves'> {
+  shelves: HomeShelf[];
+}
+
+export interface HomePreferencesUpdateBody {
+  showAllBooks: boolean;
+  shelves: HomeShelf[];
+}
