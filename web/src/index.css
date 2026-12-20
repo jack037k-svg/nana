@@ -181,21 +181,16 @@ html.reader-viewport-lock #root {
   --tag-accent: #fb923c;
 }
 
-/* Two-layer progressive backdrop blur for reader top/bottom HUD bars */
-.reader-hud-backdrop {
+/* Two-layer progressive backdrop blur for reader top/bottom HUD bars.
+ * Rendered as direct sibling elements (no animating opacity/transform ancestor)
+ * so ancestor opacity < 1 does not form a Backdrop Root and delay backdrop-filter. */
+.reader-hud-blur-layer {
   position: absolute;
   inset: 0;
   z-index: 0;
   pointer-events: none;
 }
-.reader-hud-backdrop::before,
-.reader-hud-backdrop::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.reader-hud-backdrop-top::before {
+.reader-hud-blur-top-base {
   -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px);
   -webkit-mask-image: linear-gradient(
@@ -213,7 +208,7 @@ html.reader-viewport-lock #root {
     transparent 100%
   );
 }
-.reader-hud-backdrop-top::after {
+.reader-hud-blur-top-core {
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   background: linear-gradient(
@@ -237,7 +232,7 @@ html.reader-viewport-lock #root {
     transparent 100%
   );
 }
-.reader-hud-backdrop-bottom::before {
+.reader-hud-blur-bottom-base {
   -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px);
   -webkit-mask-image: linear-gradient(
@@ -255,7 +250,7 @@ html.reader-viewport-lock #root {
     transparent 100%
   );
 }
-.reader-hud-backdrop-bottom::after {
+.reader-hud-blur-bottom-core {
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   background: linear-gradient(

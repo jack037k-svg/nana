@@ -1,6 +1,7 @@
 import { ArrowLeft, Info, Maximize, Minimize, Settings, Star, User } from 'lucide-react';
 import type { Archive } from '@/api/types';
 import { useI18n } from '@/i18n';
+import { ReaderHudBackdrop } from './ReaderHudBackdrop';
 
 interface ReaderTopBarProps {
   archive?: Archive;
@@ -35,19 +36,15 @@ export function ReaderTopBar({
   const artistTag = archive?.tags.find((tag) => (tag.namespace ?? '').trim().toLowerCase() === 'artist');
 
   return (
-    <header
-      className={`reader-top-bar pointer-events-none absolute inset-x-0 top-0 z-30 px-3 pt-safe-3 ${
-        hudFadingOut
-          ? 'translate-y-0 opacity-0 transition-opacity duration-300 ease-out'
-          : hudVisible
-            ? 'translate-y-0 opacity-100 transition-[opacity,transform] duration-200 ease-out'
-            : '-translate-y-full opacity-0 transition-[opacity,transform] duration-200 ease-out'
-      }`}
-    >
-      <div aria-hidden="true" className="reader-hud-backdrop reader-hud-backdrop-top" />
+    <header className="reader-top-bar pointer-events-none absolute inset-x-0 top-0 z-30 px-3 pt-safe-3">
+      <ReaderHudBackdrop edge="top" visible={hudVisible} fadingOut={hudFadingOut} />
       <div
         className={`relative z-10 flex items-center justify-between gap-2 ${
-          hudVisible && !hudFadingOut ? 'pointer-events-auto' : 'pointer-events-none'
+          hudFadingOut
+            ? 'translate-y-0 opacity-0 pointer-events-none transition-opacity duration-300 ease-out'
+            : hudVisible
+              ? 'translate-y-0 opacity-100 pointer-events-auto transition-[opacity,transform] duration-200 ease-out'
+              : '-translate-y-full opacity-0 pointer-events-none transition-[opacity,transform] duration-200 ease-out'
         }`}
       >
       <div className="flex min-w-0 items-center gap-2.5">

@@ -3,6 +3,7 @@ import { Play, SkipBack, SkipForward, Square } from 'lucide-react';
 import type { PageItem } from '@/api/types';
 import { useI18n } from '@/i18n';
 import { PageScrubBar } from '@/components/thumbStrip/PageScrubBar';
+import { ReaderHudBackdrop } from './ReaderHudBackdrop';
 
 const INTERVAL_PRESETS = [2, 4, 6] as const;
 const SPEED_PRESETS = [
@@ -110,19 +111,15 @@ export function ReaderBottomBar({
   const rightLabel = rtl ? t('reader.prevEpisodeLabel') : t('reader.nextEpisodeLabel');
 
   return (
-    <footer
-      className={`pointer-events-none absolute inset-x-0 bottom-0 z-30 pt-7 ${
-        hudFadingOut
-          ? 'translate-y-0 opacity-0 transition-opacity duration-300 ease-out'
-          : hudVisible && !showThumbs
-            ? 'translate-y-0 opacity-100 transition-[opacity,transform] duration-200 ease-out'
-            : 'translate-y-full opacity-0 transition-[opacity,transform] duration-200 ease-out'
-      }`}
-    >
-      <div aria-hidden="true" className="reader-hud-backdrop reader-hud-backdrop-bottom" />
+    <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-30 pt-7">
+      <ReaderHudBackdrop edge="bottom" visible={hudVisible && !showThumbs} fadingOut={hudFadingOut} />
       <div
         className={`relative z-10 mx-auto w-full max-w-md space-y-1.5 px-3.5 pb-[calc(4px+env(safe-area-inset-bottom,0px))] ${
-          hudVisible && !showThumbs && !hudFadingOut ? 'pointer-events-auto' : 'pointer-events-none'
+          hudFadingOut
+            ? 'translate-y-0 opacity-0 pointer-events-none transition-opacity duration-300 ease-out'
+            : hudVisible && !showThumbs
+              ? 'translate-y-0 opacity-100 pointer-events-auto transition-[opacity,transform] duration-200 ease-out'
+              : 'translate-y-full opacity-0 pointer-events-none transition-[opacity,transform] duration-200 ease-out'
         }`}
       >
         <div className="flex items-center justify-between gap-2">
