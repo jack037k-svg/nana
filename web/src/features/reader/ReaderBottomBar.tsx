@@ -1,158 +1,227 @@
-import type { CSSProperties } from 'react';
-import { Play, Settings, SkipBack, SkipForward, Square } from 'lucide-react';
+import { Play, SkipBack, SkipForward, Square } from 'lucide-react';
+import type { PageItem } from '@/api/types';
 import { useI18n } from '@/i18n';
+import { ReaderScrubBar } from './ReaderScrubBar';
+
+const INTERVAL_PRESETS = [2, 4, 6] as const;
+const SPEED_PRESETS = [
+  { speed: 45, labelKey: 'reader.autoScrollSpeedSlow' },
+  { speed: 90, labelKey: 'reader.autoScrollSpeedMedium' },
+  { speed: 150, labelKey: 'reader.autoScrollSpeedFast' },
+] as const;
 
 interface ReaderBottomBarProps {
+  archiveId: string;
+  pages: readonly PageItem[];
   hudVisible: boolean;
   hudFadingOut: boolean;
   showThumbs: boolean;
-  showQuickSettings: boolean;
   currentPage: number;
   totalPages: number;
   currentLabel: string;
   rtl: boolean;
   switchingEpisode: boolean;
+  isVerticalContinuous: boolean;
   autoScrollActive: boolean;
   autoScrollProgress: number;
+  autoScrollIntervalSec: number;
+  autoScrollVerticalSpeed: number;
   onScrubStart: () => void;
   onScrubEnd: () => void;
   onJumpToPage: (page: number) => void;
   onPrevEpisode: () => void;
   onNextEpisode: () => void;
-  onToggleQuickSettings: () => void;
   onOpenThumbs: () => void;
   onToggleAutoScroll: () => void;
+  onSelectIntervalSec: (sec: number) => void;
+  onSelectVerticalSpeed: (speed: number) => void;
 }
 
 export function ReaderBottomBar({
+  archiveId,
+  pages,
   hudVisible,
   hudFadingOut,
   showThumbs,
-  showQuickSettings,
   currentPage,
   totalPages,
   currentLabel,
   rtl,
   switchingEpisode,
+  isVerticalContinuous,
   autoScrollActive,
   autoScrollProgress,
+  autoScrollIntervalSec,
+  autoScrollVerticalSpeed,
   onScrubStart,
   onScrubEnd,
   onJumpToPage,
   onPrevEpisode,
   onNextEpisode,
-  onToggleQuickSettings,
   onOpenThumbs,
   onToggleAutoScroll,
+  onSelectIntervalSec,
+  onSelectVerticalSpeed,
 }: ReaderBottomBarProps) {
   const { t } = useI18n();
-  const scrubFillPct = totalPages > 1 ? ((currentPage - 1) / (totalPages - 1)) * 100 : 0;
   const autoScrollDeg = Math.round((autoScrollProgress * 360) % 360);
+
+  const leftHandler = rtl ? onNextEpisode : onPrevEpisode;
+  const rightHandler = rtl ? onPrevEpisode : onNextEpisode;
+  const leftLabel = rtl ? t('reader.nextEpisodeLabel') : t('reader.prevEpisodeLabel');
+  const rightLabel = rtl ? t('reader.prevEpisodeLabel') : t('reader.nextEpisodeLabel');
 
   return (
     <footer
-      className={`fixed inset-x-0 bottom-0 z-30 mx-auto max-w-2xl rounded-t-3xl border border-b-0 border-[var(--border)] bg-[var(--glass)] px-3.5 pt-1.5 pb-[calc(0.625rem_+_env(safe-area-inset-bottom,0px))] text-[var(--fg)] shadow-[0_-8px_30px_rgba(0,0,0,0.25)] backdrop-blur-md ${
+      className={`pointer-events-none fixed inset-x-0 bottom-0 z-30 ${
         hudFadingOut
-          ? 'translate-y-0 opacity-0 pointer-events-none transition-opacity duration-300 ease-out'
+          ? 'translate-y-0 opacity-0 transition-opacity duration-300 ease-out'
           : hudVisible && !showThumbs
             ? 'translate-y-0 opacity-100 transition-[opacity,transform] duration-200 ease-out'
-            : 'translate-y-full opacity-0 pointer-events-none transition-[opacity,transform] duration-200 ease-out'
+            : 'translate-y-full opacity-0 transition-[opacity,transform] duration-200 ease-out'
       }`}
     >
-      {totalPages > 1 && (
-        <div className="flex items-center">
-          <input
-            type="range"
-            min={1}
-            max={totalPages}
-            value={currentPage}
-            style={{ '--fill': `${scrubFillPct}%` } as CSSProperties}
-            dir={rtl ? 'rtl' : 'ltr'}
-            onPointerDown={onScrubStart}
-            onPointerUp={onScrubEnd}
-            onPointerCancel={onScrubEnd}
-            onBlur={onScrubEnd}
-            onChange={(e) => onJumpToPage(Number(e.target.value))}
-            className="reader-scrub reader-scrub-sm w-full"
-          />
-        </div>
-      )}
+      <div
+        className={`mx-auto w-full max-w-md space-y-1.5 px-3.5 pb-[calc(4px+env(safe-area-inset-bottom,0px))] ${
+          hudVisible && !showThumbs && !hudFadingOut ? 'pointer-events-auto' : 'pointer-events-none'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex shrink-0 items-center gap-[6px]">
+            <div className="flex shrink-0 items-center gap-[6px]">
+              <button
+                type="button"
+                disabled={switchingEpisode}
+                onClick={leftHandler}
+                className="reader-float-btn flex h-[38px] w-[38px] items-center justify-center rounded-full transition hover:brightness-110 active:scale-90 disabled:opacity-50"
+                title={leftLabel}
+                aria-label={leftLabel}
+              >
+                <SkipBack className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                disabled={switchingEpisode}
+                onClick={rightHandler}
+                className="reader-float-btn flex h-[38px] w-[38px] items-center justify-center rounded-full transition hover:brightness-110 active:scale-90 disabled:opacity-50"
+                title={rightLabel}
+                aria-label={rightLabel}
+              >
+                <SkipForward className="h-4 w-4" />
+              </button>
+            </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            disabled={switchingEpisode}
-            onClick={onPrevEpisode}
-            className="inline-flex items-center gap-1 rounded-full px-[9px] py-[7px] text-xs font-semibold transition hover:bg-[var(--surface-2)] disabled:opacity-50"
-            title={t('reader.prevEpisodeLabel')}
-            aria-label={t('reader.prevEpisodeLabel')}
-          >
-            <SkipBack className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleQuickSettings}
-            className={`flex h-8 w-8 items-center justify-center rounded-full transition ${
-              showQuickSettings
-                ? 'bg-[var(--accent)] text-white'
-                : 'text-[var(--fg-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
-            }`}
-            title={t('reader.settings')}
-            aria-label={t('reader.settings')}
-          >
-            <Settings className="h-4 w-4" />
-          </button>
-        </div>
-
-        <button
-          type="button"
-          onClick={onOpenThumbs}
-          className="rounded-full px-[10px] py-[6px] text-sm font-bold tabular-nums text-[var(--fg)] transition hover:bg-[var(--surface-2)] active:scale-95"
-          title={t('reader.openThumbStrip')}
-        >
-          {currentLabel}{' '}
-          <span className="font-semibold text-[var(--fg-muted)]">/ {totalPages || '?'}</span>
-        </button>
-
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onToggleAutoScroll}
-            style={
-              autoScrollActive
-                ? {
-                    background: `conic-gradient(var(--accent) ${autoScrollDeg}deg, var(--surface-3) ${autoScrollDeg}deg)`,
-                  }
-                : undefined
-            }
-            className={`relative flex h-8 w-8 items-center justify-center rounded-full p-0.5 transition ${
-              autoScrollActive ? '' : 'hover:bg-[var(--surface-2)]'
-            }`}
-            title={autoScrollActive ? t('reader.stopAutoScroll') : t('reader.startAutoScroll')}
-            aria-label={autoScrollActive ? t('reader.stopAutoScroll') : t('reader.startAutoScroll')}
-          >
-            <span
-              className={`flex h-full w-full items-center justify-center rounded-full ${
-                autoScrollActive ? 'bg-[var(--surface)] text-[var(--accent)]' : ''
-              }`}
+            <button
+              type="button"
+              onClick={onOpenThumbs}
+              className="reader-float-btn inline-flex h-[34px] min-w-[60px] shrink-0 items-center justify-center gap-0.5 rounded-full px-2.5 text-xs font-extrabold tabular-nums transition hover:brightness-110 active:scale-95"
+              title={t('reader.openThumbStrip')}
+              aria-label={t('reader.openThumbStrip')}
             >
-              {autoScrollActive ? <Square className="h-3.5 w-3.5 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
-            </span>
-          </button>
+              <span>{currentLabel}</span>
+              <span className="font-semibold opacity-60">/ {totalPages || '?'}</span>
+            </button>
+          </div>
 
-          <button
-            type="button"
-            disabled={switchingEpisode}
-            onClick={onNextEpisode}
-            className="inline-flex items-center gap-1 rounded-full px-[9px] py-[7px] text-xs font-semibold transition hover:bg-[var(--surface-2)] disabled:opacity-50"
-            title={t('reader.nextEpisodeLabel')}
-            aria-label={t('reader.nextEpisodeLabel')}
+          <div
+            className={`inline-flex shrink-0 items-center rounded-full border p-[2px] transition-colors ${
+              autoScrollActive ? 'reader-float-btn' : 'border-transparent bg-transparent'
+            }`}
           >
-            <SkipForward className="h-4 w-4" />
-          </button>
+            {autoScrollActive && (
+              <div className="reader-chips-expand-left inline-flex items-center gap-1 px-1">
+                {isVerticalContinuous
+                  ? SPEED_PRESETS.map(({ speed, labelKey }) => {
+                      const selected = autoScrollVerticalSpeed === speed;
+                      return (
+                        <button
+                          key={speed}
+                          type="button"
+                          onClick={() => onSelectVerticalSpeed(speed)}
+                          title={`${speed} px/s`}
+                          aria-label={`${t(labelKey)} (${speed} px/s)`}
+                          aria-pressed={selected}
+                          className={`h-[30px] min-w-[30px] rounded-full px-1.5 text-[11px] font-extrabold transition focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] active:scale-90 ${
+                            selected
+                              ? 'bg-[var(--accent)] text-white'
+                              : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                          }`}
+                        >
+                          {t(labelKey)}
+                        </button>
+                      );
+                    })
+                  : INTERVAL_PRESETS.map((sec) => {
+                      const selected = autoScrollIntervalSec === sec;
+                      return (
+                        <button
+                          key={sec}
+                          type="button"
+                          onClick={() => onSelectIntervalSec(sec)}
+                          title={t('reader.autoScrollIntervalSec', { sec })}
+                          aria-label={t('reader.autoScrollIntervalSec', { sec })}
+                          aria-pressed={selected}
+                          className={`h-[30px] w-[30px] rounded-full text-xs font-extrabold tabular-nums transition focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] active:scale-90 ${
+                            selected
+                              ? 'bg-[var(--accent)] text-white'
+                              : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                          }`}
+                        >
+                          {sec}
+                        </button>
+                      );
+                    })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={onToggleAutoScroll}
+              style={
+                autoScrollActive
+                  ? {
+                      background: isVerticalContinuous
+                        ? 'var(--accent)'
+                        : `conic-gradient(var(--accent) ${autoScrollDeg}deg, var(--surface-3) ${autoScrollDeg}deg)`,
+                    }
+                  : undefined
+              }
+              className={`flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full p-[2.5px] transition focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] active:scale-90 ${
+                autoScrollActive ? '' : 'reader-float-btn hover:brightness-110'
+              }`}
+              title={autoScrollActive ? t('reader.stopAutoScroll') : t('reader.startAutoScroll')}
+              aria-label={autoScrollActive ? t('reader.stopAutoScroll') : t('reader.startAutoScroll')}
+            >
+              <span
+                className={`flex h-full w-full items-center justify-center rounded-full ${
+                  autoScrollActive ? 'bg-[var(--surface)] text-[var(--accent)]' : ''
+                }`}
+              >
+                {autoScrollActive ? (
+                  <Square className="h-3 w-3 fill-current" />
+                ) : (
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                )}
+              </span>
+            </button>
+          </div>
         </div>
+
+        {totalPages > 1 && (
+          <ReaderScrubBar
+            archiveId={archiveId}
+            pages={pages}
+            value={currentPage}
+            totalPages={totalPages}
+            rtl={rtl}
+            showThumbBubble
+            alignBottom
+            onScrubStart={onScrubStart}
+            onScrubEnd={onScrubEnd}
+            onChange={onJumpToPage}
+            ariaLabel={t('reader.scrubPage')}
+          />
+        )}
       </div>
     </footer>
   );

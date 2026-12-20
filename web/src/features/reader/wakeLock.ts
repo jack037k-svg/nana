@@ -178,3 +178,97 @@ export class ReaderWakeLock {
     }
   }
 }
+
+export const IDLE_WAKE_LOCK_MS = 5 * 60 * 1000; // 5 minutes
+export const AUTO_SCROLL_MAX_MS = 30 * 60 * 1000; // 30 minutes
+
+export class ReaderWakeLockController {
+  private readonly lock: Pick<ReaderWakeLock, 'acquire' | 'release'>;
+  private readonly idleMs: number;
+  private enabled = false;
+  private autoScrollActive = false;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private disposed = false;
+
+  constructor(
+    lock: Pick<ReaderWakeLock, 'acquire' | 'release'> = new ReaderWakeLock(),
+    idleMs = IDLE_WAKE_LOCK_MS
+  ) {
+    this.lock = lock;
+    this.idleMs = idleMs;
+  }
+
+  setEnabled(enabled: boolean) {
+    if (this.disposed) return;
+    if (this.enabled === enabled) return;
+    this.enabled = enabled;
+    if (!enabled) {
+      this.clearIdleTimer();
+      this.lock.release();
+      return;
+    }
+    if (this.autoScrollActive) {
+      this.clearIdleTimer();
+      this.lock.acquire();
+    } else {
+      this.startIdleWindow();
+    }
+  }
+
+  notifyActivity() {
+    if (this.disposed || !this.enabled) return;
+    if (this.autoScrollActive) {
+      this.lock.acquire();
+      return;
+    }
+    this.startIdleWindow();
+  }
+
+  setAutoScrollActive(active: boolean, opts?: { reason?: 'manual' | 'timeout' }) {
+    if (this.disposed) return;
+    this.autoScrollActive = active;
+    if (active) {
+      this.clearIdleTimer();
+      if (this.enabled) {
+        this.lock.acquire();
+      }
+      return;
+    }
+    if (opts?.reason === 'timeout') {
+      this.clearIdleTimer();
+      this.lock.release();
+      return;
+    }
+    if (this.enabled) {
+      this.startIdleWindow();
+    } else {
+      this.clearIdleTimer();
+      this.lock.release();
+    }
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.clearIdleTimer();
+    this.lock.release();
+  }
+
+  private startIdleWindow() {
+    this.clearIdleTimer();
+    this.lock.acquire();
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (!this.disposed && !this.autoScrollActive) {
+        this.lock.release();
+      }
+    }, this.idleMs);
+  }
+
+  private clearIdleTimer() {
+    if (this.idleTimer !== null) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ReaderWakeLock } from './wakeLock';
+import { AUTO_SCROLL_MAX_MS, ReaderWakeLockController } from './wakeLock';
 
-export const AUTO_SCROLL_MAX_MS = 30 * 60 * 1000; // 30 minutes
+export { AUTO_SCROLL_MAX_MS };
 
 interface UseReaderAutoScrollOptions {
   archiveId: string;
@@ -15,24 +15,26 @@ export function useReaderAutoScroll({ archiveId, keepScreenAwake }: UseReaderAut
   const [isScrubbing, setIsScrubbing] = useState(false);
 
   const autoScrollStartedAtRef = useRef(0);
-  const wakeLockRef = useRef<ReaderWakeLock | null>(null);
-  if (!wakeLockRef.current) wakeLockRef.current = new ReaderWakeLock();
+  const wakeLockControllerRef = useRef<ReaderWakeLockController | null>(null);
+  if (!wakeLockControllerRef.current) wakeLockControllerRef.current = new ReaderWakeLockController();
 
-  const stopAutoScroll = useCallback(() => {
+  const stopAutoScroll = useCallback((reason: 'manual' | 'timeout' = 'manual') => {
     setAutoScrollActive(false);
     setAutoScrollProgress(0);
     autoScrollStartedAtRef.current = 0;
-    wakeLockRef.current?.release();
+    wakeLockControllerRef.current?.setAutoScrollActive(false, { reason });
   }, []);
 
   // Start auto-scroll synchronously inside click gesture for NoSleep video fallback
   const startAutoScroll = useCallback(() => {
-    if (keepScreenAwake) {
-      wakeLockRef.current?.acquire();
-    }
+    wakeLockControllerRef.current?.setAutoScrollActive(true);
     autoScrollStartedAtRef.current = Date.now();
     setAutoScrollActive(true);
-  }, [keepScreenAwake]);
+  }, []);
+
+  const notifyActivity = useCallback(() => {
+    wakeLockControllerRef.current?.notifyActivity();
+  }, []);
 
   // Reset per-archive interaction state while preserving autoScrollActive & 30-min start timestamp
   useEffect(() => {
@@ -42,24 +44,20 @@ export function useReaderAutoScroll({ archiveId, keepScreenAwake }: UseReaderAut
 
   useEffect(() => {
     return () => {
-      wakeLockRef.current?.release();
+      wakeLockControllerRef.current?.dispose();
     };
   }, []);
 
   useEffect(() => {
-    if (keepScreenAwake && autoScrollActive) {
-      wakeLockRef.current?.acquire();
-    } else {
-      wakeLockRef.current?.release();
-    }
-  }, [keepScreenAwake, autoScrollActive]);
+    wakeLockControllerRef.current?.setEnabled(keepScreenAwake);
+  }, [keepScreenAwake]);
 
   // 30-minute hard safety stop across episodes
   useEffect(() => {
     if (!autoScrollActive) return;
     const checkCap = () => {
       if (autoScrollStartedAtRef.current > 0 && Date.now() - autoScrollStartedAtRef.current >= AUTO_SCROLL_MAX_MS) {
-        stopAutoScroll();
+        stopAutoScroll('timeout');
       }
     };
     const interval = window.setInterval(checkCap, 5000);
@@ -77,6 +75,7 @@ export function useReaderAutoScroll({ archiveId, keepScreenAwake }: UseReaderAut
     setViewportInteracting,
     startAutoScroll,
     stopAutoScroll,
+    notifyActivity,
   };
 }
 

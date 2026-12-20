@@ -1,4 +1,4 @@
-import { ArrowLeft, Info, Maximize, Minimize, Star } from 'lucide-react';
+import { ArrowLeft, Info, Maximize, Minimize, Settings, Star, User } from 'lucide-react';
 import type { Archive } from '@/api/types';
 import { useI18n } from '@/i18n';
 
@@ -8,10 +8,13 @@ interface ReaderTopBarProps {
   hudFadingOut: boolean;
   isBookmarked: boolean;
   isFullscreen: boolean;
+  showQuickSettings: boolean;
   onBack: () => void;
   onOpenDetails: () => void;
   onToggleBookmark: () => void;
+  onToggleQuickSettings: () => void;
   onToggleFullscreen: () => void;
+  onSearchArtist: (artistName: string) => void;
 }
 
 export function ReaderTopBar({
@@ -20,16 +23,21 @@ export function ReaderTopBar({
   hudFadingOut,
   isBookmarked,
   isFullscreen,
+  showQuickSettings,
   onBack,
   onOpenDetails,
   onToggleBookmark,
+  onToggleQuickSettings,
   onToggleFullscreen,
+  onSearchArtist,
 }: ReaderTopBarProps) {
   const { t } = useI18n();
+  const artistTag = archive?.tags.find((tag) => (tag.namespace ?? '').trim().toLowerCase() === 'artist');
 
   return (
     <header
-      className={`fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-2 bg-[var(--glass)] px-4 pb-3 pt-safe-3 text-[var(--fg)] backdrop-blur-md ${
+      style={{ background: 'var(--reader-top-scrim)', color: 'var(--reader-top-fg)' }}
+      className={`fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-2 px-3 pb-7 pt-safe-3 ${
         hudFadingOut
           ? 'translate-y-0 opacity-0 pointer-events-none transition-opacity duration-300 ease-out'
           : hudVisible
@@ -37,19 +45,32 @@ export function ReaderTopBar({
             : '-translate-y-full opacity-0 pointer-events-none transition-[opacity,transform] duration-200 ease-out'
       }`}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2.5">
         <button
           type="button"
           onClick={onBack}
-          className="rounded-full p-2 hover:bg-[var(--surface-2)]"
+          className="reader-float-btn flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition hover:brightness-110 active:scale-90"
           aria-label={t('common.back')}
         >
-          <ArrowLeft className="h-5 w-5" />
+          <ArrowLeft className="h-[19px] w-[19px]" />
         </button>
-        <div className="min-w-0">
-          <h1 className="truncate text-sm font-bold leading-tight">{archive?.title || t('common.loading')}</h1>
-          {archive?.filename && (
-            <p className="truncate text-[11px] text-[var(--fg-muted)]">{archive.filename}</p>
+        <div className="flex min-w-0 flex-col gap-1">
+          <h1 className="truncate text-[13px] font-bold leading-none dark:[text-shadow:0_1px_4px_rgba(0,0,0,0.45)]">
+            {archive?.title || t('common.loading')}
+          </h1>
+          {artistTag && (
+            <div className="flex min-w-0 items-center">
+              <button
+                type="button"
+                onClick={() => onSearchArtist(artistTag.text)}
+                className="tag-ns-artist tag-chip inline-flex max-w-full items-center gap-1 rounded-full px-2 py-[3px] text-[11px] font-semibold leading-none text-[var(--tag-accent)] transition hover:brightness-110"
+                title={t('reader.searchByArtist', { name: artistTag.text })}
+                aria-label={t('reader.searchByArtist', { name: artistTag.text })}
+              >
+                <User className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">{artistTag.text}</span>
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -59,7 +80,7 @@ export function ReaderTopBar({
           <button
             type="button"
             onClick={onOpenDetails}
-            className="rounded-full bg-[var(--surface-2)] p-2 hover:bg-[var(--surface-3)]"
+            className="reader-float-btn flex h-[36px] w-[36px] items-center justify-center rounded-full transition hover:brightness-110 active:scale-90"
             title={t('reader.detailsInfo')}
             aria-label={t('reader.detailsInfo')}
           >
@@ -69,7 +90,7 @@ export function ReaderTopBar({
         <button
           type="button"
           onClick={onToggleBookmark}
-          className="rounded-full bg-[var(--surface-2)] p-2 hover:bg-[var(--surface-3)]"
+          className="reader-float-btn flex h-[36px] w-[36px] items-center justify-center rounded-full transition hover:brightness-110 active:scale-90"
           title={t('archive.favorite')}
           aria-label={t('archive.favorite')}
         >
@@ -77,8 +98,18 @@ export function ReaderTopBar({
         </button>
         <button
           type="button"
+          onClick={onToggleQuickSettings}
+          aria-expanded={showQuickSettings}
+          className="reader-float-btn flex h-[36px] w-[36px] items-center justify-center rounded-full transition hover:brightness-110 active:scale-90"
+          title={t('reader.settings')}
+          aria-label={t('reader.settings')}
+        >
+          <Settings className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
           onClick={onToggleFullscreen}
-          className="hidden rounded-full bg-[var(--surface-2)] p-2 hover:bg-[var(--surface-3)] sm:inline-flex"
+          className="reader-float-btn hidden h-[36px] w-[36px] items-center justify-center rounded-full transition hover:brightness-110 active:scale-90 sm:inline-flex"
           title={t('reader.fullscreenShortcut')}
           aria-label={t('reader.fullscreen')}
         >

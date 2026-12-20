@@ -40,7 +40,7 @@ vi.mock('nosleep.js', () => {
   return { default: MockNoSleep };
 });
 
-import { ReaderWakeLock } from './wakeLock';
+import { IDLE_WAKE_LOCK_MS, ReaderWakeLock, ReaderWakeLockController } from './wakeLock';
 
 type Listener = (...args: unknown[]) => void;
 
@@ -208,5 +208,133 @@ describe('ReaderWakeLock', () => {
 
     lock.release();
     expect(mocks.instances[0].disableCalls).toBe(1);
+  });
+});
+
+describe('ReaderWakeLockController', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function makeFakeLock() {
+    return {
+      acquire: vi.fn(),
+      release: vi.fn(),
+    };
+  }
+
+  it('acquires immediately when enabled and releases after 5 minutes of inactivity', () => {
+    const lock = makeFakeLock();
+    const ctrl = new ReaderWakeLockController(lock);
+
+    ctrl.setEnabled(true);
+    expect(lock.acquire).toHaveBeenCalledTimes(1);
+    expect(lock.release).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(IDLE_WAKE_LOCK_MS - 1);
+    expect(lock.release).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    expect(lock.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('extends the idle window on notifyActivity and re-acquires after expiry', () => {
+    const lock = makeFakeLock();
+    const ctrl = new ReaderWakeLockController(lock);
+
+    ctrl.setEnabled(true);
+    vi.advanceTimersByTime(4 * 60 * 1000);
+    ctrl.notifyActivity();
+    expect(lock.acquire).toHaveBeenCalledTimes(2);
+
+    vi.advanceTimersByTime(4 * 60 * 1000);
+    expect(lock.release).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1 * 60 * 1000);
+    expect(lock.release).toHaveBeenCalledTimes(1);
+
+    // Re-acquires on activity after release
+    ctrl.notifyActivity();
+    expect(lock.acquire).toHaveBeenCalledTimes(3);
+
+    vi.advanceTimersByTime(IDLE_WAKE_LOCK_MS);
+    expect(lock.release).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps lock beyond 5 minutes while auto-scroll is active', () => {
+    const lock = makeFakeLock();
+    const ctrl = new ReaderWakeLockController(lock);
+
+    ctrl.setEnabled(true);
+    ctrl.setAutoScrollActive(true);
+    expect(lock.acquire).toHaveBeenCalledTimes(2);
+
+    vi.advanceTimersByTime(15 * 60 * 1000);
+    expect(lock.release).not.toHaveBeenCalled();
+  });
+
+  it('releases immediately on 30-minute timeout without starting idle window', () => {
+    const lock = makeFakeLock();
+    const ctrl = new ReaderWakeLockController(lock);
+
+    ctrl.setEnabled(true);
+    ctrl.setAutoScrollActive(true);
+    lock.acquire.mockClear();
+    lock.release.mockClear();
+
+    ctrl.setAutoScrollActive(false, { reason: 'timeout' });
+    expect(lock.acquire).not.toHaveBeenCalled();
+    expect(lock.release).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(IDLE_WAKE_LOCK_MS * 2);
+    expect(lock.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets to the 5-minute idle timer when auto-scroll is stopped manually', () => {
+    const lock = makeFakeLock();
+    const ctrl = new ReaderWakeLockController(lock);
+
+    ctrl.setEnabled(true);
+    ctrl.setAutoScrollActive(true);
+    lock.acquire.mockClear();
+    lock.release.mockClear();
+
+    ctrl.setAutoScrollActive(false, { reason: 'manual' });
+    expect(lock.acquire).toHaveBeenCalledTimes(1);
+    expect(lock.release).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(IDLE_WAKE_LOCK_MS - 1);
+    expect(lock.release).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    expect(lock.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases immediately and clears timers on setEnabled(false) and dispose()', () => {
+    const lock = makeFakeLock();
+    const ctrl = new ReaderWakeLockController(lock);
+
+    ctrl.setEnabled(true);
+    ctrl.setEnabled(false);
+    expect(lock.release).toHaveBeenCalledTimes(1);
+
+    ctrl.notifyActivity();
+    expect(lock.acquire).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(IDLE_WAKE_LOCK_MS);
+    expect(lock.release).toHaveBeenCalledTimes(1);
+
+    ctrl.setEnabled(true);
+    expect(lock.acquire).toHaveBeenCalledTimes(2);
+    ctrl.dispose();
+    expect(lock.release).toHaveBeenCalledTimes(2);
+
+    ctrl.notifyActivity();
+    ctrl.setEnabled(true);
+    expect(lock.acquire).toHaveBeenCalledTimes(2);
   });
 });

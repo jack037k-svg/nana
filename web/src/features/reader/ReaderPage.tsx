@@ -1,10 +1,11 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { LoaderCircle, Pause } from 'lucide-react';
+import { LoaderCircle } from 'lucide-react';
 import { useI18n } from '@/i18n';
+import { formatTagQuery } from '@/lib/tags';
 import { useToggleFavoriteMutation } from '@/queries/mutations';
 import { useOverlays } from '@/stores/overlays';
-import { useSettings, type ReadingMode } from '@/stores/settings';
+import { updateSettings, useSettings, type ReadingMode } from '@/stores/settings';
 import { EndPageOverlay } from './EndPageOverlay';
 import { QuickThumbStrip } from './QuickThumbStrip';
 import { ReaderBottomBar } from './ReaderBottomBar';
@@ -63,10 +64,23 @@ export function ReaderPage() {
     onBeforeToggleHud: handleCloseThumbs,
   });
 
+  const handleActivity = autoScroll.notifyActivity;
+  useEffect(() => {
+    const opts: AddEventListenerOptions = { passive: true };
+    window.addEventListener('pointerdown', handleActivity, opts);
+    window.addEventListener('keydown', handleActivity, opts);
+    window.addEventListener('wheel', handleActivity, opts);
+    return () => {
+      window.removeEventListener('pointerdown', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+      window.removeEventListener('wheel', handleActivity);
+    };
+  }, [handleActivity]);
+
   const handleToggleAutoScroll = useCallback(() => {
     if (autoScroll.autoScrollActive) {
       hud.cancelAutoHide();
-      autoScroll.stopAutoScroll();
+      autoScroll.stopAutoScroll('manual');
       return;
     }
     nav.setEndPageEdge(null);
@@ -94,6 +108,10 @@ export function ReaderPage() {
     nav.isVertical && settings.autoScrollVerticalMode === 'continuous';
   const usePageTicker = !nav.isVertical || settings.autoScrollVerticalMode === 'page';
 
+  const handleSafetyTimeout = useCallback(() => {
+    autoScroll.stopAutoScroll('timeout');
+  }, [autoScroll.stopAutoScroll]);
+
   usePageAutoScrollTicker({
     running: autoScrollRunning && usePageTicker,
     intervalSec: settings.autoScrollIntervalSec,
@@ -103,7 +121,7 @@ export function ReaderPage() {
     onProgress: autoScroll.setAutoScrollProgress,
     onAdvancePage: nav.jumpToPage,
     onReachEnd: handleReachEndFromTicker,
-    onSafetyTimeout: autoScroll.stopAutoScroll,
+    onSafetyTimeout: handleSafetyTimeout,
   });
 
   const currentLabel =
@@ -172,9 +190,8 @@ export function ReaderPage() {
       )}
 
       {!hud.hudVisible && settings.showPageIndicator && nav.totalPages > 0 && (
-        <div className="pointer-events-none fixed bottom-[calc(0.875rem+env(safe-area-inset-bottom,0px))] right-3.5 z-20 flex items-center gap-[5px] text-[12px] font-semibold leading-none text-white/60 tabular-nums [text-shadow:0_1px_4px_rgba(0,0,0,0.55)]">
-          {autoScroll.autoScrollActive && <Pause className="h-3 w-3 fill-current text-white/45" />}
-          <span>{currentLabel}</span>
+        <div className="pointer-events-none fixed bottom-[calc(0.875rem+env(safe-area-inset-bottom,0px))] right-3.5 z-20 text-[12px] font-semibold leading-none text-white/60 tabular-nums [text-shadow:0_1px_4px_rgba(0,0,0,0.55)]">
+          {currentLabel}
         </div>
       )}
 
@@ -196,6 +213,7 @@ export function ReaderPage() {
         hudFadingOut={hud.hudFadingOut}
         isBookmarked={Boolean(nav.archive?.isFavorite)}
         isFullscreen={nav.isFullscreen}
+        showQuickSettings={showQuickSettings}
         onBack={() => navigate(-1)}
         onOpenDetails={() => {
           if (!nav.archive) return;
@@ -210,21 +228,32 @@ export function ReaderPage() {
           if (!nav.archive) return;
           toggleFavorite.mutate({ archiveId: id, favorite: !nav.archive.isFavorite });
         }}
+        onToggleQuickSettings={() => {
+          setShowThumbs(false);
+          setShowQuickSettings((v) => !v);
+        }}
         onToggleFullscreen={nav.toggleFullscreen}
+        onSearchArtist={(artistName) =>
+          navigate(`/?q=${encodeURIComponent(formatTagQuery('artist', artistName))}`)
+        }
       />
 
       <ReaderBottomBar
+        archiveId={id}
+        pages={nav.pages}
         hudVisible={hud.hudVisible}
         hudFadingOut={hud.hudFadingOut}
         showThumbs={showThumbs}
-        showQuickSettings={showQuickSettings}
         currentPage={nav.currentPage}
         totalPages={nav.totalPages}
         currentLabel={currentLabel}
         rtl={nav.rtl}
         switchingEpisode={nav.switchingEpisode}
+        isVerticalContinuous={useVerticalContinuousAutoScroll}
         autoScrollActive={autoScroll.autoScrollActive}
         autoScrollProgress={autoScroll.autoScrollProgress}
+        autoScrollIntervalSec={settings.autoScrollIntervalSec}
+        autoScrollVerticalSpeed={settings.autoScrollVerticalSpeed}
         onScrubStart={() => autoScroll.setIsScrubbing(true)}
         onScrubEnd={() => {
           autoScroll.setIsScrubbing(false);
@@ -239,15 +268,19 @@ export function ReaderPage() {
           if (autoScroll.autoScrollActive) hud.bumpHudIdleTimer();
           void nav.goEpisode('next');
         }}
-        onToggleQuickSettings={() => {
-          setShowThumbs(false);
-          setShowQuickSettings((v) => !v);
-        }}
         onOpenThumbs={() => {
           setShowQuickSettings(false);
           setShowThumbs(true);
         }}
         onToggleAutoScroll={handleToggleAutoScroll}
+        onSelectIntervalSec={(sec) => {
+          updateSettings({ autoScrollIntervalSec: sec });
+          if (autoScroll.autoScrollActive) hud.bumpHudIdleTimer();
+        }}
+        onSelectVerticalSpeed={(speed) => {
+          updateSettings({ autoScrollVerticalSpeed: speed });
+          if (autoScroll.autoScrollActive) hud.bumpHudIdleTimer();
+        }}
       />
 
       <QuickThumbStrip
