@@ -1,7 +1,9 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   color-scheme: light;
+  --app-height: 100dvh;
   --bg: #f4f4f6;
   --surface: #ffffff;
   --surface-2: #e9eaee;
@@ -19,8 +21,7 @@
   --reader-float-bg: rgba(255, 255, 255, 0.88);
   --reader-float-border: rgba(24, 25, 29, 0.11);
   --reader-float-shadow: 0 5px 16px rgba(0, 0, 0, 0.20);
-  --reader-top-scrim: linear-gradient(180deg, rgba(244, 244, 246, 0.90) 0%, rgba(244, 244, 246, 0.48) 58%, rgba(244, 244, 246, 0) 100%);
-  --reader-top-fg: #18191d;
+  --reader-top-fg: #f4f6fa;
   --reader-scrub-track: rgba(255, 255, 255, 0.42);
   --reader-scrub-fill: rgba(24, 25, 29, 0.64);
 }
@@ -44,8 +45,6 @@
   --reader-float-bg: rgba(26, 30, 38, 0.80);
   --reader-float-border: rgba(255, 255, 255, 0.12);
   --reader-float-shadow: 0 5px 18px rgba(0, 0, 0, 0.44);
-  --reader-top-scrim: linear-gradient(180deg, rgba(8, 10, 14, 0.86) 0%, rgba(8, 10, 14, 0.46) 56%, rgba(8, 10, 14, 0) 100%);
-  --reader-top-fg: #f4f6fa;
   --reader-scrub-track: rgba(255, 255, 255, 0.14);
   --reader-scrub-fill: rgba(241, 243, 247, 0.82);
 }
@@ -60,8 +59,30 @@ body,
   min-height: 100%;
 }
 
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  :root {
+    --app-height: 100vh;
+  }
+  html,
+  body {
+    height: 100vh;
+  }
+}
+
 html {
   scrollbar-gutter: stable;
+  background-color: var(--bg);
+}
+
+html.reader-viewport-lock {
+  scrollbar-gutter: auto;
+}
+html.reader-viewport-lock,
+html.reader-viewport-lock body,
+html.reader-viewport-lock #root {
+  height: var(--app-height);
+  overflow: hidden;
+  background-color: #0c0d10;
 }
 
 @layer base {
@@ -144,6 +165,121 @@ html {
   mask-image: linear-gradient(to right, transparent, black 28px, black calc(100% - 28px), transparent);
 }
 
+/* Fade right edge of horizontally scrollable underline tab strips */
+.tab-fade-right {
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to right, black calc(100% - 20px), transparent 100%);
+}
+
+/* Reader top bar: unified dark progressive blur over the always-dark reader canvas */
+.reader-top-bar {
+  color: var(--reader-top-fg);
+  padding-bottom: 2rem;
+}
+.reader-top-bar .tag-ns-artist {
+  --tag-rgb: 249, 115, 22;
+  --tag-accent: #fb923c;
+}
+
+/* Two-layer progressive backdrop blur for reader top/bottom HUD bars */
+.reader-hud-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+.reader-hud-backdrop::before,
+.reader-hud-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.reader-hud-backdrop-top::before {
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    #000 0%,
+    #000 calc(100% - 44px),
+    rgba(0, 0, 0, 0.45) calc(100% - 18px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    #000 0%,
+    #000 calc(100% - 44px),
+    rgba(0, 0, 0, 0.45) calc(100% - 18px),
+    transparent 100%
+  );
+}
+.reader-hud-backdrop-top::after {
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  background: linear-gradient(
+    180deg,
+    rgba(8, 10, 14, 0.40) 0%,
+    rgba(8, 10, 14, 0.23) calc(100% - 42px),
+    rgba(8, 10, 14, 0) 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    #000 0%,
+    #000 calc(100% - 54px),
+    rgba(0, 0, 0, 0.35) calc(100% - 26px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    #000 0%,
+    #000 calc(100% - 54px),
+    rgba(0, 0, 0, 0.35) calc(100% - 26px),
+    transparent 100%
+  );
+}
+.reader-hud-backdrop-bottom::before {
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  -webkit-mask-image: linear-gradient(
+    0deg,
+    #000 0%,
+    #000 calc(100% - 40px),
+    rgba(0, 0, 0, 0.45) calc(100% - 16px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    0deg,
+    #000 0%,
+    #000 calc(100% - 40px),
+    rgba(0, 0, 0, 0.45) calc(100% - 16px),
+    transparent 100%
+  );
+}
+.reader-hud-backdrop-bottom::after {
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  background: linear-gradient(
+    0deg,
+    rgba(8, 10, 14, 0.33) 0%,
+    rgba(8, 10, 14, 0.15) calc(100% - 36px),
+    rgba(8, 10, 14, 0) 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    0deg,
+    #000 0%,
+    #000 calc(100% - 48px),
+    rgba(0, 0, 0, 0.35) calc(100% - 22px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    0deg,
+    #000 0%,
+    #000 calc(100% - 48px),
+    rgba(0, 0, 0, 0.35) calc(100% - 22px),
+    transparent 100%
+  );
+}
+
 /* Unified floating glass surface for reader controls */
 .reader-float-btn {
   background: var(--reader-float-bg);
@@ -161,37 +297,19 @@ html {
   outline-offset: 2px;
 }
 
-/* Invisible wide-hitbox range overlay for the thin reader groove bar */
-.reader-scrub-overlay {
-  -webkit-appearance: none;
-  appearance: none;
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  background: transparent;
-  cursor: pointer;
+/* Wide transparent pointer hitbox for the thin reader scrub bar */
+.reader-scrub-hitbox {
   touch-action: none;
-  z-index: 10;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
-.reader-scrub-overlay::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 36px;
-  height: 36px;
-  background: transparent;
-  border: 0;
+.reader-scrub-hitbox:focus {
+  outline: none;
 }
-.reader-scrub-overlay::-moz-range-thumb {
-  width: 36px;
-  height: 36px;
-  background: transparent;
-  border: 0;
-}
-.reader-scrub-overlay:focus-visible {
+.reader-scrub-bar:has(.reader-scrub-hitbox:focus-visible) .reader-scrub-track {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  border-radius: 999px;
 }
 
 @keyframes readerChipsExpandLeft {

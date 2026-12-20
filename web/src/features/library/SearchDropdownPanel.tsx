@@ -181,9 +181,9 @@ export function SearchDropdownPanel({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span>
             <kbd className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px]">
-              ,
+              Space
             </kbd>{' '}
-            {t('search.hintComma')}
+            {t('search.hintSpace')}
           </span>
           <span>
             <kbd className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px]">

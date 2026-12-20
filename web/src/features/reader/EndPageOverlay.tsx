@@ -197,7 +197,7 @@ export function EndPageOverlay({
       aria-label={edge === 'start' ? t('reader.endOverlayStartAria') : t('reader.endOverlayEndAria')}
       onPointerDown={handleBackdropPointerDown}
       onPointerUp={handleBackdropPointerUp}
-      className="fixed inset-0 z-35 flex flex-col overflow-y-auto bg-black/80 px-6 text-white backdrop-blur-xs select-none"
+      className="absolute inset-0 z-35 flex flex-col overflow-y-auto bg-black/80 px-6 text-white backdrop-blur-xs select-none"
     >
       <div className="m-auto flex w-full flex-col items-center py-6">
         <p className="mb-10 max-w-md text-center text-sm leading-relaxed text-white/90 sm:text-base">

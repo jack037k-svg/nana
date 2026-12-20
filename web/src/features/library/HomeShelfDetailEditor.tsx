@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Folder, Play, RefreshCw, Shuffle, Sparkles, Star, Tag, UserRound } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import type { HomeShelf, HomeShelfSort } from '@/api/types';
 import { HorizontalArchiveShelf } from '@/components/HorizontalArchiveShelf';
+import { SearchQueryChipInput } from '@/components/SearchQueryChipInput';
+import { isImeComposingEvent, useImeSyncedSearchQuery } from '@/hooks/useImeSyncedInput';
 import { useTagSuggestions } from '@/hooks/useTagSuggestions';
 import { useI18n } from '@/i18n';
 import {
@@ -19,7 +21,14 @@ import {
   SHELF_LIMIT_OPTIONS,
 } from '@/lib/homeShelves';
 import { createSeededRng } from '@/lib/random';
-import { getActiveSearchToken, normalizeSearchFilter, toggleOrInsertTagQuery } from '@/lib/searchQuery';
+import {
+  getActiveSearchToken,
+  getAppliedTagKeys,
+  normalizeSearchFilter,
+  removeActiveSearchToken,
+  toggleSearchTagChip,
+  upsertSearchTagChip,
+} from '@/lib/searchQuery';
 import { extractCategoryStats } from '@/lib/tags';
 import { queryKeys } from '@/queries/keys';
 import { useContinueReading, useTagStats } from '@/queries/library';
@@ -47,8 +56,23 @@ export function HomeShelfDetailEditor({ draft, onChange }: HomeShelfDetailEditor
   const [previewSeed, setPreviewSeed] = useState(1);
   const [excludeNext, setExcludeNext] = useState(false);
   const [filterFocused, setFilterFocused] = useState(false);
+  const filterInputRef = useRef<HTMLInputElement>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
 
-  // Debounce text filter so typing (including Japanese IME composition) stays smooth.
+  const {
+    chips: filterChips,
+    freeText: filterFreeText,
+    isComposingRef: filterComposingRef,
+    onInputChange: onFilterInputChange,
+    onCompositionStart: onFilterCompositionStart,
+    onCompositionEnd: onFilterCompositionEnd,
+    applyState: applyFilterState,
+  } = useImeSyncedSearchQuery(draft.filter ?? '', (nextFilter) => {
+    onChange({ ...draftRef.current, filter: nextFilter });
+  });
+
+  // Debounce text filter so live preview requests stay smooth.
   const [debouncedFilter, setDebouncedFilter] = useState(draft.filter ?? '');
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -60,7 +84,12 @@ export function HomeShelfDetailEditor({ draft, onChange }: HomeShelfDetailEditor
   const { data: tagStats = [] } = useTagStats(true);
   const categories = useMemo(() => extractCategoryStats(tagStats, locale), [tagStats, locale]);
 
-  const activeToken = useMemo(() => getActiveSearchToken(draft.filter ?? ''), [draft.filter]);
+  const activeToken = useMemo(() => getActiveSearchToken(filterFreeText), [filterFreeText]);
+  const appliedKeys = useMemo(() => {
+    const keys = getAppliedTagKeys(filterFreeText);
+    for (const chip of filterChips) keys.add(chip.key);
+    return keys;
+  }, [filterChips, filterFreeText]);
   const { candidates: tagCandidates, popularTags } = useTagSuggestions({
     enabled: draft.type === 'query' && filterFocused,
     token: activeToken.token,
@@ -162,9 +191,25 @@ export function HomeShelfDetailEditor({ draft, onChange }: HomeShelfDetailEditor
     (isQuery && !isLoadingQueryPreview && !isFetchingQueryPreview && queryTotal === 0);
 
   const handleAppendTag = (ns: string | null | undefined, text: string) => {
-    const nextFilter = toggleOrInsertTagQuery(draft.filter ?? '', ns, text, excludeNext);
-    onChange({ ...draft, filter: nextFilter });
+    if (activeToken.isTyping) {
+      const nextChips = upsertSearchTagChip(filterChips, ns, text, excludeNext || activeToken.isNeg);
+      const nextFreeText = removeActiveSearchToken(filterFreeText);
+      applyFilterState(nextChips, nextFreeText, true);
+    } else {
+      const nextChips = toggleSearchTagChip(filterChips, ns, text, excludeNext);
+      applyFilterState(nextChips, filterFreeText, true);
+    }
     setExcludeNext(false);
+    filterInputRef.current?.focus();
+  };
+
+  const handleRemoveFilterChip = (key: string) => {
+    applyFilterState(
+      filterChips.filter((c) => c.key !== key),
+      filterFreeText,
+      true
+    );
+    filterInputRef.current?.focus();
   };
 
   return (
@@ -312,18 +357,31 @@ export function HomeShelfDetailEditor({ draft, onChange }: HomeShelfDetailEditor
 
           {/* Tag / Search query */}
           <div className="space-y-2">
-            <label className="block space-y-1">
-              <span className="text-xs font-bold text-[var(--fg)]">{t('homeEditor.filterLabel')}</span>
-              <input
-                type="text"
-                value={draft.filter ?? ''}
-                onFocus={() => setFilterFocused(true)}
-                onChange={(e) => onChange({ ...draft, filter: e.target.value })}
-                placeholder={t('homeEditor.filterPlaceholder')}
+            <div className="space-y-1">
+              <span className="block text-xs font-bold text-[var(--fg)]">{t('homeEditor.filterLabel')}</span>
+              <SearchQueryChipInput
+                variant="field"
+                focused={filterFocused}
+                chips={filterChips}
+                inputValue={filterFreeText}
+                inputRef={filterInputRef}
                 maxLength={2000}
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--fg)] placeholder:text-[var(--fg-muted)] focus:border-[var(--accent)] focus:outline-none"
+                placeholder={filterChips.length > 0 ? t('search.placeholderMore') : t('homeEditor.filterPlaceholder')}
+                ariaLabel={t('homeEditor.filterLabel')}
+                onInputChange={onFilterInputChange}
+                onCompositionStart={onFilterCompositionStart}
+                onCompositionEnd={onFilterCompositionEnd}
+                onFocus={() => setFilterFocused(true)}
+                onKeyDown={(e) => {
+                  if (isImeComposingEvent(e, filterComposingRef)) return;
+                  if (e.key === 'Backspace' && filterFreeText === '' && filterChips.length > 0) {
+                    e.preventDefault();
+                    applyFilterState(filterChips.slice(0, -1), '', true);
+                  }
+                }}
+                onRemoveChip={handleRemoveFilterChip}
               />
-            </label>
+            </div>
 
             {filterFocused && (
               <div className="space-y-1.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2.5">
@@ -346,14 +404,20 @@ export function HomeShelfDetailEditor({ draft, onChange }: HomeShelfDetailEditor
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {(activeToken.isTyping ? tagCandidates : popularTags).map((tag) => {
-                    const key = `${tag.namespace ?? ''}:${tag.text}`;
+                    const ns = tag.namespace ?? '';
+                    const key = `${ns}:${tag.text}`;
+                    const applied = appliedKeys.has(`${ns.trim().toLowerCase()}:${tag.text.trim().toLowerCase()}`);
                     return (
                       <button
                         key={key}
                         type="button"
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => handleAppendTag(tag.namespace, tag.text)}
-                        className="rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--fg)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                        className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                          applied
+                            ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'border-[var(--border)] bg-[var(--bg)] text-[var(--fg)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                        }`}
                       >
                         {excludeNext ? '- ' : '+ '}
                         {tag.namespace ? `${tag.namespace}:${tag.text}` : tag.text}

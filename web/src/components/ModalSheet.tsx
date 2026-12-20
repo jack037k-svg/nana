@@ -51,7 +51,7 @@ export function ModalSheet({
         aria-hidden="true"
       />
       <div
-        className={`relative z-10 flex max-h-[90dvh] w-full ${maxWidthClass} flex-col overflow-hidden rounded-t-3xl bg-[var(--bg)] shadow-2xl sm:rounded-3xl`}
+        className={`relative z-10 flex max-h-[calc(var(--app-height)*0.9)] w-full ${maxWidthClass} flex-col overflow-hidden rounded-t-3xl bg-[var(--bg)] text-[var(--fg)] shadow-2xl sm:rounded-3xl`}
       >
         <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
           <h2 className="flex min-w-0 items-center gap-2 truncate text-base font-bold">{title}</h2>

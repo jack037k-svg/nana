@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { LoaderCircle } from 'lucide-react';
 import { useI18n } from '@/i18n';
@@ -124,11 +124,54 @@ export function ReaderPage() {
     onSafetyTimeout: handleSafetyTimeout,
   });
 
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.classList.add('reader-viewport-lock');
+    const themeMetas = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+    const prevContents = themeMetas.map((meta) => meta.getAttribute('content'));
+    for (const meta of themeMetas) {
+      meta.setAttribute('content', '#0c0d10');
+    }
+    return () => {
+      root.classList.remove('reader-viewport-lock');
+      themeMetas.forEach((meta, idx) => {
+        const prev = prevContents[idx];
+        if (prev === null) meta.removeAttribute('content');
+        else meta.setAttribute('content', prev);
+      });
+    };
+  }, []);
+
+  useEffect(() => {
+    let rafId = 0;
+    const resetScroll = () => {
+      window.scrollTo(0, 0);
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        window.scrollTo(0, 0);
+      });
+    };
+    const handleVisibilityChange = () => {
+      if (!document.hidden) resetScroll();
+    };
+    resetScroll();
+    window.addEventListener('orientationchange', resetScroll);
+    window.addEventListener('pageshow', resetScroll);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener('orientationchange', resetScroll);
+      window.removeEventListener('pageshow', resetScroll);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
   const currentLabel =
     nav.visiblePages.length === 2 ? `${nav.visiblePages[0]}-${nav.visiblePages[1]}` : `${nav.currentPage}`;
 
   return (
-    <div className="relative h-dvh w-screen overflow-hidden bg-[#0c0d10] text-white">
+    <div className="relative h-[var(--app-height)] w-full overflow-hidden bg-[#0c0d10] text-white">
       {nav.loadingFiles ? (
         <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-white/75">
           <LoaderCircle className="h-8 w-8 animate-spin text-[var(--accent)]" />
@@ -190,7 +233,7 @@ export function ReaderPage() {
       )}
 
       {!hud.hudVisible && settings.showPageIndicator && nav.totalPages > 0 && (
-        <div className="pointer-events-none fixed bottom-[calc(0.875rem+env(safe-area-inset-bottom,0px))] right-3.5 z-20 text-[12px] font-semibold leading-none text-white/60 tabular-nums [text-shadow:0_1px_4px_rgba(0,0,0,0.55)]">
+        <div className="pointer-events-none absolute bottom-[calc(0.875rem+env(safe-area-inset-bottom,0px))] right-3.5 z-20 text-[12px] font-semibold leading-none text-white/60 tabular-nums [text-shadow:0_1px_4px_rgba(0,0,0,0.55)]">
           {currentLabel}
         </div>
       )}

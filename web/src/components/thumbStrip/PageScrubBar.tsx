@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { api } from '@/api/client';
 import type { PageItem } from '@/api/types';
+import { computeScrubPageFromClientX, computeScrubPageFromKey } from './scrubMath';
 
 const THUMB_DEBOUNCE_MS = 80;
 
@@ -17,7 +18,7 @@ export interface PageScrubBarProps {
   onScrubStart?: () => void;
   onScrubEnd?: () => void;
   onChange: (page: number) => void;
-  onKeyUp?: React.KeyboardEventHandler<HTMLInputElement>;
+  onKeyUp?: React.KeyboardEventHandler<HTMLElement>;
   ariaLabel: string;
 }
 
@@ -37,6 +38,10 @@ export function PageScrubBar({
   ariaLabel,
 }: PageScrubBarProps) {
   const [internalDragging, setInternalDragging] = useState(false);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const draggingRef = useRef(false);
+  const activePointerIdRef = useRef<number | null>(null);
+  const lastEmittedRef = useRef<number | null>(null);
   const dragging = isScrubbing ?? internalDragging;
 
   const clampedValue = Math.min(Math.max(1, value), Math.max(1, totalPages));
@@ -51,6 +56,10 @@ export function PageScrubBar({
 
   // Reset cached bubble image state when archive changes
   useEffect(() => {
+    activePointerIdRef.current = null;
+    lastEmittedRef.current = null;
+    draggingRef.current = false;
+    setInternalDragging(false);
     setFallbackPages({});
     setDisplayedSrc('');
   }, [archiveId]);
@@ -97,24 +106,96 @@ export function PageScrubBar({
     img.src = candidateSrc;
   }, [archiveId, debouncedPage, displayedSrc, dragging, fallbackPages, pages, showThumbBubble]);
 
-  const handleStart = () => {
-    setInternalDragging(true);
-    onScrubStart?.();
+  const emitPageAtClientX = (clientX: number, force = false) => {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const next = computeScrubPageFromClientX(clientX, rect.left, rect.width, totalPages, rtl);
+    if (force || lastEmittedRef.current !== next) {
+      lastEmittedRef.current = next;
+      onChange(next);
+    }
   };
 
-  const handleEnd = () => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (activePointerIdRef.current !== null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    activePointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer capture failures
+    }
+    draggingRef.current = true;
+    setInternalDragging(true);
+    onScrubStart?.();
+    lastEmittedRef.current = null;
+    emitPageAtClientX(e.clientX, true);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current || activePointerIdRef.current !== e.pointerId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    emitPageAtClientX(e.clientX);
+  };
+
+  const finishDrag = (pointerId?: number) => {
+    if (pointerId !== undefined && activePointerIdRef.current !== null && activePointerIdRef.current !== pointerId) {
+      return;
+    }
+    if (!draggingRef.current) return;
+    activePointerIdRef.current = null;
+    lastEmittedRef.current = null;
+    draggingRef.current = false;
     setInternalDragging(false);
     onScrubEnd?.();
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore synthetic pointer release failures
+    }
+    finishDrag(e.pointerId);
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore synthetic pointer release failures
+    }
+    finishDrag(e.pointerId);
+  };
+
+  const handleLostPointerCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    finishDrag(e.pointerId);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const next = computeScrubPageFromKey(e.key, clampedValue, totalPages, rtl);
+    if (next === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (next !== clampedValue) onChange(next);
   };
 
   if (totalPages <= 1) return null;
 
   return (
     <div
-      className={`relative flex h-[22px] w-full select-none ${
+      className={`reader-scrub-bar relative flex h-[22px] w-full select-none ${
         alignBottom ? 'items-end pb-0.5' : 'items-center'
       }`}
-      style={{ filter: 'drop-shadow(0 4px 12px rgba(0, 0, 0, 0.42))' }}
     >
       {showThumbBubble && dragging && (
         <div
@@ -141,8 +222,14 @@ export function PageScrubBar({
       )}
 
       <div
-        className="relative h-[6px] w-full overflow-hidden rounded-full"
-        style={{ background: 'var(--reader-scrub-track)', backdropFilter: 'blur(10px)' }}
+        ref={trackRef}
+        className="reader-scrub-track relative h-[6px] w-full overflow-hidden rounded-full"
+        style={{
+          background: 'var(--reader-scrub-track)',
+          backdropFilter: 'blur(10px)',
+          WebkitBackdropFilter: 'blur(10px)',
+          boxShadow: '0 4px 12px rgba(0, 0, 0, 0.42)',
+        }}
       >
         <div
           className={`absolute inset-y-0 rounded-full transition-[width] duration-75 ${
@@ -152,20 +239,23 @@ export function PageScrubBar({
         />
       </div>
 
-      <input
-        type="range"
-        min={1}
-        max={totalPages}
-        value={clampedValue}
-        dir={rtl ? 'rtl' : 'ltr'}
-        onPointerDown={handleStart}
-        onPointerUp={handleEnd}
-        onPointerCancel={handleEnd}
-        onBlur={handleEnd}
-        onChange={(e) => onChange(Number(e.target.value))}
-        onKeyUp={onKeyUp}
-        className="reader-scrub-overlay"
+      <div
+        role="slider"
+        tabIndex={0}
         aria-label={ariaLabel}
+        aria-valuemin={1}
+        aria-valuemax={totalPages}
+        aria-valuenow={clampedValue}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+        onLostPointerCapture={handleLostPointerCapture}
+        onKeyDown={handleKeyDown}
+        onKeyUp={onKeyUp}
+        className={`reader-scrub-hitbox absolute inset-x-0 z-10 cursor-pointer ${
+          alignBottom ? '-top-1 -bottom-2.5' : '-top-2 -bottom-2'
+        }`}
       />
     </div>
   );

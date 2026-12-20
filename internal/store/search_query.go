@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"nana/internal/model"
@@ -31,7 +32,7 @@ type SearchParams struct {
 	SkipTotalCount    bool
 }
 
-// SearchToken represents one parsed comma-separated search term.
+// SearchToken represents one parsed space-separated search term.
 type SearchToken struct {
 	Neg       bool
 	Exact     bool
@@ -40,7 +41,9 @@ type SearchToken struct {
 	HasWild   bool
 }
 
-// ParseSearchTokens splits and parses a comma-separated search filter.
+// ParseSearchTokens splits and parses a space-separated search filter.
+// Half-width and full-width whitespace delimit AND terms outside double quotes;
+// commas are treated as literal characters.
 func ParseSearchTokens(raw string) []SearchToken {
 	if strings.TrimSpace(raw) == "" {
 		return nil
@@ -54,7 +57,7 @@ func ParseSearchTokens(raw string) []SearchToken {
 			cur.WriteRune(r)
 			continue
 		}
-		if r == ',' && !inQuotes {
+		if unicode.IsSpace(r) && !inQuotes {
 			if s := strings.TrimSpace(cur.String()); s != "" {
 				segments = append(segments, s)
 			}
@@ -107,6 +110,16 @@ func parseSingleSearchToken(seg string) (SearchToken, bool) {
 		candNS := strings.TrimSpace(s[:idx])
 		candText := strings.TrimSpace(s[idx+1:])
 		if model.IsValidTagNamespace(candNS) && candText != "" {
+			if len(candText) >= 2 && strings.HasPrefix(candText, `"`) && strings.HasSuffix(candText, `"`) {
+				candText = strings.TrimSpace(candText[1 : len(candText)-1])
+				if !tok.Exact && strings.HasSuffix(candText, "$") {
+					tok.Exact = true
+					candText = strings.TrimSpace(candText[:len(candText)-1])
+				}
+				if candText == "" {
+					return SearchToken{}, false
+				}
+			}
 			tok.Namespace = strings.ToLower(candNS)
 			s = candText
 		}

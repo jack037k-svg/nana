@@ -244,7 +244,7 @@ func TestSearchNaturalSortCJKAndFilters(t *testing.T) {
 	}
 
 	// 3. Exact tag + negation.
-	resNeg, err := st.Search(ctx, SearchParams{Filter: "artist:テスト作家$, -sci-fi$"})
+	resNeg, err := st.Search(ctx, SearchParams{Filter: "artist:テスト作家$ -sci-fi$"})
 	if err != nil || len(resNeg.Data) != 2 {
 		t.Fatalf("exact + negation failed: err=%v len=%d", err, len(resNeg.Data))
 	}
@@ -327,14 +327,14 @@ func TestSearchPerformance5000(t *testing.T) {
 	insertDur := time.Since(t0)
 
 	q0 := time.Now()
-	resTag, err := st.Search(ctx, SearchParams{Filter: "artist:author_042$, ファンタジー$", SortBy: "date_added", Order: "desc"})
+	resTag, err := st.Search(ctx, SearchParams{Filter: "artist:author_042$ ファンタジー$", SortBy: "date_added", Order: "desc"})
 	tagDur := time.Since(q0)
 	if err != nil || resTag.RecordsFiltered != 50 {
 		t.Fatalf("5000 tag search failed: err=%v filtered=%d", err, resTag.RecordsFiltered)
 	}
 
 	q1 := time.Now()
-	resFTS, err := st.Search(ctx, SearchParams{Filter: "冒険譚, -genre_01$", SortBy: "title", Order: "asc"})
+	resFTS, err := st.Search(ctx, SearchParams{Filter: "冒険譚 -genre_01$", SortBy: "title", Order: "asc"})
 	ftsDur := time.Since(q1)
 	if err != nil || resFTS.RecordsFiltered != 4800 {
 		t.Fatalf("5000 fts search failed: err=%v filtered=%d", err, resFTS.RecordsFiltered)
@@ -812,7 +812,7 @@ func BenchmarkStore5000(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			res, err := st.Search(ctx, SearchParams{Filter: "artist:author_042$, ファンタジー$", SortBy: "date_added", Order: "desc"})
+			res, err := st.Search(ctx, SearchParams{Filter: "artist:author_042$ ファンタジー$", SortBy: "date_added", Order: "desc"})
 			if err != nil || res.RecordsFiltered != 50 {
 				b.Fatalf("err=%v filtered=%d", err, res.RecordsFiltered)
 			}

@@ -36,15 +36,20 @@ export function ReaderTopBar({
 
   return (
     <header
-      style={{ background: 'var(--reader-top-scrim)', color: 'var(--reader-top-fg)' }}
-      className={`fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-2 px-3 pb-7 pt-safe-3 ${
+      className={`reader-top-bar pointer-events-none absolute inset-x-0 top-0 z-30 px-3 pt-safe-3 ${
         hudFadingOut
-          ? 'translate-y-0 opacity-0 pointer-events-none transition-opacity duration-300 ease-out'
+          ? 'translate-y-0 opacity-0 transition-opacity duration-300 ease-out'
           : hudVisible
             ? 'translate-y-0 opacity-100 transition-[opacity,transform] duration-200 ease-out'
-            : '-translate-y-full opacity-0 pointer-events-none transition-[opacity,transform] duration-200 ease-out'
+            : '-translate-y-full opacity-0 transition-[opacity,transform] duration-200 ease-out'
       }`}
     >
+      <div aria-hidden="true" className="reader-hud-backdrop reader-hud-backdrop-top" />
+      <div
+        className={`relative z-10 flex items-center justify-between gap-2 ${
+          hudVisible && !hudFadingOut ? 'pointer-events-auto' : 'pointer-events-none'
+        }`}
+      >
       <div className="flex min-w-0 items-center gap-2.5">
         <button
           type="button"
@@ -55,7 +60,7 @@ export function ReaderTopBar({
           <ArrowLeft className="h-[19px] w-[19px]" />
         </button>
         <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="truncate text-[13px] font-bold leading-none dark:[text-shadow:0_1px_4px_rgba(0,0,0,0.45)]">
+          <h1 className="truncate text-[13px] font-bold leading-none [text-shadow:0_1px_6px_rgba(0,0,0,0.65)]">
             {archive?.title || t('common.loading')}
           </h1>
           {artistTag && (
@@ -115,6 +120,7 @@ export function ReaderTopBar({
         >
           {isFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
         </button>
+      </div>
       </div>
     </header>
   );

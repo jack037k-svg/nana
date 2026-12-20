@@ -73,8 +73,8 @@ export function ReaderViewport({
     const imageFitClass =
       fitMode === 'contain'
         ? spread && items.length === 2
-          ? 'max-h-[100dvh] max-w-[50vw] object-contain'
-          : 'max-h-[100dvh] max-w-[100vw] object-contain'
+          ? 'max-h-[var(--app-height)] max-w-[50%] object-contain'
+          : 'max-h-[var(--app-height)] max-w-full object-contain'
         : fitMode === 'width'
           ? spread && items.length === 2
             ? 'w-1/2 h-auto object-contain'
@@ -131,7 +131,7 @@ export function ReaderViewport({
     <div
       ref={containerRef}
       {...pointerHandlers}
-      className="relative h-dvh w-screen select-none overflow-hidden bg-[#0c0d10] touch-none"
+      className="relative h-full w-full select-none overflow-hidden bg-[#0c0d10] touch-none"
     >
       <div ref={trackRef} className="relative h-full w-full will-change-transform">
         {leftSlotSpread && (

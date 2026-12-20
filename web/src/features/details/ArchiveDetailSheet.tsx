@@ -403,7 +403,7 @@ export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps
           aria-hidden="true"
         />
 
-        <div className="relative z-10 flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-[var(--border)] bg-[var(--bg)] shadow-2xl md:max-h-[88dvh] md:flex-row md:rounded-3xl">
+        <div className="relative z-10 flex max-h-[calc(var(--app-height)*0.92)] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-[var(--border)] bg-[var(--bg)] text-[var(--fg)] shadow-2xl md:max-h-[calc(var(--app-height)*0.88)] md:flex-row md:rounded-3xl">
           {/* Desktop left inspector column */}
           <aside className="relative z-20 hidden md:flex md:w-[216px] md:shrink-0 md:flex-col md:gap-3 md:border-r md:border-[var(--border)] md:bg-[var(--surface)] md:p-5">
             <button

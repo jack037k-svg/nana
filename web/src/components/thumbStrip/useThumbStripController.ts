@@ -226,7 +226,7 @@ export function useThumbStripController({
     centerStrip(v, 'instant');
   };
 
-  const handleScrubKeyUp = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const handleScrubKeyUp = (e: React.KeyboardEvent<HTMLElement>) => {
     if (
       e.key === 'ArrowLeft' ||
       e.key === 'ArrowRight' ||

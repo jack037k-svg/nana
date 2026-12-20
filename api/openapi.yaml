@@ -1163,17 +1163,17 @@ openapi: 3.1.0
 paths:
   /archives:
     get:
-      description: List and search archives with filtering, sorting, and offset-based pagination. The filter is a comma-separated AND expression; prefix a term with - to negate and suffix it with $ for an exact match.
+      description: List and search archives with filtering, sorting, and offset-based pagination. The filter is a space-separated AND expression (half-width or full-width whitespace; wrap terms containing spaces in double quotes); prefix a term with - to negate and suffix it with $ for an exact match. Commas are treated as literal characters.
       operationId: listArchives
       parameters:
-        - description: "Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search."
+        - description: "Search expression: space-separated AND terms (half-width or full-width whitespace; wrap terms containing spaces in double quotes); prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search. Commas are treated as literal characters."
           explode: false
           in: query
           name: filter
           schema:
-            description: "Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search."
+            description: "Search expression: space-separated AND terms (half-width or full-width whitespace; wrap terms containing spaces in double quotes); prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search. Commas are treated as literal characters."
             examples:
-              - artist:テスト作家, -fantasy
+              - artist:テスト作家 -fantasy
             maxLength: 2000
             type: string
         - description: Category tag value to restrict to (matched as category:<value>)
@@ -1363,12 +1363,12 @@ paths:
             description: Category tag value to restrict to
             maxLength: 200
             type: string
-        - description: "Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search."
+        - description: "Search expression: space-separated AND terms (half-width or full-width whitespace; wrap terms containing spaces in double quotes); prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search. Commas are treated as literal characters."
           explode: false
           in: query
           name: filter
           schema:
-            description: "Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search."
+            description: "Search expression: space-separated AND terms (half-width or full-width whitespace; wrap terms containing spaces in double quotes); prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search. Commas are treated as literal characters."
             maxLength: 2000
             type: string
         - description: Number of random archives to return

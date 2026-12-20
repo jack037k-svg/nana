@@ -37,6 +37,18 @@ export function ToastHost() {
           {toast.tone === 'error' && <CircleAlert className="h-4 w-4 shrink-0 text-rose-500" />}
           {toast.tone === 'info' && <Info className="h-4 w-4 shrink-0 text-[var(--accent)]" />}
           <span className="leading-snug">{toast.message}</span>
+          {toast.action && (
+            <button
+              type="button"
+              onClick={() => {
+                dismissToast(toast.id);
+                void toast.action?.onClick();
+              }}
+              className="shrink-0 whitespace-nowrap rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-bold text-[var(--accent)] transition hover:opacity-85"
+            >
+              {toast.action.label}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => dismissToast(toast.id)}

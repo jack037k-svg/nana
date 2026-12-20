@@ -9,6 +9,7 @@ import {
   normalizeLanguage,
   normalizeShelfThumbSize,
   normalizeSidebarNavItems,
+  normalizeTagViewMode,
   normalizeVerticalAutoScrollMode,
   normalizeVerticalTapDirection,
   readLegacyHomeShelfFlags,
@@ -19,6 +20,25 @@ import {
 describe('settings normalization and persistence', () => {
   beforeEach(() => {
     resetSettings();
+  });
+
+  it('normalizes tagViewMode to list/single/rows, maps legacy mosaic to single, and round-trips via JSON', () => {
+    expect(DEFAULT_SETTINGS.tagViewMode).toBe('single');
+    expect(normalizeTagViewMode('list')).toBe('list');
+    expect(normalizeTagViewMode('single')).toBe('single');
+    expect(normalizeTagViewMode('rows')).toBe('rows');
+    expect(normalizeTagViewMode('mosaic')).toBe('single');
+    expect(normalizeTagViewMode('invalid')).toBe('single');
+    expect(normalizeTagViewMode(undefined)).toBe('single');
+
+    expect(importSettingsJSON(JSON.stringify({ tagViewMode: 'mosaic' }))).toBe(true);
+    expect(JSON.parse(exportSettingsJSON()).tagViewMode).toBe('single');
+
+    updateSettings({ tagViewMode: 'rows' });
+    const exported = exportSettingsJSON();
+    resetSettings();
+    expect(importSettingsJSON(exported)).toBe(true);
+    expect(JSON.parse(exportSettingsJSON()).tagViewMode).toBe('rows');
   });
 
   it('normalizes shelfThumbSize to sm/md/lg with sm default', () => {

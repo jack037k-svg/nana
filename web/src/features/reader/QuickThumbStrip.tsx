@@ -38,6 +38,7 @@ export function QuickThumbStrip({
       }
       rtl={rtl}
       zIndexClass="z-40"
+      positionClass="absolute"
       showBackdrop={false}
       onSelectPage={onSelectPage}
       onScrubCommit={onScrubCommit}

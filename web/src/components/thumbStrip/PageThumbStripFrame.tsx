@@ -13,6 +13,7 @@ export interface PageThumbStripFrameProps {
   isPageActive: (pageIndex: number, previewPage: number | null) => boolean;
   rtl: boolean;
   zIndexClass?: string;
+  positionClass?: 'fixed' | 'absolute';
   showBackdrop?: boolean;
   renderHeader: (state: {
     previewPage: number | null;
@@ -33,6 +34,7 @@ export function PageThumbStripFrame({
   isPageActive,
   rtl,
   zIndexClass = 'z-40',
+  positionClass = 'fixed',
   showBackdrop = false,
   renderHeader,
   emptyState,
@@ -74,13 +76,13 @@ export function PageThumbStripFrame({
     <>
       {showBackdrop && (
         <div
-          className={`fixed inset-0 ${zIndexClass} bg-black/15`}
+          className={`${positionClass} inset-0 ${zIndexClass} bg-black/15`}
           onClick={onClose}
           aria-hidden="true"
         />
       )}
       <div
-        className={`fixed inset-x-0 bottom-0 ${zIndexClass} mx-auto max-w-xl px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]`}
+        className={`${positionClass} inset-x-0 bottom-0 ${zIndexClass} mx-auto max-w-xl px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]`}
         onClick={(e) => e.stopPropagation()}
       >
         <div

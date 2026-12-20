@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import type { TagStat } from '@/api/types';
 import { TagChip } from '@/components/TagChip';
+import { isImeComposingEvent } from '@/hooks/useImeSyncedInput';
 import { useOutsideClick } from '@/hooks/useOutsideClick';
 import { useTagSuggestions } from '@/hooks/useTagSuggestions';
 import { useI18n } from '@/i18n';
@@ -34,6 +35,8 @@ export function TagChipEditor({ value, onChange }: TagChipEditorProps) {
   const [highlightKey, setHighlightKey] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const addInputComposingRef = useRef(false);
+  const editInputComposingRef = useRef(false);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -216,7 +219,17 @@ export function TagChipEditor({ value, onChange }: TagChipEditorProps) {
                       autoFocus
                       value={editValue}
                       onChange={(e) => setEditValue(e.target.value)}
+                      onCompositionStart={() => {
+                        editInputComposingRef.current = true;
+                      }}
+                      onCompositionEnd={() => {
+                        editInputComposingRef.current = false;
+                      }}
                       onKeyDown={(e) => {
+                        if (isImeComposingEvent(e, editInputComposingRef)) {
+                          e.stopPropagation();
+                          return;
+                        }
                         if (e.key === 'Enter') {
                           e.preventDefault();
                           commitInlineEdit();
@@ -298,7 +311,17 @@ export function TagChipEditor({ value, onChange }: TagChipEditorProps) {
             if (!panelOpen) setPanelOpen(true);
           }}
           onFocus={() => setPanelOpen(true)}
+          onCompositionStart={() => {
+            addInputComposingRef.current = true;
+          }}
+          onCompositionEnd={() => {
+            addInputComposingRef.current = false;
+          }}
           onKeyDown={(e) => {
+            if (isImeComposingEvent(e, addInputComposingRef)) {
+              e.stopPropagation();
+              return;
+            }
             if (e.key === 'Escape') {
               setPanelOpen(false);
               resetActiveIndex();

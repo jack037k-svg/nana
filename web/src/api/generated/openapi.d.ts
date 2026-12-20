@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * List and search archives
-         * @description List and search archives with filtering, sorting, and offset-based pagination. The filter is a comma-separated AND expression; prefix a term with - to negate and suffix it with $ for an exact match.
+         * @description List and search archives with filtering, sorting, and offset-based pagination. The filter is a space-separated AND expression (half-width or full-width whitespace; wrap terms containing spaces in double quotes); prefix a term with - to negate and suffix it with $ for an exact match. Commas are treated as literal characters.
          */
         get: operations["listArchives"];
         put?: never;
@@ -1347,7 +1347,7 @@ export interface operations {
     listArchives: {
         parameters: {
             query?: {
-                /** @description Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search. */
+                /** @description Search expression: space-separated AND terms (half-width or full-width whitespace; wrap terms containing spaces in double quotes); prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search. Commas are treated as literal characters. */
                 filter?: string;
                 /** @description Category tag value to restrict to (matched as category:<value>) */
                 category?: string;
@@ -1479,7 +1479,7 @@ export interface operations {
             query?: {
                 /** @description Category tag value to restrict to */
                 category?: string;
-                /** @description Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search. */
+                /** @description Search expression: space-separated AND terms (half-width or full-width whitespace; wrap terms containing spaces in double quotes); prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search. Commas are treated as literal characters. */
                 filter?: string;
                 /** @description Number of random archives to return */
                 count?: number;

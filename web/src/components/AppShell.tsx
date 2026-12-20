@@ -11,11 +11,12 @@ import { SidebarNavList } from './SidebarNavList';
 interface AppShellProps {
   title: string;
   onTitleClick?: () => void;
+  headerLeft?: React.ReactNode;
   headerRight?: React.ReactNode;
   children: React.ReactNode;
 }
 
-export function AppShell({ title, onTitleClick, headerRight, children }: AppShellProps) {
+export function AppShell({ title, onTitleClick, headerLeft, headerRight, children }: AppShellProps) {
   const { locale, t, formatCount } = useI18n();
   const isDesktop = useIsDesktop();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -112,10 +113,10 @@ export function AppShell({ title, onTitleClick, headerRight, children }: AppShel
   );
 
   return (
-    <div className="flex min-h-dvh bg-[var(--bg)] text-[var(--fg)]">
+    <div className="flex min-h-[var(--app-height)] bg-[var(--bg)] text-[var(--fg)]">
       {/* Desktop persistent sidebar (mounted only on desktop viewports) */}
       {isDesktop && (
-        <aside className="sticky top-0 h-dvh w-76 shrink-0 border-r border-[var(--border)]">
+        <aside className="sticky top-0 h-[var(--app-height)] w-76 shrink-0 border-r border-[var(--border)]">
           {sidebarContent}
         </aside>
       )}
@@ -134,24 +135,28 @@ export function AppShell({ title, onTitleClick, headerRight, children }: AppShel
       <div className="flex min-w-0 flex-1 flex-col overflow-x-clip">
         <header className="sticky top-0 z-20 bg-[var(--bg)]/90 px-4 pb-2.5 pt-safe-4 backdrop-blur-md sm:px-8 sm:pb-3">
           <div className="mx-auto flex w-full max-w-[1600px] items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(true)}
-                className="-ml-1.5 rounded-full p-2 text-[var(--fg)] hover:bg-[var(--surface-2)] lg:hidden"
-                aria-label={t('nav.openMenu')}
-              >
-                <Menu className="h-5 w-5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleHeaderTitleClick}
-                className="-ml-1.5 min-w-0 truncate rounded-xl px-1.5 py-0.5 text-left transition hover:bg-[var(--surface-2)]/70 active:opacity-70"
-                title={onTitleClick ? t('nav.resetToDefaultView') : t('nav.scrollToTop')}
-              >
-                <h1 className="truncate text-lg font-bold tracking-tight sm:text-xl">{title}</h1>
-              </button>
-            </div>
+            {headerLeft ? (
+              <div className="flex min-w-0 items-center">{headerLeft}</div>
+            ) : (
+              <div className="flex min-w-0 items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(true)}
+                  className="-ml-1.5 rounded-full p-2 text-[var(--fg)] hover:bg-[var(--surface-2)] lg:hidden"
+                  aria-label={t('nav.openMenu')}
+                >
+                  <Menu className="h-5 w-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleHeaderTitleClick}
+                  className="-ml-1.5 min-w-0 truncate rounded-xl px-1.5 py-0.5 text-left transition hover:bg-[var(--surface-2)]/70 active:opacity-70"
+                  title={onTitleClick ? t('nav.resetToDefaultView') : t('nav.scrollToTop')}
+                >
+                  <h1 className="truncate text-lg font-bold tracking-tight sm:text-xl">{title}</h1>
+                </button>
+              </div>
+            )}
             <div className="flex shrink-0 items-center gap-1.5">{headerRight}</div>
           </div>
         </header>

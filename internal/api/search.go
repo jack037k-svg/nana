@@ -10,7 +10,7 @@ import (
 )
 
 type archiveListInput struct {
-	Filter            string `query:"filter" doc:"Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search." example:"artist:テスト作家, -fantasy" maxLength:"2000"`
+	Filter            string `query:"filter" doc:"Search expression: space-separated AND terms (half-width or full-width whitespace; wrap terms containing spaces in double quotes); prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search. Commas are treated as literal characters." example:"artist:テスト作家 -fantasy" maxLength:"2000"`
 	Category          string `query:"category" doc:"Category tag value to restrict to (matched as category:<value>)" maxLength:"200"`
 	Offset            int    `query:"offset" doc:"Pagination offset (0-based)" default:"0" minimum:"0"`
 	Limit             int    `query:"limit" doc:"Page size; 0 uses the server default" minimum:"0" maximum:"1000"`
@@ -83,7 +83,7 @@ func (s *Server) listArchives(ctx context.Context, in *archiveListInput) (*archi
 
 type archiveRandomInput struct {
 	Category          string `query:"category" doc:"Category tag value to restrict to" maxLength:"200"`
-	Filter            string `query:"filter" doc:"Search expression: comma-separated AND terms; prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search." maxLength:"2000"`
+	Filter            string `query:"filter" doc:"Search expression: space-separated AND terms (half-width or full-width whitespace; wrap terms containing spaces in double quotes); prefix a term with - to negate; suffix a term with $ for exact match; use namespace:text for namespaced tags; bare terms match title, summary, and tags via full-text search. Commas are treated as literal characters." maxLength:"2000"`
 	Count             int    `query:"count" doc:"Number of random archives to return" default:"10" minimum:"1" maximum:"500"`
 	NewOnly           bool   `query:"newOnly" doc:"Only archives marked new"`
 	FavoriteOnly      bool   `query:"favoriteOnly" doc:"Only favorited archives"`
@@ -126,7 +126,7 @@ func (s *Server) registerSearch(api huma.API) {
 		Path:        "/archives",
 		Summary:     "List and search archives",
 		Tags:        []string{"Archives"},
-		Description: "List and search archives with filtering, sorting, and offset-based pagination. The filter is a comma-separated AND expression; prefix a term with - to negate and suffix it with $ for an exact match.",
+		Description: "List and search archives with filtering, sorting, and offset-based pagination. The filter is a space-separated AND expression (half-width or full-width whitespace; wrap terms containing spaces in double quotes); prefix a term with - to negate and suffix it with $ for an exact match. Commas are treated as literal characters.",
 	}, s.listArchives)
 
 	huma.Register(api, huma.Operation{

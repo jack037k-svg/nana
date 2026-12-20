@@ -277,7 +277,14 @@ export function useReaderNavigation({
         else stopAutoScroll();
         return;
       }
-      if (isDetailOpen || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (
+        isDetailOpen ||
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        (e.target instanceof HTMLElement && e.target.getAttribute('role') === 'slider')
+      ) {
+        return;
+      }
       switch (e.key) {
         case 'ArrowLeft':
         case 'a':

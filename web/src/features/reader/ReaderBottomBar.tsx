@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { Play, SkipBack, SkipForward, Square } from 'lucide-react';
 import type { PageItem } from '@/api/types';
 import { useI18n } from '@/i18n';
@@ -66,6 +67,43 @@ export function ReaderBottomBar({
   const { t } = useI18n();
   const autoScrollDeg = Math.round((autoScrollProgress * 360) % 360);
 
+  const [scrubPage, setScrubPage] = useState<number | null>(null);
+  const pointerScrubbingRef = useRef(false);
+  const scrubPageRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    pointerScrubbingRef.current = false;
+    scrubPageRef.current = null;
+    setScrubPage(null);
+  }, [archiveId, showThumbs]);
+
+  const handleScrubStart = () => {
+    pointerScrubbingRef.current = true;
+    onScrubStart();
+  };
+
+  const handleScrubChange = (page: number) => {
+    if (pointerScrubbingRef.current) {
+      scrubPageRef.current = page;
+      setScrubPage(page);
+      return;
+    }
+    scrubPageRef.current = null;
+    setScrubPage(null);
+    if (page !== currentPage) onJumpToPage(page);
+  };
+
+  const handleScrubEnd = () => {
+    pointerScrubbingRef.current = false;
+    const committed = scrubPageRef.current;
+    scrubPageRef.current = null;
+    setScrubPage(null);
+    if (committed !== null && committed !== currentPage) {
+      onJumpToPage(committed);
+    }
+    onScrubEnd();
+  };
+
   const leftHandler = rtl ? onNextEpisode : onPrevEpisode;
   const rightHandler = rtl ? onPrevEpisode : onNextEpisode;
   const leftLabel = rtl ? t('reader.nextEpisodeLabel') : t('reader.prevEpisodeLabel');
@@ -73,7 +111,7 @@ export function ReaderBottomBar({
 
   return (
     <footer
-      className={`pointer-events-none fixed inset-x-0 bottom-0 z-30 ${
+      className={`pointer-events-none absolute inset-x-0 bottom-0 z-30 pt-7 ${
         hudFadingOut
           ? 'translate-y-0 opacity-0 transition-opacity duration-300 ease-out'
           : hudVisible && !showThumbs
@@ -81,8 +119,9 @@ export function ReaderBottomBar({
             : 'translate-y-full opacity-0 transition-[opacity,transform] duration-200 ease-out'
       }`}
     >
+      <div aria-hidden="true" className="reader-hud-backdrop reader-hud-backdrop-bottom" />
       <div
-        className={`mx-auto w-full max-w-md space-y-1.5 px-3.5 pb-[calc(4px+env(safe-area-inset-bottom,0px))] ${
+        className={`relative z-10 mx-auto w-full max-w-md space-y-1.5 px-3.5 pb-[calc(4px+env(safe-area-inset-bottom,0px))] ${
           hudVisible && !showThumbs && !hudFadingOut ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
       >
@@ -118,13 +157,13 @@ export function ReaderBottomBar({
               title={t('reader.openThumbStrip')}
               aria-label={t('reader.openThumbStrip')}
             >
-              <span>{currentLabel}</span>
+              <span>{scrubPage != null ? scrubPage : currentLabel}</span>
               <span className="font-semibold opacity-60">/ {totalPages || '?'}</span>
             </button>
           </div>
 
           <div
-            className={`inline-flex shrink-0 items-center rounded-full border p-[2px] transition-colors ${
+            className={`inline-flex shrink-0 items-center rounded-full border p-[2px] ${
               autoScrollActive ? 'reader-float-btn' : 'border-transparent bg-transparent'
             }`}
           >
@@ -186,7 +225,7 @@ export function ReaderBottomBar({
                     }
                   : undefined
               }
-              className={`flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full p-[2.5px] transition focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] active:scale-90 ${
+              className={`flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full p-[2.5px] transition-[transform,filter] focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] active:scale-90 ${
                 autoScrollActive ? '' : 'reader-float-btn hover:brightness-110'
               }`}
               title={autoScrollActive ? t('reader.stopAutoScroll') : t('reader.startAutoScroll')}
@@ -211,14 +250,14 @@ export function ReaderBottomBar({
           <PageScrubBar
             archiveId={archiveId}
             pages={pages}
-            value={currentPage}
+            value={scrubPage ?? currentPage}
             totalPages={totalPages}
             rtl={rtl}
             showThumbBubble
             alignBottom
-            onScrubStart={onScrubStart}
-            onScrubEnd={onScrubEnd}
-            onChange={onJumpToPage}
+            onScrubStart={handleScrubStart}
+            onScrubEnd={handleScrubEnd}
+            onChange={handleScrubChange}
             ariaLabel={t('reader.scrubPage')}
           />
         )}

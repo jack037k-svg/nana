@@ -128,9 +128,9 @@ export function VerticalReader({
 
   const imgFitClass =
     fitMode === 'height'
-      ? 'mx-auto block h-[100dvh] w-auto max-w-none select-none'
+      ? 'mx-auto block h-[var(--app-height)] w-auto max-w-none select-none'
       : fitMode === 'contain'
-        ? 'mx-auto block h-auto max-h-[100dvh] w-auto max-w-full object-contain select-none'
+        ? 'mx-auto block h-auto max-h-[var(--app-height)] w-auto max-w-full object-contain select-none'
         : 'mx-auto block h-auto w-full select-none';
 
   return (
@@ -138,7 +138,7 @@ export function VerticalReader({
       ref={scrollerRef}
       tabIndex={-1}
       {...scrollerHandlers}
-      className={`h-dvh w-screen overflow-y-auto bg-[#0c0d10] outline-none ${scrollerPaddingClass} ${
+      className={`h-full w-full overflow-y-auto bg-[#0c0d10] outline-none ${scrollerPaddingClass} ${
         allowsHorizontalScroll ? 'overflow-x-auto' : 'overflow-x-hidden'
       }`}
       style={{
@@ -175,7 +175,7 @@ export function VerticalReader({
           const wrapperStyle = isUnmounted
             ? { height: `${Math.round(computedHeight)}px` }
             : isFailed
-              ? { minHeight: '32dvh' }
+              ? { minHeight: 'calc(var(--app-height) * 0.32)' }
               : isPendingFirstLoad
                 ? { minHeight: `${fallbackHeight}px` }
                 : undefined;

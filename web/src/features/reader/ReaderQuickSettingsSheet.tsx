@@ -22,7 +22,7 @@ export function ReaderQuickSettingsSheet({ open, pages, onClose }: ReaderQuickSe
       title={t('reader.settings')}
       maxWidthClass="max-w-md"
       zIndexClass="z-45"
-      bodyClassName="space-y-3 overflow-y-auto px-4 pt-4 pb-safe-5 text-[var(--fg)]"
+      bodyClassName="space-y-3 overflow-y-auto px-4 pt-4 pb-safe-5"
     >
       <ReaderSettingsPanel previewUrls={previewUrls} />
     </ModalSheet>

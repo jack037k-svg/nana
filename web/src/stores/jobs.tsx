@@ -5,10 +5,21 @@ import type { JobStatus, JobTask } from '@/api/types';
 import { t, translateErrorMessage } from '@/i18n';
 import { formatJobSummary, getJobLabelKey } from '@/lib/jobFormat';
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void | Promise<void>;
+}
+
 export interface ToastItem {
   id: string;
   message: string;
   tone: 'info' | 'success' | 'error';
+  action?: ToastAction;
+}
+
+export interface NotifyOptions {
+  action?: ToastAction;
+  durationMs?: number;
 }
 
 export interface JobsStateValue {
@@ -20,7 +31,7 @@ export interface JobsStateValue {
 }
 
 export interface JobsActionsValue {
-  notify: (message: string, tone?: ToastItem['tone']) => void;
+  notify: (message: string, tone?: ToastItem['tone'], options?: NotifyOptions) => void;
   dismissToast: (id: string) => void;
   trackJob: (jobId: number, task: JobTask, onDone?: () => void) => void;
   cancelJob: (jobId: number) => Promise<void>;
@@ -51,12 +62,13 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  const notify = useCallback((message: string, tone: ToastItem['tone'] = 'info') => {
+  const notify = useCallback((message: string, tone: ToastItem['tone'] = 'info', options?: NotifyOptions) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+    const duration = options?.durationMs ?? (options?.action ? 6000 : 4500);
+    setToasts((prev) => [...prev.slice(-3), { id, message, tone, action: options?.action }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 4500);
+    }, duration);
   }, []);
 
   const syncJobs = useCallback(

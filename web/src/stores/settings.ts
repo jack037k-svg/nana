@@ -10,7 +10,7 @@ export interface SidebarNavItemConfig {
   id: SidebarNavId;
   visible: boolean;
 }
-export type TagViewMode = 'single' | 'mosaic' | 'rows';
+export type TagViewMode = 'list' | 'single' | 'rows';
 export type LibrarySortBy = 'random' | 'title' | 'lastread' | 'date_added' | 'artist' | 'favorited';
 export type SortOrder = 'asc' | 'desc';
 export type TagSortBy = 'count' | 'name' | 'random';
@@ -36,7 +36,7 @@ export const DEFAULT_SIDEBAR_NAV_ITEMS: readonly SidebarNavItemConfig[] = [
 const VALID_SIDEBAR_NAV_IDS = new Set<string>(DEFAULT_SIDEBAR_NAV_ITEMS.map((item) => item.id));
 const VALID_THEMES = new Set<ThemeMode>(['system', 'light', 'dark']);
 const VALID_VIEW_MODES = new Set<ViewMode>(['grid', 'list']);
-const VALID_TAG_VIEW_MODES = new Set<TagViewMode>(['single', 'mosaic', 'rows']);
+const VALID_TAG_VIEW_MODES = new Set<TagViewMode>(['list', 'single', 'rows']);
 const VALID_TAG_SORT_BY = new Set<TagSortBy>(['count', 'name', 'random']);
 const VALID_LIBRARY_SORT_BY = new Set<LibrarySortBy>(['random', 'title', 'lastread', 'date_added', 'artist', 'favorited']);
 const VALID_SORT_ORDERS = new Set<SortOrder>(['asc', 'desc']);
@@ -101,6 +101,11 @@ export function resolveLocale(setting: LanguageSetting): Locale {
 
 export function normalizeShelfThumbSize(value: unknown): ShelfThumbSize {
   return value === 'sm' || value === 'md' || value === 'lg' ? value : 'sm';
+}
+
+export function normalizeTagViewMode(value: unknown): TagViewMode {
+  if (value === 'mosaic') return 'single';
+  return pickFromSet(value, VALID_TAG_VIEW_MODES, DEFAULT_SETTINGS.tagViewMode);
 }
 
 export function normalizeVerticalAutoScrollMode(value: unknown): VerticalAutoScrollMode {
@@ -230,7 +235,7 @@ function normalizeSettings(raw: unknown): NanaSettings {
     viewMode: pickFromSet(parsed.viewMode, VALID_VIEW_MODES, DEFAULT_SETTINGS.viewMode),
     shelfThumbSize: normalizeShelfThumbSize(parsed.shelfThumbSize),
     sidebarNavItems: normalizeSidebarNavItems(parsed.sidebarNavItems),
-    tagViewMode: pickFromSet(parsed.tagViewMode, VALID_TAG_VIEW_MODES, DEFAULT_SETTINGS.tagViewMode),
+    tagViewMode: normalizeTagViewMode(parsed.tagViewMode),
     tagSortBy: pickFromSet(parsed.tagSortBy, VALID_TAG_SORT_BY, DEFAULT_SETTINGS.tagSortBy),
     librarySortBy: pickFromSet(parsed.librarySortBy, VALID_LIBRARY_SORT_BY, DEFAULT_SETTINGS.librarySortBy),
     librarySortOrder: pickFromSet(parsed.librarySortOrder, VALID_SORT_ORDERS, DEFAULT_SETTINGS.librarySortOrder),

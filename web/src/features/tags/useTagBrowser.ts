@@ -24,8 +24,6 @@ export interface DisplayTagItem {
 export const PREVIEW_CHUNK_SIZE = 16;
 export const MAX_WORKS_PER_ROW = 12;
 
-export const VIEW_MODE_CYCLE: TagViewMode[] = ['single', 'mosaic', 'rows'];
-
 const TAG_VIEW_STORAGE_PREFIX = 'nana.tagview.v1:';
 
 interface SavedTagView {
@@ -61,7 +59,24 @@ function saveTagView(mode: 'tags' | 'artists', view: Required<SavedTagView>) {
   }
 }
 
-export function useTagBrowser(mode: 'tags' | 'artists') {
+function sortDisplayItems(
+  items: DisplayTagItem[],
+  sortBy: TagSortBy,
+  randomSeed: number,
+  locale: ReturnType<typeof useLocale>
+): DisplayTagItem[] {
+  if (sortBy === 'name') {
+    return [...items].sort((a, b) => compareStrings(a.displayLabel, b.displayLabel, locale));
+  }
+  if (sortBy === 'random') {
+    return shuffleArray(items, createSeededRng(randomSeed));
+  }
+  return [...items].sort(
+    (a, b) => b.stat.count - a.stat.count || compareStrings(a.displayLabel, b.displayLabel, locale)
+  );
+}
+
+export function useTagBrowser(mode: 'tags' | 'artists', managing = false) {
   const settings = useSettings();
   const locale = useLocale();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -135,7 +150,8 @@ export function useTagBrowser(mode: 'tags' | 'artists') {
     saveTagView(mode, { visibleCount, randomSeed });
   }, [mode, visibleCount, randomSeed]);
 
-  const tagViewMode = settings.tagViewMode;
+  const tagViewMode: TagViewMode = settings.tagViewMode;
+  const effectiveViewMode: TagViewMode = managing ? 'list' : tagViewMode;
   const sortBy: TagSortBy = settings.tagSortBy;
 
   const prevModeRef = useRef(mode);
@@ -147,25 +163,43 @@ export function useTagBrowser(mode: 'tags' | 'artists') {
   }, [mode, clearTagViewParams]);
 
   const { data: allStats = [], isLoading } = useTagStats(true, true);
-  const stats = useMemo(
-    () => allStats.filter((s) => (tagVisibility === 'hidden' ? !!s.hidden : !s.hidden)),
-    [allStats, tagVisibility]
+
+  const allModeStats = useMemo(
+    () =>
+      allStats.filter((s) =>
+        mode === 'artists' ? s.namespace === 'artist' : s.namespace !== 'artist'
+      ),
+    [allStats, mode]
+  );
+
+  const { visibleTotalCount, hiddenTotalCount } = useMemo(() => {
+    let visible = 0;
+    let hidden = 0;
+    for (const s of allModeStats) {
+      if (s.hidden) hidden += 1;
+      else visible += 1;
+    }
+    return { visibleTotalCount: visible, hiddenTotalCount: hidden };
+  }, [allModeStats]);
+
+  const modeStats = useMemo(
+    () => allModeStats.filter((s) => (tagVisibility === 'hidden' ? !!s.hidden : !s.hidden)),
+    [allModeStats, tagVisibility]
   );
 
   const groups = useMemo(() => {
-    const all = groupTagStatsByNamespace(stats, locale);
+    const all = groupTagStatsByNamespace(modeStats, locale);
     return mode === 'artists'
       ? all.filter((g) => g.namespace === 'artist')
       : all.filter((g) => g.namespace !== 'artist');
-  }, [stats, mode, locale]);
+  }, [modeStats, mode, locale]);
 
   const knownNamespaces = useMemo(
     () => new Set(groups.map((g) => g.namespace)),
     [groups]
   );
-  // Fall back to the directory when `ns` names nothing under the current
-  // visibility tab (or was hand-edited). While stats are loading the spinner
-  // covers the transition, so the raw value is kept until then.
+
+  // Fall back to 'all' when `ns` names nothing under the current visibility filter.
   const selectedNs =
     mode === 'artists'
       ? 'artist'
@@ -173,12 +207,9 @@ export function useTagBrowser(mode: 'tags' | 'artists') {
         ? rawNs
         : 'all';
   const effectiveNs = mode === 'artists' ? 'artist' : selectedNs;
-  const isDetailView = mode === 'artists' || effectiveNs !== 'all';
-  const showSortBar = isDetailView && effectiveNs !== 'date_added';
+  const showSortControl = !managing && effectiveNs !== 'date_added';
 
-  // Skip the mount run so a session-restored visibleCount survives; the raw
-  // `ns` param (not the validated value) drives resets so the
-  // loading→loaded fallback flip does not clobber it.
+  // Skip the mount run so a session-restored visibleCount survives.
   const skipCountResetRef = useRef(true);
   useEffect(() => {
     if (skipCountResetRef.current) {
@@ -208,39 +239,47 @@ export function useTagBrowser(mode: 'tags' | 'artists') {
           });
         }
 
-        if (g.namespace !== 'date_added' && isDetailView) {
-          if (sortBy === 'name') {
-            items = [...items].sort((a, b) => compareStrings(a.displayLabel, b.displayLabel, locale));
-          } else if (sortBy === 'random') {
-            items = shuffleArray(items, createSeededRng(randomSeed));
-          } else {
-            items = [...items].sort(
-              (a, b) => b.stat.count - a.stat.count || compareStrings(a.displayLabel, b.displayLabel, locale)
-            );
-          }
+        if (g.namespace !== 'date_added') {
+          items = sortDisplayItems(items, sortBy, randomSeed, locale);
         }
 
         return { namespace: g.namespace, items };
       })
       .filter((g) => g.items.length > 0);
-  }, [groups, query, effectiveNs, isDetailView, sortBy, randomSeed, locale]);
+  }, [groups, query, effectiveNs, sortBy, randomSeed, locale]);
 
-  const activeGroup = isDetailView ? preparedGroups[0] ?? null : null;
+  const flatItems = useMemo(() => {
+    if (effectiveViewMode === 'list') return [] as DisplayTagItem[];
+    const combined = preparedGroups.flatMap((g) => g.items);
+    if (effectiveNs === 'all') {
+      return sortDisplayItems(combined, sortBy, randomSeed, locale);
+    }
+    return combined;
+  }, [effectiveViewMode, preparedGroups, effectiveNs, sortBy, randomSeed, locale]);
+
   const visibleItems = useMemo(
-    () => (activeGroup ? activeGroup.items.slice(0, visibleCount) : []),
-    [activeGroup, visibleCount]
+    () => (effectiveViewMode !== 'list' ? flatItems.slice(0, visibleCount) : []),
+    [effectiveViewMode, flatItems, visibleCount]
   );
 
-  const previewLimit = tagViewMode === 'single' ? 1 : tagViewMode === 'mosaic' ? 4 : MAX_WORKS_PER_ROW;
+  const totalFilteredCount = useMemo(
+    () =>
+      effectiveViewMode === 'list'
+        ? preparedGroups.reduce((sum, g) => sum + g.items.length, 0)
+        : flatItems.length,
+    [effectiveViewMode, preparedGroups, flatItems]
+  );
+
+  const previewLimit = effectiveViewMode === 'rows' ? MAX_WORKS_PER_ROW : 1;
 
   const previewChunks = useMemo(() => {
-    if (!isDetailView || visibleItems.length === 0) return [] as string[][];
+    if (effectiveViewMode === 'list' || visibleItems.length === 0) return [] as string[][];
     const chunks: string[][] = [];
     for (let i = 0; i < visibleItems.length; i += PREVIEW_CHUNK_SIZE) {
       chunks.push(visibleItems.slice(i, i + PREVIEW_CHUNK_SIZE).map((it) => it.tagQuery));
     }
     return chunks;
-  }, [isDetailView, visibleItems]);
+  }, [effectiveViewMode, visibleItems]);
 
   const previewQueryResults = useQueries({
     queries: previewChunks.map((chunk) => ({
@@ -266,18 +305,19 @@ export function useTagBrowser(mode: 'tags' | 'artists') {
     return { previewMap: map, loadingTagQueries: loadingSet };
   }, [previewChunks, previewQueryResults]);
 
-  const hasMoreItems = Boolean(activeGroup && activeGroup.items.length > visibleCount);
+  const hasMoreItems = effectiveViewMode !== 'list' && flatItems.length > visibleCount;
 
-  const cycleViewMode = () => {
-    const idx = VIEW_MODE_CYCLE.indexOf(tagViewMode);
-    updateSettings({ tagViewMode: VIEW_MODE_CYCLE[(idx + 1) % VIEW_MODE_CYCLE.length] });
+  const setTagViewMode = (next: TagViewMode) => {
+    updateSettings({ tagViewMode: next });
   };
 
   const selectSort = (next: TagSortBy) => {
+    const reselectedRandom = next === 'random' && sortBy === 'random';
     updateSettings({ tagSortBy: next });
-    if (next === 'random' && sortBy === 'random') {
+    if (reselectedRandom) {
       setRandomSeed((s) => s + 1);
     }
+    return reselectedRandom;
   };
 
   const loadMore = () => setVisibleCount((c) => c + PREVIEW_CHUNK_SIZE);
@@ -292,24 +332,28 @@ export function useTagBrowser(mode: 'tags' | 'artists') {
     setQuery,
     selectedNs,
     setSelectedNs,
+    effectiveNs,
     tagVisibility,
     setTagVisibility,
     tagViewMode,
+    effectiveViewMode,
+    setTagViewMode,
     sortBy,
     isLoading,
-    isDetailView,
-    showSortBar,
+    showSortControl,
+    modeStats,
+    visibleTotalCount,
+    hiddenTotalCount,
     groups,
     preparedGroups,
-    activeGroup,
+    flatItems,
     visibleItems,
     visibleCount,
+    totalFilteredCount,
     previewMap,
     loadingTagQueries,
     hasMoreItems,
-    cycleViewMode,
     selectSort,
-    rerollRandom: () => setRandomSeed((s) => s + 1),
     loadMore,
     resetView,
   };
