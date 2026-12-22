@@ -1,6 +1,18 @@
+import { useState } from 'react';
+import { RotateCcw } from 'lucide-react';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { ToggleRow } from '@/components/ToggleRow';
 import { useI18n, type MessageKey } from '@/i18n';
+import {
+  AUTO_SCROLL_INTERVAL_CONFIG,
+  AUTO_SCROLL_SPEED_CONFIG,
+  AUTO_SCROLL_SPEED_LABEL_KEYS,
+  DEFAULT_AUTO_SCROLL_INTERVAL_PRESETS,
+  DEFAULT_AUTO_SCROLL_SPEED_PRESETS,
+  arePresetsEqual,
+  updateAutoScrollPresetSlot,
+  type AutoScrollPresetIndex,
+} from '@/lib/autoScrollPresets';
 import { FIT_MODE_OPTIONS, VERTICAL_AUTO_SCROLL_MODE_OPTIONS } from '@/lib/readerLabels';
 import { updateSettings, type NanaSettings } from '@/stores/settings';
 import type { PrimaryReadingMode, ReadingDirection, ReaderModeParts } from './readerModeParts';
@@ -38,6 +50,61 @@ export function ReaderDisplaySettingsTab({
   const isVertical = parts.primary === 'vertical';
   const isSpread = parts.primary === 'spread';
   const isContinuousAutoScroll = isVertical && settings.autoScrollVerticalMode === 'continuous';
+  const [selectedIntervalIndex, setSelectedIntervalIndex] = useState<AutoScrollPresetIndex>(
+    () => settings.autoScrollIntervalPresetIndex
+  );
+  const [selectedSpeedIndex, setSelectedSpeedIndex] = useState<AutoScrollPresetIndex>(
+    () => settings.autoScrollVerticalSpeedPresetIndex
+  );
+
+  const isCustomized = isContinuousAutoScroll
+    ? !arePresetsEqual(settings.autoScrollVerticalSpeedPresets, DEFAULT_AUTO_SCROLL_SPEED_PRESETS)
+    : !arePresetsEqual(settings.autoScrollIntervalPresets, DEFAULT_AUTO_SCROLL_INTERVAL_PRESETS);
+
+  const activeIndex = isContinuousAutoScroll ? selectedSpeedIndex : selectedIntervalIndex;
+  const activeConfig = isContinuousAutoScroll ? AUTO_SCROLL_SPEED_CONFIG : AUTO_SCROLL_INTERVAL_CONFIG;
+  const activePresets = isContinuousAutoScroll
+    ? settings.autoScrollVerticalSpeedPresets
+    : settings.autoScrollIntervalPresets;
+  const activeValue = activePresets[activeIndex];
+  const activeSlotLabel = isContinuousAutoScroll
+    ? t(AUTO_SCROLL_SPEED_LABEL_KEYS[activeIndex])
+    : t('readerSettings.autoScrollSlot', { index: activeIndex + 1 });
+  const activeSliderLabel = isContinuousAutoScroll
+    ? t('readerSettings.autoScrollSlotSpeed', { slot: activeSlotLabel })
+    : t('readerSettings.autoScrollSlotInterval', { slot: activeSlotLabel });
+  const formatAutoScrollValue = (value: number) =>
+    isContinuousAutoScroll ? `${value} px/s` : formatCount('second', value);
+
+  const handleResetPresets = () => {
+    if (isContinuousAutoScroll) {
+      updateSettings({ autoScrollVerticalSpeedPresets: [...DEFAULT_AUTO_SCROLL_SPEED_PRESETS] });
+    } else {
+      updateSettings({ autoScrollIntervalPresets: [...DEFAULT_AUTO_SCROLL_INTERVAL_PRESETS] });
+    }
+  };
+
+  const handleSliderChange = (nextValue: number) => {
+    if (isContinuousAutoScroll) {
+      updateSettings({
+        autoScrollVerticalSpeedPresets: updateAutoScrollPresetSlot(
+          settings.autoScrollVerticalSpeedPresets,
+          selectedSpeedIndex,
+          nextValue,
+          AUTO_SCROLL_SPEED_CONFIG
+        ),
+      });
+    } else {
+      updateSettings({
+        autoScrollIntervalPresets: updateAutoScrollPresetSlot(
+          settings.autoScrollIntervalPresets,
+          selectedIntervalIndex,
+          nextValue,
+          AUTO_SCROLL_INTERVAL_CONFIG
+        ),
+      });
+    }
+  };
 
   return (
     <div className="space-y-3">
@@ -140,15 +207,31 @@ export function ReaderDisplaySettingsTab({
 
       {/* CARD: Auto-scroll */}
       <div className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
-        <div className="text-xs font-bold text-[var(--fg-muted)]">{t('readerSettings.autoScrollHeading')}</div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-xs font-bold text-[var(--fg-muted)]">{t('readerSettings.autoScrollHeading')}</div>
+          {isCustomized && (
+            <button
+              type="button"
+              onClick={handleResetPresets}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold text-[var(--fg-muted)] transition hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>{t('common.reset')}</span>
+            </button>
+          )}
+        </div>
         <AutoScrollPreview
           primary={parts.primary}
           direction={parts.direction}
           spreadCoverOffset={settings.spreadCoverOffset}
           verticalGapless={parts.verticalGapless}
           autoScrollVerticalMode={settings.autoScrollVerticalMode}
-          autoScrollIntervalSec={settings.autoScrollIntervalSec}
-          autoScrollVerticalSpeed={settings.autoScrollVerticalSpeed}
+          intervalPresets={settings.autoScrollIntervalPresets}
+          selectedIntervalIndex={selectedIntervalIndex}
+          onSelectIntervalIndex={setSelectedIntervalIndex}
+          verticalSpeedPresets={settings.autoScrollVerticalSpeedPresets}
+          selectedSpeedIndex={selectedSpeedIndex}
+          onSelectSpeedIndex={setSelectedSpeedIndex}
           previewUrls={previewUrls}
         />
 
@@ -167,43 +250,64 @@ export function ReaderDisplaySettingsTab({
           </div>
         )}
 
-        {isContinuousAutoScroll ? (
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold">{t('readerSettings.scrollSpeed')}</span>
+        <div className="space-y-2">
+          <div className="text-xs font-semibold">
+            {isContinuousAutoScroll ? t('readerSettings.scrollSpeed') : t('readerSettings.pageInterval')}
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5">
+            {activePresets.map((value, idx) => {
+              const index = idx as AutoScrollPresetIndex;
+              const active = index === activeIndex;
+              const slotLabel = isContinuousAutoScroll
+                ? t(AUTO_SCROLL_SPEED_LABEL_KEYS[index])
+                : t('readerSettings.autoScrollSlot', { index: index + 1 });
+              return (
+                <button
+                  key={index}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    isContinuousAutoScroll ? setSelectedSpeedIndex(index) : setSelectedIntervalIndex(index)
+                  }
+                  className={`flex flex-col items-center justify-center rounded-xl border px-2 py-2 transition ${
+                    active
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--fg)] hover:bg-[var(--surface-3)]'
+                  }`}
+                >
+                  <span className="text-[10px] font-semibold leading-tight opacity-80">{slotLabel}</span>
+                  <span className="text-xs font-extrabold leading-tight tabular-nums">
+                    {formatAutoScrollValue(value)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-1.5 rounded-xl bg-[var(--surface-2)] p-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold">{activeSliderLabel}</span>
               <span className="font-bold tabular-nums text-[var(--accent)]">
-                {settings.autoScrollVerticalSpeed} px/s
+                {formatAutoScrollValue(activeValue)}
               </span>
             </div>
             <input
               type="range"
-              min={20}
-              max={240}
-              step={10}
-              value={settings.autoScrollVerticalSpeed}
-              onChange={(e) => updateSettings({ autoScrollVerticalSpeed: Number(e.target.value) })}
+              min={activeConfig.min}
+              max={activeConfig.max}
+              step={activeConfig.step}
+              value={activeValue}
+              aria-label={activeSliderLabel}
+              onChange={(e) => handleSliderChange(Number(e.target.value))}
               className="w-full accent-[var(--accent)]"
             />
-          </div>
-        ) : (
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold">{t('readerSettings.pageInterval')}</span>
-              <span className="font-bold tabular-nums text-[var(--accent)]">
-                {formatCount('second', settings.autoScrollIntervalSec)}
-              </span>
+            <div className="flex items-center justify-between text-[10px] font-semibold tabular-nums text-[var(--fg-muted)]">
+              <span>{formatAutoScrollValue(activeConfig.min)}</span>
+              <span>{formatAutoScrollValue(activeConfig.max)}</span>
             </div>
-            <input
-              type="range"
-              min={1}
-              max={30}
-              step={1}
-              value={settings.autoScrollIntervalSec}
-              onChange={(e) => updateSettings({ autoScrollIntervalSec: Number(e.target.value) })}
-              className="w-full accent-[var(--accent)]"
-            />
           </div>
-        )}
+        </div>
       </div>
     </div>
   );

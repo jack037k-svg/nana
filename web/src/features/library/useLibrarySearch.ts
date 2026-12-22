@@ -84,7 +84,7 @@ export function useLibrarySearch(
   const deferredFilter = useDeferredValue(filterState.filter);
   const normalizedFilter = useMemo(() => normalizeSearchFilter(deferredFilter), [deferredFilter]);
 
-  const effectiveCategory = mode === 'all' || mode === 'books' ? categoryParam : undefined;
+  const effectiveCategory = categoryParam;
   const effectiveFavoriteOnly = mode === 'favorites' || filterState.favoriteonly;
   const isRandomSort = filterState.sortby === 'random';
 

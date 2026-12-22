@@ -917,6 +917,10 @@ components:
     TagPreviewsInputBody:
       additionalProperties: false
       properties:
+        category:
+          description: Category tag value to restrict preview archives and counts to (matched as category:<value>)
+          maxLength: 200
+          type: string
         includeHiddenTags:
           description: Include globally hidden tags in preview search matching
           type: boolean
@@ -2266,6 +2270,14 @@ paths:
             format: int64
             minimum: 1
             type: integer
+        - description: Category tag value to restrict tag statistics to (matched as category:<value>)
+          explode: false
+          in: query
+          name: category
+          schema:
+            description: Category tag value to restrict tag statistics to (matched as category:<value>)
+            maxLength: 200
+            type: string
         - description: Include globally hidden tags in the result
           explode: false
           in: query

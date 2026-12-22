@@ -41,7 +41,7 @@ func allTagSourceMap(t *testing.T, st *Store, pubID string) map[string]string {
 
 func tagWeights(t *testing.T, st *Store) map[string]int {
 	t.Helper()
-	stats, err := st.TagStats(context.Background(), 1, true)
+	stats, err := st.TagStats(context.Background(), 1, true, "")
 	if err != nil {
 		t.Fatalf("TagStats: %v", err)
 	}

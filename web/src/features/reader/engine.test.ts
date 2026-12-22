@@ -233,7 +233,9 @@ describe('default reader settings', () => {
   it('defaults to single-ltr and contain fit mode', () => {
     expect(DEFAULT_SETTINGS.readingMode).toBe('single-ltr');
     expect(DEFAULT_SETTINGS.fitMode).toBe('contain');
-    expect(DEFAULT_SETTINGS.autoScrollIntervalSec).toBeGreaterThanOrEqual(1);
+    expect(
+      DEFAULT_SETTINGS.autoScrollIntervalPresets[DEFAULT_SETTINGS.autoScrollIntervalPresetIndex]
+    ).toBeGreaterThanOrEqual(1);
   });
 });
 

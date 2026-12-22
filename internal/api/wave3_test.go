@@ -152,6 +152,153 @@ func TestTagPreviewsAPIEdgeCases(t *testing.T) {
 	}
 }
 
+func TestCategoryFilteringAcrossTagsPreviewsAndArchives(t *testing.T) {
+	mux, _ := setupTestAPI(t)
+	idA1 := uploadViaV1(t, mux, "CatAlphaOne.cbz", "category:CatAlpha, artist:ArtistOne, genre:AlphaTag")
+	idA2 := uploadViaV1(t, mux, "CatAlphaTwo.cbz", "category:CatLegacy, artist:ArtistOne, genre:SharedTag")
+	idB1 := uploadViaV1(t, mux, "CatBetaOne.cbz", "category:CatBeta, artist:ArtistTwo, genre:SharedTag")
+	_ = uploadViaV1(t, mux, "CatHiddenOne.cbz", "category:CatHidden, artist:ArtistHidden")
+
+	// Mark idA1 and idB1 as favorite, and record progress on idA2 and idB1 for history.
+	for _, id := range []string{idA1, idB1} {
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/archives/"+id, strings.NewReader(`{"isFavorite":true}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("favorite %s status=%d body=%s", id, rec.Code, rec.Body.String())
+		}
+	}
+	for _, id := range []string{idA2, idB1} {
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/archives/"+id, strings.NewReader(`{"progress":3}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("progress %s status=%d body=%s", id, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Merge category:CatLegacy -> category:CatAlpha.
+	mreq := httptest.NewRequest(http.MethodPost, "/api/v1/tags/merge", strings.NewReader(`{"sources":["category:CatLegacy"],"target":"category:CatAlpha"}`))
+	mreq.Header.Set("Content-Type", "application/json")
+	mrec := httptest.NewRecorder()
+	mux.ServeHTTP(mrec, mreq)
+	if mrec.Code != http.StatusOK {
+		t.Fatalf("merge status=%d body=%s", mrec.Code, mrec.Body.String())
+	}
+
+	// Hide category:CatHidden.
+	vreq := httptest.NewRequest(http.MethodPost, "/api/v1/tags/visibility", strings.NewReader(`{"hidden":true,"tags":["category:CatHidden"]}`))
+	vreq.Header.Set("Content-Type", "application/json")
+	vrec := httptest.NewRecorder()
+	mux.ServeHTTP(vrec, vreq)
+	if vrec.Code != http.StatusOK {
+		t.Fatalf("visibility status=%d body=%s", vrec.Code, vrec.Body.String())
+	}
+
+	// 1. GET /api/v1/tags?category=catalpha (case-insensitive + alias).
+	trec := httptest.NewRecorder()
+	mux.ServeHTTP(trec, httptest.NewRequest(http.MethodGet, "/api/v1/tags?category=catalpha", nil))
+	if trec.Code != http.StatusOK {
+		t.Fatalf("tags status=%d body=%s", trec.Code, trec.Body.String())
+	}
+	var stats []tagStatDTO
+	if err := json.Unmarshal(trec.Body.Bytes(), &stats); err != nil {
+		t.Fatalf("decode tags: %v", err)
+	}
+	counts := make(map[string]int, len(stats))
+	for _, s := range stats {
+		counts[s.Namespace+":"+s.Text] = s.Count
+	}
+	if counts["artist:ArtistOne"] != 2 || counts["genre:AlphaTag"] != 1 || counts["genre:SharedTag"] != 1 {
+		t.Fatalf("unexpected CatAlpha tag stats: %v", counts)
+	}
+	if _, ok := counts["artist:ArtistTwo"]; ok {
+		t.Fatalf("unexpected ArtistTwo in CatAlpha tags: %v", counts)
+	}
+
+	// 2. Hidden category respects includeHiddenTags.
+	hFalseRec := httptest.NewRecorder()
+	mux.ServeHTTP(hFalseRec, httptest.NewRequest(http.MethodGet, "/api/v1/tags?category=CatHidden", nil))
+	var hFalseStats []tagStatDTO
+	_ = json.Unmarshal(hFalseRec.Body.Bytes(), &hFalseStats)
+	if len(hFalseStats) != 0 {
+		t.Fatalf("expected empty tags for hidden category without includeHiddenTags, got %+v", hFalseStats)
+	}
+	hTrueRec := httptest.NewRecorder()
+	mux.ServeHTTP(hTrueRec, httptest.NewRequest(http.MethodGet, "/api/v1/tags?category=CatHidden&includeHiddenTags=true", nil))
+	var hTrueStats []tagStatDTO
+	_ = json.Unmarshal(hTrueRec.Body.Bytes(), &hTrueStats)
+	if len(hTrueStats) == 0 {
+		t.Fatalf("expected tags for hidden category with includeHiddenTags=true")
+	}
+
+	// 3. Unknown category returns empty array.
+	unkRec := httptest.NewRecorder()
+	mux.ServeHTTP(unkRec, httptest.NewRequest(http.MethodGet, "/api/v1/tags?category=UnknownCat", nil))
+	var unkStats []tagStatDTO
+	_ = json.Unmarshal(unkRec.Body.Bytes(), &unkStats)
+	if unkRec.Code != http.StatusOK || len(unkStats) != 0 {
+		t.Fatalf("expected empty array for unknown category: code=%d body=%s", unkRec.Code, unkRec.Body.String())
+	}
+
+	// 4. POST /api/v1/tags/previews with category.
+	prevBody := `{"tags":["artist:ArtistOne$","artist:ArtistTwo$"],"limit":5,"category":"CatAlpha"}`
+	preq := httptest.NewRequest(http.MethodPost, "/api/v1/tags/previews", strings.NewReader(prevBody))
+	preq.Header.Set("Content-Type", "application/json")
+	prec := httptest.NewRecorder()
+	mux.ServeHTTP(prec, preq)
+	if prec.Code != http.StatusOK {
+		t.Fatalf("previews status=%d body=%s", prec.Code, prec.Body.String())
+	}
+	var prevResp struct {
+		Previews map[string]tagPreviewEntryDTO `json:"previews"`
+	}
+	if err := json.Unmarshal(prec.Body.Bytes(), &prevResp); err != nil {
+		t.Fatalf("decode previews: %v", err)
+	}
+	if prevResp.Previews["artist:ArtistOne$"].Total != 2 || len(prevResp.Previews["artist:ArtistOne$"].Archives) != 2 {
+		t.Fatalf("unexpected ArtistOne preview: %+v", prevResp.Previews["artist:ArtistOne$"])
+	}
+	if prevResp.Previews["artist:ArtistTwo$"].Total != 0 {
+		t.Fatalf("expected ArtistTwo total=0 in CatAlpha, got %+v", prevResp.Previews["artist:ArtistTwo$"])
+	}
+
+	// 5. Favorites + category and History + category via GET /api/v1/archives.
+	favRec := httptest.NewRecorder()
+	mux.ServeHTTP(favRec, httptest.NewRequest(http.MethodGet, "/api/v1/archives?favoriteOnly=true&category=CatAlpha", nil))
+	if favRec.Code != http.StatusOK {
+		t.Fatalf("favorites status=%d body=%s", favRec.Code, favRec.Body.String())
+	}
+	var favResp struct {
+		Items []archiveDTO `json:"items"`
+		Total int          `json:"total"`
+	}
+	if err := json.Unmarshal(favRec.Body.Bytes(), &favResp); err != nil {
+		t.Fatalf("decode favorites: %v", err)
+	}
+	if favResp.Total != 1 || len(favResp.Items) != 1 || favResp.Items[0].ID != idA1 {
+		t.Fatalf("unexpected favorite+category response: %+v", favResp)
+	}
+
+	histRec := httptest.NewRecorder()
+	mux.ServeHTTP(histRec, httptest.NewRequest(http.MethodGet, "/api/v1/archives?sort=lastRead&order=desc&category=CatAlpha", nil))
+	if histRec.Code != http.StatusOK {
+		t.Fatalf("history status=%d body=%s", histRec.Code, histRec.Body.String())
+	}
+	var histResp struct {
+		Items []archiveDTO `json:"items"`
+		Total int          `json:"total"`
+	}
+	if err := json.Unmarshal(histRec.Body.Bytes(), &histResp); err != nil {
+		t.Fatalf("decode history: %v", err)
+	}
+	if histResp.Total != 2 || len(histResp.Items) == 0 || histResp.Items[0].ID != idA2 || histResp.Items[0].LastReadTime <= 0 {
+		t.Fatalf("unexpected history+category response: %+v", histResp)
+	}
+}
+
 func TestMediaCSPFallbackAndStaleCoverRemoval(t *testing.T) {
 	mux, _, srv := setupTestServer(t)
 	jpg := makeJPEGBytes(t, 120, 80, 200)

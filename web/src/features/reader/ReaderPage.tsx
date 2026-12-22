@@ -119,6 +119,10 @@ export function ReaderPage() {
   const useVerticalContinuousAutoScroll =
     nav.isVertical && settings.autoScrollVerticalMode === 'continuous';
   const usePageTicker = !nav.isVertical || settings.autoScrollVerticalMode === 'page';
+  const activeAutoScrollIntervalSec =
+    settings.autoScrollIntervalPresets[settings.autoScrollIntervalPresetIndex];
+  const activeAutoScrollVerticalSpeed =
+    settings.autoScrollVerticalSpeedPresets[settings.autoScrollVerticalSpeedPresetIndex];
 
   const handleSafetyTimeout = useCallback(() => {
     stopAutoScroll('timeout');
@@ -128,7 +132,7 @@ export function ReaderPage() {
     running: autoScrollRunning && usePageTicker,
     hudVisible: hud.hudVisible,
     progressRingRef,
-    intervalSec: settings.autoScrollIntervalSec,
+    intervalSec: activeAutoScrollIntervalSec,
     spreadIndex: nav.spreadIndex,
     spreads: nav.spreads,
     startedAtRef: autoScroll.autoScrollStartedAtRef,
@@ -220,7 +224,7 @@ export function ReaderPage() {
           verticalTapDirection={settings.verticalTapDirection}
           keyboardEnabled={!hasOverlayOpen}
           autoScrollActive={autoScrollRunning && useVerticalContinuousAutoScroll}
-          autoScrollSpeed={settings.autoScrollVerticalSpeed}
+          autoScrollSpeed={activeAutoScrollVerticalSpeed}
           onPageChange={nav.setCurrentPage}
           onPageDimensions={nav.handlePageDimensions}
           onToggleHud={hud.toggleHud}
@@ -308,8 +312,10 @@ export function ReaderPage() {
         isVerticalContinuous={useVerticalContinuousAutoScroll}
         autoScrollActive={autoScroll.autoScrollActive}
         progressRingRef={progressRingRef}
-        autoScrollIntervalSec={settings.autoScrollIntervalSec}
-        autoScrollVerticalSpeed={settings.autoScrollVerticalSpeed}
+        autoScrollIntervalPresets={settings.autoScrollIntervalPresets}
+        autoScrollIntervalPresetIndex={settings.autoScrollIntervalPresetIndex}
+        autoScrollVerticalSpeedPresets={settings.autoScrollVerticalSpeedPresets}
+        autoScrollVerticalSpeedPresetIndex={settings.autoScrollVerticalSpeedPresetIndex}
         onScrubStart={() => autoScroll.setIsScrubbing(true)}
         onScrubEnd={() => {
           autoScroll.setIsScrubbing(false);
@@ -329,12 +335,12 @@ export function ReaderPage() {
           setShowThumbs(true);
         }}
         onToggleAutoScroll={handleToggleAutoScroll}
-        onSelectIntervalSec={(sec) => {
-          updateSettings({ autoScrollIntervalSec: sec });
+        onSelectIntervalPreset={(index) => {
+          updateSettings({ autoScrollIntervalPresetIndex: index });
           if (autoScroll.autoScrollActive) hud.bumpHudIdleTimer();
         }}
-        onSelectVerticalSpeed={(speed) => {
-          updateSettings({ autoScrollVerticalSpeed: speed });
+        onSelectVerticalSpeedPreset={(index) => {
+          updateSettings({ autoScrollVerticalSpeedPresetIndex: index });
           if (autoScroll.autoScrollActive) hud.bumpHudIdleTimer();
         }}
       />

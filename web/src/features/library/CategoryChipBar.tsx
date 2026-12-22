@@ -5,9 +5,15 @@ interface CategoryChipBarProps {
   categories: readonly TagStat[];
   activeCategory?: string;
   onSelect: (category: string | null) => void;
+  showCount?: boolean;
 }
 
-export function CategoryChipBar({ categories, activeCategory, onSelect }: CategoryChipBarProps) {
+export function CategoryChipBar({
+  categories,
+  activeCategory,
+  onSelect,
+  showCount = true,
+}: CategoryChipBarProps) {
   const { t, formatNumber } = useI18n();
 
   if (categories.length === 0) return null;
@@ -41,9 +47,11 @@ export function CategoryChipBar({ categories, activeCategory, onSelect }: Catego
             }`}
           >
             <span>{cat.text}</span>
-            <span className={`tabular-nums text-[11px] ${selected ? 'text-white/85' : 'opacity-65'}`}>
-              {formatNumber(cat.count)}
-            </span>
+            {showCount && (
+              <span className={`tabular-nums text-[11px] ${selected ? 'text-white/85' : 'opacity-65'}`}>
+                {formatNumber(cat.count)}
+              </span>
+            )}
           </button>
         );
       })}

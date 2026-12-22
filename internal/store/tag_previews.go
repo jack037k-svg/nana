@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"strings"
 
 	"nana/internal/model"
@@ -13,12 +12,6 @@ import (
 type TagPreview struct {
 	Archives []model.Archive
 	Total    int
-}
-
-type tagLookupEntry struct {
-	id     int64
-	hidden bool
-	found  bool
 }
 
 func parsePreviewTag(raw string) (model.Tag, bool) {
@@ -53,59 +46,10 @@ func parsePreviewTag(raw string) (model.Tag, bool) {
 	return tag, true
 }
 
-func findTagIDAndHiddenTx(ctx context.Context, tx *sql.Tx, tag model.Tag, cache map[string]tagLookupEntry) (int64, bool, bool, error) {
-	ns := strings.ToLower(strings.TrimSpace(tag.Namespace))
-	nameLower := strings.ToLower(strings.TrimSpace(tag.Text))
-	cacheKey := ns + "\x00" + nameLower
-	if cache != nil {
-		if entry, ok := cache[cacheKey]; ok {
-			return entry.id, entry.hidden, entry.found, nil
-		}
-	}
-
-	if canonicalID, found, err := resolveAliasIDTx(ctx, tx, ns, nameLower); err != nil {
-		return 0, false, false, err
-	} else if found {
-		var hiddenInt int
-		qerr := tx.QueryRowContext(ctx, `SELECT is_hidden FROM tags WHERE id = ?`, canonicalID).Scan(&hiddenInt)
-		if errors.Is(qerr, sql.ErrNoRows) {
-			if cache != nil {
-				cache[cacheKey] = tagLookupEntry{}
-			}
-			return 0, false, false, nil
-		}
-		if qerr != nil {
-			return 0, false, false, qerr
-		}
-		entry := tagLookupEntry{id: canonicalID, hidden: hiddenInt != 0, found: true}
-		if cache != nil {
-			cache[cacheKey] = entry
-		}
-		return entry.id, entry.hidden, true, nil
-	}
-
-	var id int64
-	var hiddenInt int
-	err := tx.QueryRowContext(ctx, `SELECT id, is_hidden FROM tags WHERE namespace = ? AND name_lower = ?`, ns, nameLower).Scan(&id, &hiddenInt)
-	if errors.Is(err, sql.ErrNoRows) {
-		if cache != nil {
-			cache[cacheKey] = tagLookupEntry{}
-		}
-		return 0, false, false, nil
-	}
-	if err != nil {
-		return 0, false, false, err
-	}
-	entry := tagLookupEntry{id: id, hidden: hiddenInt != 0, found: true}
-	if cache != nil {
-		cache[cacheKey] = entry
-	}
-	return entry.id, entry.hidden, true, nil
-}
-
 // TagPreviews fetches preview archives and exact active counts for a batch of tags
 // inside a single read transaction, resolving aliases and honoring hidden visibility.
-func (s *Store) TagPreviews(ctx context.Context, rawTags []string, limit int, includeHidden bool) (map[string]TagPreview, error) {
+// When category is non-empty, previews and counts are restricted to active archives in that category.
+func (s *Store) TagPreviews(ctx context.Context, rawTags []string, limit int, includeHidden bool, category string) (map[string]TagPreview, error) {
 	if limit <= 0 {
 		limit = 12
 	}
@@ -113,6 +57,8 @@ func (s *Store) TagPreviews(ctx context.Context, rawTags []string, limit int, in
 	if len(rawTags) == 0 {
 		return out, nil
 	}
+
+	cat := strings.TrimSpace(category)
 
 	err := s.withReadTx(ctx, func(tx *sql.Tx) error {
 		cache := make(map[string]tagLookupEntry, len(rawTags))
@@ -129,6 +75,28 @@ func (s *Store) TagPreviews(ctx context.Context, rawTags []string, limit int, in
 				continue
 			}
 			out[trimmed] = TagPreview{Archives: []model.Archive{}, Total: 0}
+		}
+
+		var catTagID int64
+		if cat != "" {
+			id, ok, err := resolveCategoryTagIDTx(ctx, tx, cat, includeHidden)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return nil
+			}
+			catTagID = id
+		}
+
+		for _, raw := range rawTags {
+			trimmed := strings.TrimSpace(raw)
+			if trimmed == "" {
+				continue
+			}
+			if _, exists := rawToTagID[trimmed]; exists {
+				continue
+			}
 
 			tag, ok := parsePreviewTag(trimmed)
 			if !ok {
@@ -152,14 +120,27 @@ func (s *Store) TagPreviews(ctx context.Context, rawTags []string, limit int, in
 			return nil
 		}
 
+		catJoin := ""
+		if catTagID != 0 {
+			catJoin = ` JOIN archive_tags cat_at ON cat_at.archive_id = a.id AND cat_at.tag_id = ? AND cat_at.source != 'suppressed'`
+		}
+
 		counts := make(map[int64]int, len(tagIDs))
 		for start := 0; start < len(tagIDs); start += sqlInChunkSize {
 			chunk := tagIDs[start:min(start+sqlInChunkSize, len(tagIDs))]
-			placeholders, args := int64InClause(chunk)
+			placeholders, idArgs := int64InClause(chunk)
+			var args []any
+			if catTagID != 0 {
+				args = make([]any, 0, len(idArgs)+1)
+				args = append(args, catTagID)
+				args = append(args, idArgs...)
+			} else {
+				args = idArgs
+			}
 			rows, err := tx.QueryContext(ctx, `
 				SELECT at.tag_id, COUNT(*)
 				FROM archive_tags at
-				JOIN archives a ON a.id = at.archive_id
+				JOIN archives a ON a.id = at.archive_id`+catJoin+`
 				WHERE at.tag_id IN (`+placeholders+`)
 				  AND at.source != 'suppressed'
 				  AND a.missing_since = 0
@@ -192,16 +173,22 @@ func (s *Store) TagPreviews(ctx context.Context, rawTags []string, limit int, in
 			if counts[tid] <= 0 {
 				continue
 			}
+			var qArgs []any
+			if catTagID != 0 {
+				qArgs = []any{catTagID, tid, limit}
+			} else {
+				qArgs = []any{tid, limit}
+			}
 			rows, err := tx.QueryContext(ctx, `
 				SELECT a.id
 				FROM archive_tags at
-				JOIN archives a ON a.id = at.archive_id
+				JOIN archives a ON a.id = at.archive_id`+catJoin+`
 				WHERE at.tag_id = ?
 				  AND at.source != 'suppressed'
 				  AND a.missing_since = 0
 				ORDER BY a.added_at DESC, a.id DESC
 				LIMIT ?
-			`, tid, limit)
+			`, qArgs...)
 			if err != nil {
 				return err
 			}

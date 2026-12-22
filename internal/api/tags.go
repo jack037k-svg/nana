@@ -12,8 +12,9 @@ import (
 )
 
 type tagListInput struct {
-	MinCount          int  `query:"minCount" doc:"Minimum archive count for a tag to be included" default:"1" minimum:"1"`
-	IncludeHiddenTags bool `query:"includeHiddenTags" doc:"Include globally hidden tags in the result"`
+	MinCount          int    `query:"minCount" doc:"Minimum archive count for a tag to be included" default:"1" minimum:"1"`
+	Category          string `query:"category" doc:"Category tag value to restrict tag statistics to (matched as category:<value>)" maxLength:"200"`
+	IncludeHiddenTags bool   `query:"includeHiddenTags" doc:"Include globally hidden tags in the result"`
 }
 
 type tagListOutput struct {
@@ -21,7 +22,7 @@ type tagListOutput struct {
 }
 
 func (s *Server) listTags(ctx context.Context, in *tagListInput) (*tagListOutput, error) {
-	stats, err := s.store.TagStats(ctx, in.MinCount, in.IncludeHiddenTags)
+	stats, err := s.store.TagStats(ctx, in.MinCount, in.IncludeHiddenTags, in.Category)
 	if err != nil {
 		return nil, storeProblem(err, "")
 	}
@@ -37,6 +38,7 @@ type tagPreviewsInput struct {
 	Body struct {
 		Tags              []string `json:"tags" doc:"Tags to preview (first 24 unique values are used)" minItems:"1" maxItems:"100"`
 		Limit             int      `json:"limit,omitempty" doc:"Archives per tag (values above 12 are treated as 12)" minimum:"0" maximum:"1000"`
+		Category          string   `json:"category,omitempty" doc:"Category tag value to restrict preview archives and counts to (matched as category:<value>)" maxLength:"200"`
 		IncludeHiddenTags bool     `json:"includeHiddenTags,omitempty" doc:"Include globally hidden tags in preview search matching"`
 	}
 }
@@ -78,7 +80,7 @@ func (s *Server) tagPreviews(ctx context.Context, in *tagPreviewsInput) (*tagPre
 			break
 		}
 	}
-	resMap, err := s.store.TagPreviews(ctx, uniqueTags, limit, in.Body.IncludeHiddenTags)
+	resMap, err := s.store.TagPreviews(ctx, uniqueTags, limit, in.Body.IncludeHiddenTags, in.Body.Category)
 	if err != nil {
 		return nil, storeProblem(err, "")
 	}

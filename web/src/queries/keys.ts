@@ -5,7 +5,7 @@ export const queryKeys = {
   systemStatus: ['system-status'] as const,
   missingArchives: ['missing-archives'] as const,
   tagStatsRoot: ['tag-stats'] as const,
-  tagStats: (includeHiddenTags = false) => ['tag-stats', includeHiddenTags] as const,
+  tagStats: (includeHiddenTags = false, category = '') => ['tag-stats', includeHiddenTags, category] as const,
   continueReading: ['continue-reading'] as const,
   homePreferences: ['home-preferences'] as const,
   homeShelfQueryRoot: ['home-shelf-query'] as const,
@@ -46,8 +46,8 @@ export const queryKeys = {
   archiveDetail: (id: string) => ['archive-detail', id] as const,
   archiveFiles: (id: string) => ['archive-files', id] as const,
   tagPreviewsRoot: ['tag-previews'] as const,
-  tagPreviews: (limit: number, chunk: readonly string[], includeHiddenTags = false) =>
-    ['tag-previews', limit, chunk, includeHiddenTags] as const,
+  tagPreviews: (limit: number, chunk: readonly string[], includeHiddenTags = false, category = '') =>
+    ['tag-previews', limit, chunk, includeHiddenTags, category] as const,
   displayPreviewArchives: ['display-preview-archives'] as const,
 };
 

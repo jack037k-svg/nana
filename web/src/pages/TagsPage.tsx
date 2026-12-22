@@ -19,6 +19,7 @@ import { api } from '@/api/client';
 import type { Archive, TagStat } from '@/api/types';
 import { AppShell } from '@/components/AppShell';
 import { LoadMoreFooter } from '@/components/LoadMoreFooter';
+import { CategoryChipBar } from '@/features/library/CategoryChipBar';
 import { TagAllDirectory } from '@/features/tags/TagAllDirectory';
 import { TagBulkVisibilitySheet } from '@/features/tags/TagBulkVisibilitySheet';
 import { TagCoverCard } from '@/features/tags/TagCoverCard';
@@ -30,8 +31,9 @@ import { useOpenArchive } from '@/hooks/useOpenArchive';
 import { useOutsideClick } from '@/hooks/useOutsideClick';
 import { useSessionScrollRestore } from '@/hooks/useSessionScrollRestore';
 import { useI18n, type MessageKey } from '@/i18n';
-import { formatTagQuery, namespaceLabel, normalizeTagKey } from '@/lib/tags';
+import { extractCategoryStats, formatTagQuery, namespaceLabel, normalizeTagKey } from '@/lib/tags';
 import { invalidateArchiveMutations } from '@/queries/keys';
+import { useTagStats } from '@/queries/library';
 import { recordTagInteraction } from '@/stores/frequentTags';
 import { useJobActions } from '@/stores/jobs';
 import { useOverlayActions } from '@/stores/overlays';
@@ -79,6 +81,8 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
     selectedNs,
     setSelectedNs,
     effectiveNs,
+    effectiveCategory,
+    selectCategory,
     tagVisibility,
     setTagVisibility,
     tagViewMode,
@@ -123,6 +127,12 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [sortMenuOpen]);
 
+  const { data: globalTagStats = [] } = useTagStats(!managing, false);
+  const categories = useMemo(
+    () => extractCategoryStats(globalTagStats, locale),
+    [globalTagStats, locale]
+  );
+
   const statByKey = useMemo(() => {
     const map = new Map<string, TagStat>();
     for (const s of modeStats) {
@@ -138,8 +148,11 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
 
   const openTagSearch = (stat: TagStat) => {
     recordTagInteraction(stat.namespace, stat.text);
-    const q = encodeURIComponent(formatTagQuery(stat.namespace, stat.text));
-    navigate(stat.hidden ? `/?q=${q}&includeHidden=1` : `/?q=${q}`);
+    const params = new URLSearchParams();
+    params.set('q', formatTagQuery(stat.namespace, stat.text));
+    if (effectiveCategory) params.set('category', effectiveCategory);
+    if (stat.hidden) params.set('includeHidden', '1');
+    navigate(`/?${params.toString()}`);
   };
 
   const openWorkFromRow = (stat: TagStat, works: Archive[], archive: Archive) => {
@@ -437,6 +450,17 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
             </button>
           )}
         </div>
+
+        {!managing && categories.length > 0 && (
+          <div className="[&>div]:mb-0">
+            <CategoryChipBar
+              categories={categories}
+              activeCategory={effectiveCategory}
+              onSelect={selectCategory}
+              showCount={false}
+            />
+          </div>
+        )}
 
         {/* Row 3: Underline namespace tabs (left) + fixed sort button (right) */}
         {mode === 'tags' ? (

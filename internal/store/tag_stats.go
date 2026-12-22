@@ -3,16 +3,64 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"nana/internal/model"
 )
 
 // TagStats returns tag frequencies for GET /api/v1/tags.
-// Results are cached in memory and only invalidated on archive/tag structural changes.
-func (s *Store) TagStats(ctx context.Context, minWeight int, includeHidden bool) ([]model.TagStat, error) {
+// When category is empty, results are cached in memory and only invalidated on archive/tag structural changes.
+// When category is non-empty, counts are restricted to active archives carrying that category tag.
+func (s *Store) TagStats(ctx context.Context, minWeight int, includeHidden bool, category string) ([]model.TagStat, error) {
 	if minWeight < 1 {
 		minWeight = 1
+	}
+
+	if cat := strings.TrimSpace(category); cat != "" {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var computed []model.TagStat
+		err := s.withReadTx(ctx, func(tx *sql.Tx) error {
+			catTagID, ok, err := resolveCategoryTagIDTx(ctx, tx, cat, includeHidden)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return nil
+			}
+			rows, err := tx.QueryContext(ctx, `
+				SELECT t.namespace, t.name, COUNT(at.archive_id) AS weight, t.is_hidden
+				FROM archive_tags cat_at
+				JOIN archives a ON a.id = cat_at.archive_id AND a.missing_since = 0
+				JOIN archive_tags at ON at.archive_id = a.id AND at.source != 'suppressed'
+				JOIN tags t ON t.id = at.tag_id
+				WHERE cat_at.tag_id = ? AND cat_at.source != 'suppressed'
+				GROUP BY t.id
+				ORDER BY weight DESC, t.namespace ASC, t.name ASC
+			`, catTagID)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+
+			computed = make([]model.TagStat, 0, 128)
+			for rows.Next() {
+				var st model.TagStat
+				var hiddenInt int
+				if err := rows.Scan(&st.Namespace, &st.Text, &st.Weight, &hiddenInt); err != nil {
+					return err
+				}
+				st.Hidden = hiddenInt != 0
+				computed = append(computed, st)
+			}
+			return rows.Err()
+		})
+		if err != nil {
+			return nil, err
+		}
+		return filterTagStats(computed, minWeight, includeHidden), nil
 	}
 
 	curGen := s.tagStatsGen.Load()

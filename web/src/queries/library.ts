@@ -31,10 +31,11 @@ export function useMissingArchives(enabled = true) {
   });
 }
 
-export function useTagStats(enabled = true, includeHiddenTags = false) {
+export function useTagStats(enabled = true, includeHiddenTags = false, category?: string) {
+  const normalizedCategory = category?.trim() ?? '';
   return useQuery({
-    queryKey: queryKeys.tagStats(includeHiddenTags),
-    queryFn: () => api.getTagStats(1, includeHiddenTags),
+    queryKey: queryKeys.tagStats(includeHiddenTags, normalizedCategory),
+    queryFn: () => api.getTagStats(1, includeHiddenTags, normalizedCategory || undefined),
     staleTime: 5 * 60_000,
     enabled,
   });

@@ -41,7 +41,7 @@ export function LibraryView({ mode }: LibraryViewProps) {
   const isCategoryScope = mode === 'all' || mode === 'books';
   const toggleFavorite = useToggleFavoriteMutation();
   const updateHomePrefs = useUpdateHomePreferencesMutation();
-  const { data: tagStats = [] } = useTagStats(isCategoryScope);
+  const { data: tagStats = [] } = useTagStats(true);
   const { data: homePrefsData, isLoading: isLoadingHomePrefs } = useHomePreferences(mode === 'all');
   const categories = useMemo(() => extractCategoryStats(tagStats, locale), [tagStats, locale]);
 
@@ -182,12 +182,12 @@ export function LibraryView({ mode }: LibraryViewProps) {
 
   const listHeading = hasActiveSearchOrFilter
     ? t('library.searchResults')
-    : mode === 'favorites'
-      ? t('nav.favorites')
-      : mode === 'history'
-        ? t('nav.history')
-        : effectiveCategory
-          ? effectiveCategory
+    : effectiveCategory
+      ? effectiveCategory
+      : mode === 'favorites'
+        ? t('nav.favorites')
+        : mode === 'history'
+          ? t('nav.history')
           : t('library.allBooks');
 
   const listCountLabel =
@@ -245,13 +245,12 @@ export function LibraryView({ mode }: LibraryViewProps) {
         hideFavoriteFilter={mode === 'favorites'}
       />
 
-      {isCategoryScope && (
-        <CategoryChipBar
-          categories={categories}
-          activeCategory={effectiveCategory}
-          onSelect={selectCategory}
-        />
-      )}
+      <CategoryChipBar
+        categories={categories}
+        activeCategory={effectiveCategory}
+        onSelect={selectCategory}
+        showCount={isCategoryScope}
+      />
 
       {showHomeShelves && (
         <HomeShelves

@@ -4,14 +4,12 @@ import { Play, SkipBack, SkipForward, Square } from 'lucide-react';
 import type { PageItem } from '@/api/types';
 import { useI18n } from '@/i18n';
 import { PageScrubBar } from '@/components/thumbStrip/PageScrubBar';
+import {
+  AUTO_SCROLL_SPEED_LABEL_KEYS,
+  type AutoScrollPresetIndex,
+  type AutoScrollPresetTuple,
+} from '@/lib/autoScrollPresets';
 import { ReaderHudBackdrop } from './ReaderHudBackdrop';
-
-const INTERVAL_PRESETS = [2, 4, 6] as const;
-const SPEED_PRESETS = [
-  { speed: 45, labelKey: 'reader.autoScrollSpeedSlow' },
-  { speed: 90, labelKey: 'reader.autoScrollSpeedMedium' },
-  { speed: 150, labelKey: 'reader.autoScrollSpeedFast' },
-] as const;
 
 interface ReaderBottomBarProps {
   archiveId: string;
@@ -27,8 +25,10 @@ interface ReaderBottomBarProps {
   isVerticalContinuous: boolean;
   autoScrollActive: boolean;
   progressRingRef: React.RefObject<HTMLButtonElement | null>;
-  autoScrollIntervalSec: number;
-  autoScrollVerticalSpeed: number;
+  autoScrollIntervalPresets: AutoScrollPresetTuple;
+  autoScrollIntervalPresetIndex: AutoScrollPresetIndex;
+  autoScrollVerticalSpeedPresets: AutoScrollPresetTuple;
+  autoScrollVerticalSpeedPresetIndex: AutoScrollPresetIndex;
   onScrubStart: () => void;
   onScrubEnd: () => void;
   onJumpToPage: (page: number) => void;
@@ -36,8 +36,8 @@ interface ReaderBottomBarProps {
   onNextEpisode: () => void;
   onOpenThumbs: () => void;
   onToggleAutoScroll: () => void;
-  onSelectIntervalSec: (sec: number) => void;
-  onSelectVerticalSpeed: (speed: number) => void;
+  onSelectIntervalPreset: (index: AutoScrollPresetIndex) => void;
+  onSelectVerticalSpeedPreset: (index: AutoScrollPresetIndex) => void;
 }
 
 export function ReaderBottomBar({
@@ -54,8 +54,10 @@ export function ReaderBottomBar({
   isVerticalContinuous,
   autoScrollActive,
   progressRingRef,
-  autoScrollIntervalSec,
-  autoScrollVerticalSpeed,
+  autoScrollIntervalPresets,
+  autoScrollIntervalPresetIndex,
+  autoScrollVerticalSpeedPresets,
+  autoScrollVerticalSpeedPresetIndex,
   onScrubStart,
   onScrubEnd,
   onJumpToPage,
@@ -63,8 +65,8 @@ export function ReaderBottomBar({
   onNextEpisode,
   onOpenThumbs,
   onToggleAutoScroll,
-  onSelectIntervalSec,
-  onSelectVerticalSpeed,
+  onSelectIntervalPreset,
+  onSelectVerticalSpeedPreset,
 }: ReaderBottomBarProps) {
   const { t } = useI18n();
   const scrubScope = `${archiveId}:${showThumbs}`;
@@ -165,13 +167,15 @@ export function ReaderBottomBar({
             {autoScrollActive && (
               <div className="reader-chips-expand-left inline-flex items-center gap-1 px-1">
                 {isVerticalContinuous
-                  ? SPEED_PRESETS.map(({ speed, labelKey }) => {
-                      const selected = autoScrollVerticalSpeed === speed;
+                  ? autoScrollVerticalSpeedPresets.map((speed, idx) => {
+                      const index = idx as AutoScrollPresetIndex;
+                      const labelKey = AUTO_SCROLL_SPEED_LABEL_KEYS[index];
+                      const selected = autoScrollVerticalSpeedPresetIndex === index;
                       return (
                         <button
-                          key={speed}
+                          key={index}
                           type="button"
-                          onClick={() => onSelectVerticalSpeed(speed)}
+                          onClick={() => onSelectVerticalSpeedPreset(index)}
                           title={`${speed} px/s`}
                           aria-label={`${t(labelKey)} (${speed} px/s)`}
                           aria-pressed={selected}
@@ -185,17 +189,18 @@ export function ReaderBottomBar({
                         </button>
                       );
                     })
-                  : INTERVAL_PRESETS.map((sec) => {
-                      const selected = autoScrollIntervalSec === sec;
+                  : autoScrollIntervalPresets.map((sec, idx) => {
+                      const index = idx as AutoScrollPresetIndex;
+                      const selected = autoScrollIntervalPresetIndex === index;
                       return (
                         <button
-                          key={sec}
+                          key={index}
                           type="button"
-                          onClick={() => onSelectIntervalSec(sec)}
+                          onClick={() => onSelectIntervalPreset(index)}
                           title={t('reader.autoScrollIntervalSec', { sec })}
                           aria-label={t('reader.autoScrollIntervalSec', { sec })}
                           aria-pressed={selected}
-                          className={`h-[30px] w-[30px] rounded-full text-xs font-extrabold tabular-nums transition focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] active:scale-90 ${
+                          className={`h-[30px] min-w-[30px] rounded-full px-1.5 text-xs font-extrabold tabular-nums transition focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] active:scale-90 ${
                             selected
                               ? 'bg-[var(--accent)] text-white'
                               : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'

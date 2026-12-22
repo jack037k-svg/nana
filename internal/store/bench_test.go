@@ -101,7 +101,7 @@ func TestSyntheticBenchmarkFixture(t *testing.T) {
 		t.Fatalf("Search returned %d items, want 20", len(res.Data))
 	}
 
-	stats, err := st.TagStats(ctx, 1, false)
+	stats, err := st.TagStats(ctx, 1, false, "")
 	if err != nil {
 		t.Fatalf("TagStats: %v", err)
 	}
@@ -194,7 +194,7 @@ func BenchmarkStore10k(b *testing.B) {
 	b.Run("TagStats_Cold", func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			st.tagStatsGen.Add(1)
-			if _, err := st.TagStats(ctx, 1, false); err != nil {
+			if _, err := st.TagStats(ctx, 1, false, ""); err != nil {
 				b.Fatal(err)
 			}
 		}

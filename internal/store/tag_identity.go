@@ -200,6 +200,77 @@ func findTagIDTx(ctx context.Context, tx *sql.Tx, tag model.Tag, tagCache map[st
 	return id, found, err
 }
 
+type tagLookupEntry struct {
+	id     int64
+	hidden bool
+	found  bool
+}
+
+func findTagIDAndHiddenTx(ctx context.Context, tx *sql.Tx, tag model.Tag, cache map[string]tagLookupEntry) (int64, bool, bool, error) {
+	ns := strings.ToLower(strings.TrimSpace(tag.Namespace))
+	nameLower := strings.ToLower(strings.TrimSpace(tag.Text))
+	cacheKey := ns + "\x00" + nameLower
+	if cache != nil {
+		if entry, ok := cache[cacheKey]; ok {
+			return entry.id, entry.hidden, entry.found, nil
+		}
+	}
+
+	if canonicalID, found, err := resolveAliasIDTx(ctx, tx, ns, nameLower); err != nil {
+		return 0, false, false, err
+	} else if found {
+		var hiddenInt int
+		qerr := tx.QueryRowContext(ctx, `SELECT is_hidden FROM tags WHERE id = ?`, canonicalID).Scan(&hiddenInt)
+		if errors.Is(qerr, sql.ErrNoRows) {
+			if cache != nil {
+				cache[cacheKey] = tagLookupEntry{}
+			}
+			return 0, false, false, nil
+		}
+		if qerr != nil {
+			return 0, false, false, qerr
+		}
+		entry := tagLookupEntry{id: canonicalID, hidden: hiddenInt != 0, found: true}
+		if cache != nil {
+			cache[cacheKey] = entry
+		}
+		return entry.id, entry.hidden, true, nil
+	}
+
+	var id int64
+	var hiddenInt int
+	err := tx.QueryRowContext(ctx, `SELECT id, is_hidden FROM tags WHERE namespace = ? AND name_lower = ?`, ns, nameLower).Scan(&id, &hiddenInt)
+	if errors.Is(err, sql.ErrNoRows) {
+		if cache != nil {
+			cache[cacheKey] = tagLookupEntry{}
+		}
+		return 0, false, false, nil
+	}
+	if err != nil {
+		return 0, false, false, err
+	}
+	entry := tagLookupEntry{id: id, hidden: hiddenInt != 0, found: true}
+	if cache != nil {
+		cache[cacheKey] = entry
+	}
+	return entry.id, entry.hidden, true, nil
+}
+
+func resolveCategoryTagIDTx(ctx context.Context, tx *sql.Tx, category string, includeHidden bool) (int64, bool, error) {
+	trimmed := strings.TrimSpace(category)
+	if trimmed == "" {
+		return 0, false, nil
+	}
+	id, hidden, found, err := findTagIDAndHiddenTx(ctx, tx, model.Tag{Namespace: "category", Text: trimmed}, nil)
+	if err != nil {
+		return 0, false, err
+	}
+	if !found || (!includeHidden && hidden) {
+		return 0, false, nil
+	}
+	return id, true, nil
+}
+
 func archiveTagSourceTx(ctx context.Context, tx *sql.Tx, archiveID, tagID int64) (string, bool, error) {
 	var src string
 	err := tx.QueryRowContext(ctx, `SELECT source FROM archive_tags WHERE archive_id = ? AND tag_id = ?`, archiveID, tagID).Scan(&src)

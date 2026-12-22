@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Square } from 'lucide-react';
 import { useI18n } from '@/i18n';
+import {
+  AUTO_SCROLL_SPEED_LABEL_KEYS,
+  type AutoScrollPresetIndex,
+  type AutoScrollPresetTuple,
+} from '@/lib/autoScrollPresets';
 import type { VerticalAutoScrollMode, VerticalTapDirection } from '@/stores/settings';
 import type { PrimaryReadingMode, ReadingDirection } from '../readerModeParts';
 import {
@@ -23,8 +29,12 @@ export function AutoScrollPreview({
   spreadCoverOffset,
   verticalGapless,
   autoScrollVerticalMode,
-  autoScrollIntervalSec,
-  autoScrollVerticalSpeed,
+  intervalPresets,
+  selectedIntervalIndex,
+  onSelectIntervalIndex,
+  verticalSpeedPresets,
+  selectedSpeedIndex,
+  onSelectSpeedIndex,
   previewUrls,
 }: {
   primary: PrimaryReadingMode;
@@ -32,13 +42,19 @@ export function AutoScrollPreview({
   spreadCoverOffset: boolean;
   verticalGapless: boolean;
   autoScrollVerticalMode: VerticalAutoScrollMode;
-  autoScrollIntervalSec: number;
-  autoScrollVerticalSpeed: number;
+  intervalPresets: AutoScrollPresetTuple;
+  selectedIntervalIndex: AutoScrollPresetIndex;
+  onSelectIntervalIndex: (index: AutoScrollPresetIndex) => void;
+  verticalSpeedPresets: AutoScrollPresetTuple;
+  selectedSpeedIndex: AutoScrollPresetIndex;
+  onSelectSpeedIndex: (index: AutoScrollPresetIndex) => void;
   previewUrls: readonly string[];
 }) {
   const { t } = useI18n();
   const isContinuous = primary === 'vertical' && autoScrollVerticalMode === 'continuous';
   const rtl = direction === 'rtl';
+  const activeIntervalSec = intervalPresets[selectedIntervalIndex];
+  const activeVerticalSpeed = verticalSpeedPresets[selectedSpeedIndex];
 
   const sequence = useMemo<AutoStep[]>(() => {
     if (primary === 'spread') {
@@ -65,14 +81,12 @@ export function AutoScrollPreview({
   const [stepState, setStepState] = useState({ key: resetKey, idx: 0, nonce: 0 });
   const stepIdx = stepState.key === resetKey ? stepState.idx : 0;
   const stepAnimNonce = stepState.key === resetKey ? stepState.nonce : 0;
-  const progressBarRef = useRef<HTMLDivElement>(null);
+  const progressRingRef = useRef<HTMLSpanElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (progressBarRef.current) {
-      progressBarRef.current.style.transform = 'scaleX(0)';
-    }
-  }, [resetKey]);
+    progressRingRef.current?.style.setProperty('--auto-scroll-deg', '0deg');
+  }, [resetKey, selectedIntervalIndex, activeIntervalSec]);
 
   useEffect(() => {
     const prefersReducedMotion =
@@ -93,13 +107,13 @@ export function AutoScrollPreview({
         if (trackRef.current) {
           const halfHeight = trackRef.current.scrollHeight / 2;
           if (halfHeight > 0) {
-            const stepPx = (autoScrollVerticalSpeed * 0.42 * dt) / 1000;
+            const stepPx = (activeVerticalSpeed * 0.42 * dt) / 1000;
             scrollY = (scrollY + stepPx) % halfHeight;
             trackRef.current.style.transform = `translateY(-${scrollY}px)`;
           }
         }
       } else {
-        const durMs = Math.max(1000, autoScrollIntervalSec * 1000);
+        const durMs = Math.max(1000, activeIntervalSec * 1000);
         elapsedMs += dt;
         if (elapsedMs >= durMs) {
           elapsedMs = 0;
@@ -113,9 +127,10 @@ export function AutoScrollPreview({
             };
           });
         }
-        if (progressBarRef.current) {
-          progressBarRef.current.style.transform = `scaleX(${Math.min(1, elapsedMs / durMs)})`;
-        }
+        progressRingRef.current?.style.setProperty(
+          '--auto-scroll-deg',
+          `${Math.min(360, (elapsedMs / durMs) * 360).toFixed(1)}deg`
+        );
       }
 
       rafId = requestAnimationFrame(tick);
@@ -123,14 +138,75 @@ export function AutoScrollPreview({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isContinuous, autoScrollVerticalSpeed, autoScrollIntervalSec, sequence.length, verticalGapless, resetKey]);
+  }, [isContinuous, activeVerticalSpeed, activeIntervalSec, sequence.length, verticalGapless, resetKey]);
+
+  const miniPill = (
+    <div className="reader-float-btn absolute bottom-2 right-2 z-10 inline-flex items-center rounded-full p-[2px]">
+      <div className="inline-flex items-center gap-0.5 px-1">
+        {isContinuous
+          ? verticalSpeedPresets.map((speed, idx) => {
+              const index = idx as AutoScrollPresetIndex;
+              const labelKey = AUTO_SCROLL_SPEED_LABEL_KEYS[index];
+              const selected = index === selectedSpeedIndex;
+              return (
+                <button
+                  key={index}
+                  type="button"
+                  onClick={() => onSelectSpeedIndex(index)}
+                  title={`${speed} px/s`}
+                  aria-label={`${t(labelKey)} (${speed} px/s)`}
+                  aria-pressed={selected}
+                  className={`h-[22px] min-w-[22px] rounded-full px-1.5 text-[10px] font-extrabold tabular-nums transition focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] active:scale-90 ${
+                    selected ? 'bg-[var(--accent)] text-white' : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                  }`}
+                >
+                  {t(labelKey)}
+                </button>
+              );
+            })
+          : intervalPresets.map((sec, idx) => {
+              const index = idx as AutoScrollPresetIndex;
+              const selected = index === selectedIntervalIndex;
+              return (
+                <button
+                  key={index}
+                  type="button"
+                  onClick={() => onSelectIntervalIndex(index)}
+                  title={t('reader.autoScrollIntervalSec', { sec })}
+                  aria-label={t('reader.autoScrollIntervalSec', { sec })}
+                  aria-pressed={selected}
+                  className={`h-[22px] min-w-[22px] rounded-full px-1.5 text-[10px] font-extrabold tabular-nums transition focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] active:scale-90 ${
+                    selected ? 'bg-[var(--accent)] text-white' : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                  }`}
+                >
+                  {sec}
+                </button>
+              );
+            })}
+      </div>
+      <span
+        ref={progressRingRef}
+        aria-hidden="true"
+        style={{
+          background: isContinuous
+            ? 'var(--accent)'
+            : 'conic-gradient(var(--accent) var(--auto-scroll-deg, 0deg), var(--surface-3) var(--auto-scroll-deg, 0deg))',
+        }}
+        className="flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full p-[2px]"
+      >
+        <span className="flex h-full w-full items-center justify-center rounded-full bg-[var(--surface)] text-[var(--accent)]">
+          <Square className="h-2 w-2 fill-current" />
+        </span>
+      </span>
+    </div>
+  );
 
   if (isContinuous) {
     const setPages = [0, 1, 2];
     const gapPx = verticalGapless ? 0 : 6;
     return (
       <div className="relative flex h-[146px] w-full items-center justify-center overflow-hidden rounded-xl border border-[var(--border)] bg-[#16181e] dark:bg-[#0c0d10]">
-        <div className="relative flex h-[126px] w-[112px] justify-center overflow-hidden rounded-xl border border-white/20 bg-[#141720]">
+        <div className="relative -mt-4 flex h-[112px] w-[104px] justify-center overflow-hidden rounded-xl border border-white/20 bg-[#141720]">
           <div ref={trackRef} className="flex flex-col items-center will-change-transform">
             {[0, 1].map((setIdx) => (
               <div
@@ -143,8 +219,8 @@ export function AutoScrollPreview({
                     key={`${setIdx}-${pageIdx}`}
                     url={resolvePageUrl(previewUrls, pageIdx)}
                     badge={`${pageIdx + 1}P`}
-                    maxWidth={84}
-                    maxHeight={84}
+                    maxWidth={78}
+                    maxHeight={78}
                     rounded={!verticalGapless}
                   />
                 ))}
@@ -152,6 +228,7 @@ export function AutoScrollPreview({
             ))}
           </div>
         </div>
+        {miniPill}
       </div>
     );
   }
@@ -160,14 +237,14 @@ export function AutoScrollPreview({
   const isSpread = primary === 'spread';
   const stepAnim: PreviewAnimKind =
     stepAnimNonce === 0 ? '' : primary === 'vertical' ? 'v' : rtl ? 'r' : 'l';
-  const pageMaxW = currentStep.pageIndices.length === 2 ? 74 : 114;
-  const pageMaxH = currentStep.pageIndices.length === 2 ? 94 : 98;
+  const pageMaxW = currentStep.pageIndices.length === 2 ? 64 : 98;
+  const pageMaxH = currentStep.pageIndices.length === 2 ? 84 : 88;
 
   return (
     <div className="relative flex h-[146px] w-full items-center justify-center overflow-hidden rounded-xl border border-[var(--border)] bg-[#16181e] dark:bg-[#0c0d10]">
       <div
-        className="relative flex h-[124px] items-center justify-center overflow-hidden rounded-xl border border-white/25 bg-[#141720] px-2"
-        style={{ width: `${isSpread ? 168 : 132}px` }}
+        className="relative -mt-4 flex h-[108px] items-center justify-center overflow-hidden rounded-xl border border-white/25 bg-[#141720] px-2"
+        style={{ width: `${isSpread ? 150 : 118}px` }}
       >
         <div
           key={`step-${stepAnimNonce}`}
@@ -185,14 +262,8 @@ export function AutoScrollPreview({
         </div>
         <span className="reader-preview-page-badge">{currentStep.badge}</span>
         {currentStep.isCover && <span className="reader-preview-cover-badge">{t('readerPreview.cover')}</span>}
-        <div className="absolute inset-x-0 bottom-0 h-1 bg-white/15">
-          <div
-            ref={progressBarRef}
-            className="h-full w-full origin-left bg-[#ea580c] will-change-transform"
-            style={{ transform: 'scaleX(0)' }}
-          />
-        </div>
       </div>
+      {miniPill}
     </div>
   );
 }

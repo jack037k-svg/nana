@@ -175,8 +175,10 @@ describe('settings normalization and persistence', () => {
       readingMode: '3d',
       gridColumnsMobile: 99,
       gridColumnsDesktop: 1,
-      autoScrollIntervalSec: 999,
-      autoScrollVerticalSpeed: 5,
+      autoScrollIntervalPresets: [30, 30, 30],
+      autoScrollIntervalPresetIndex: 9,
+      autoScrollVerticalSpeedPresets: [5, 5, 5],
+      autoScrollVerticalSpeedPresetIndex: -1,
       preloadAhead: -10,
       unknownExtraField: 'drop-me',
     });
@@ -188,10 +190,52 @@ describe('settings normalization and persistence', () => {
     expect(parsed.readingMode).toBe(DEFAULT_SETTINGS.readingMode);
     expect(parsed.gridColumnsMobile).toBe(DEFAULT_SETTINGS.gridColumnsMobile);
     expect(parsed.gridColumnsDesktop).toBe(DEFAULT_SETTINGS.gridColumnsDesktop);
-    expect(parsed.autoScrollIntervalSec).toBe(30);
-    expect(parsed.autoScrollVerticalSpeed).toBe(20);
+    expect(parsed.autoScrollIntervalPresets).toEqual([28, 29, 30]);
+    expect(parsed.autoScrollIntervalPresetIndex).toBe(1);
+    expect(parsed.autoScrollVerticalSpeedPresets).toEqual([20, 25, 30]);
+    expect(parsed.autoScrollVerticalSpeedPresetIndex).toBe(1);
     expect(parsed.preloadAhead).toBe(0);
     expect(parsed.unknownExtraField).toBeUndefined();
+  });
+
+  it('round-trips auto-scroll presets and migrates legacy single auto-scroll keys', () => {
+    expect(DEFAULT_SETTINGS.autoScrollIntervalPresets).toEqual([2, 4, 6]);
+    expect(DEFAULT_SETTINGS.autoScrollIntervalPresetIndex).toBe(1);
+    expect(DEFAULT_SETTINGS.autoScrollVerticalSpeedPresets).toEqual([45, 90, 150]);
+    expect(DEFAULT_SETTINGS.autoScrollVerticalSpeedPresetIndex).toBe(1);
+
+    updateSettings({
+      autoScrollIntervalPresets: [3, 6, 10],
+      autoScrollIntervalPresetIndex: 2,
+      autoScrollVerticalSpeedPresets: [40, 85, 160],
+      autoScrollVerticalSpeedPresetIndex: 0,
+    });
+    const exported = exportSettingsJSON();
+    resetSettings();
+    expect(importSettingsJSON(exported)).toBe(true);
+    const roundTripped = JSON.parse(exportSettingsJSON());
+    expect(roundTripped.autoScrollIntervalPresets).toEqual([3, 6, 10]);
+    expect(roundTripped.autoScrollIntervalPresetIndex).toBe(2);
+    expect(roundTripped.autoScrollVerticalSpeedPresets).toEqual([40, 85, 160]);
+    expect(roundTripped.autoScrollVerticalSpeedPresetIndex).toBe(0);
+
+    expect(
+      importSettingsJSON(JSON.stringify({ autoScrollIntervalSec: 6, autoScrollVerticalSpeed: 60 }))
+    ).toBe(true);
+    const migratedDefault = JSON.parse(exportSettingsJSON());
+    expect(migratedDefault.autoScrollIntervalPresetIndex).toBe(2);
+    expect(migratedDefault.autoScrollVerticalSpeedPresetIndex).toBe(1);
+    expect(migratedDefault.autoScrollIntervalSec).toBeUndefined();
+    expect(migratedDefault.autoScrollVerticalSpeed).toBeUndefined();
+
+    expect(
+      importSettingsJSON(JSON.stringify({ autoScrollIntervalSec: 1, autoScrollVerticalSpeed: 180 }))
+    ).toBe(true);
+    const migratedCustom = JSON.parse(exportSettingsJSON());
+    expect(migratedCustom.autoScrollIntervalPresetIndex).toBe(0);
+    expect(migratedCustom.autoScrollVerticalSpeedPresetIndex).toBe(2);
+    expect(migratedCustom.autoScrollIntervalSec).toBeUndefined();
+    expect(migratedCustom.autoScrollVerticalSpeed).toBeUndefined();
   });
 
   it('reads and clears legacy home shelf flags cleanly', () => {

@@ -132,11 +132,24 @@ export function useTagBrowser(mode: 'tags' | 'artists', managing = false) {
     [mode, updateTagParams]
   );
 
+  const categoryParam = searchParams.get('category')?.trim() || undefined;
+  const effectiveCategory = managing ? undefined : categoryParam;
+  const selectCategory = useCallback(
+    (name: string | null) => {
+      updateTagParams((params) => {
+        if (name) params.set('category', name);
+        else params.delete('category');
+      });
+    },
+    [updateTagParams]
+  );
+
   const clearTagViewParams = useCallback(() => {
     updateTagParams((params) => {
       params.delete('visibility');
       params.delete('ns');
       params.delete('q');
+      params.delete('category');
     });
   }, [updateTagParams]);
 
@@ -158,15 +171,19 @@ export function useTagBrowser(mode: 'tags' | 'artists', managing = false) {
   const effectiveViewMode: TagViewMode = managing ? 'list' : tagViewMode;
   const sortBy: TagSortBy = settings.tagSortBy;
 
-  const { data: allStats = [], isLoading } = useTagStats(true, true);
+  const { data: allStats = [], isLoading } = useTagStats(true, true, effectiveCategory);
 
-  const allModeStats = useMemo(
-    () =>
-      allStats.filter((s) =>
-        mode === 'artists' ? s.namespace === 'artist' : s.namespace !== 'artist'
-      ),
-    [allStats, mode]
-  );
+  const allModeStats = useMemo(() => {
+    const activeCatLower = effectiveCategory?.toLowerCase();
+    return allStats.filter((s) => {
+      if (mode === 'artists') return s.namespace === 'artist';
+      if (s.namespace === 'artist') return false;
+      if (activeCatLower && s.namespace === 'category' && s.text.trim().toLowerCase() === activeCatLower) {
+        return false;
+      }
+      return true;
+    });
+  }, [allStats, mode, effectiveCategory]);
 
   const { visibleTotalCount, hiddenTotalCount } = useMemo(() => {
     let visible = 0;
@@ -206,7 +223,7 @@ export function useTagBrowser(mode: 'tags' | 'artists', managing = false) {
   const showSortControl = !managing && effectiveNs !== 'date_added';
 
   // Skip the mount run so a session-restored visibleCount survives.
-  const filterKey = `${rawNs}|${query}|${sortBy}|${tagViewMode}|${randomSeed}|${tagVisibility}`;
+  const filterKey = `${effectiveCategory ?? ''}|${rawNs}|${query}|${sortBy}|${tagViewMode}|${randomSeed}|${tagVisibility}`;
   const prevFilterKeyRef = useRef(filterKey);
   useEffect(() => {
     if (prevFilterKeyRef.current === filterKey) return;
@@ -294,8 +311,8 @@ export function useTagBrowser(mode: 'tags' | 'artists', managing = false) {
   const includeHidden = tagVisibility === 'hidden';
   const { previewMap, loadingTagQueries } = useQueries({
     queries: previewChunks.map((chunk) => ({
-      queryKey: queryKeys.tagPreviews(previewLimit, chunk, includeHidden),
-      queryFn: () => api.getTagPreviews(chunk, previewLimit, includeHidden),
+      queryKey: queryKeys.tagPreviews(previewLimit, chunk, includeHidden, effectiveCategory ?? ''),
+      queryFn: () => api.getTagPreviews(chunk, previewLimit, includeHidden, effectiveCategory),
       staleTime: 5 * 60_000,
     })),
     combine: (results) => {
@@ -348,6 +365,8 @@ export function useTagBrowser(mode: 'tags' | 'artists', managing = false) {
     selectedNs,
     setSelectedNs,
     effectiveNs,
+    effectiveCategory,
+    selectCategory,
     tagVisibility,
     setTagVisibility,
     tagViewMode,

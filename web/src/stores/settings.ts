@@ -1,8 +1,20 @@
 import { useSyncExternalStore } from 'react';
 import type { LanguageSetting, Locale } from '@/i18n/types';
+import {
+  AUTO_SCROLL_INTERVAL_CONFIG,
+  AUTO_SCROLL_SPEED_CONFIG,
+  DEFAULT_AUTO_SCROLL_INTERVAL_PRESETS,
+  DEFAULT_AUTO_SCROLL_PRESET_INDEX,
+  DEFAULT_AUTO_SCROLL_SPEED_PRESETS,
+  findNearestPresetIndex,
+  normalizeAutoScrollPresetIndex,
+  normalizeAutoScrollPresets,
+  type AutoScrollPresetIndex,
+  type AutoScrollPresetTuple,
+} from '@/lib/autoScrollPresets';
 import { createStorageStore, getWebStorage } from './storageStore';
 
-export type { LanguageSetting, Locale };
+export type { AutoScrollPresetIndex, AutoScrollPresetTuple, LanguageSetting, Locale };
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type ViewMode = 'grid' | 'list';
 export type ShelfThumbSize = 'sm' | 'md' | 'lg';
@@ -189,9 +201,11 @@ export interface NanaSettings {
   showPageIndicator: boolean;
   tapTurnEnabled: boolean;
   verticalTapDirection: VerticalTapDirection;
-  autoScrollIntervalSec: number; // 1 - 30 sec per page/spread
+  autoScrollIntervalPresets: AutoScrollPresetTuple;
+  autoScrollIntervalPresetIndex: AutoScrollPresetIndex;
   autoScrollVerticalMode: VerticalAutoScrollMode;
-  autoScrollVerticalSpeed: number; // 20 - 240 px/sec in vertical mode
+  autoScrollVerticalSpeedPresets: AutoScrollPresetTuple;
+  autoScrollVerticalSpeedPresetIndex: AutoScrollPresetIndex;
 }
 
 const STORAGE_KEY = 'nana.settings.v1';
@@ -221,14 +235,48 @@ export const DEFAULT_SETTINGS: NanaSettings = {
   showPageIndicator: true,
   tapTurnEnabled: true,
   verticalTapDirection: 'horizontal',
-  autoScrollIntervalSec: 4,
+  autoScrollIntervalPresets: [...DEFAULT_AUTO_SCROLL_INTERVAL_PRESETS],
+  autoScrollIntervalPresetIndex: DEFAULT_AUTO_SCROLL_PRESET_INDEX,
   autoScrollVerticalMode: 'page',
-  autoScrollVerticalSpeed: 60,
+  autoScrollVerticalSpeedPresets: [...DEFAULT_AUTO_SCROLL_SPEED_PRESETS],
+  autoScrollVerticalSpeedPresetIndex: DEFAULT_AUTO_SCROLL_PRESET_INDEX,
 };
 
 function normalizeSettings(raw: unknown): NanaSettings {
   const parsed =
     raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+
+  const autoScrollIntervalPresets = normalizeAutoScrollPresets(
+    parsed.autoScrollIntervalPresets,
+    AUTO_SCROLL_INTERVAL_CONFIG,
+    DEFAULT_AUTO_SCROLL_INTERVAL_PRESETS
+  );
+  const autoScrollIntervalPresetIndex: AutoScrollPresetIndex =
+    parsed.autoScrollIntervalPresetIndex !== undefined
+      ? normalizeAutoScrollPresetIndex(
+          parsed.autoScrollIntervalPresetIndex,
+          DEFAULT_SETTINGS.autoScrollIntervalPresetIndex
+        )
+      : typeof parsed.autoScrollIntervalSec === 'number' && Number.isFinite(parsed.autoScrollIntervalSec)
+        ? findNearestPresetIndex(autoScrollIntervalPresets, parsed.autoScrollIntervalSec)
+        : DEFAULT_SETTINGS.autoScrollIntervalPresetIndex;
+
+  const autoScrollVerticalSpeedPresets = normalizeAutoScrollPresets(
+    parsed.autoScrollVerticalSpeedPresets,
+    AUTO_SCROLL_SPEED_CONFIG,
+    DEFAULT_AUTO_SCROLL_SPEED_PRESETS
+  );
+  const autoScrollVerticalSpeedPresetIndex: AutoScrollPresetIndex =
+    parsed.autoScrollVerticalSpeedPresetIndex !== undefined
+      ? normalizeAutoScrollPresetIndex(
+          parsed.autoScrollVerticalSpeedPresetIndex,
+          DEFAULT_SETTINGS.autoScrollVerticalSpeedPresetIndex
+        )
+      : typeof parsed.autoScrollVerticalSpeed === 'number' && Number.isFinite(parsed.autoScrollVerticalSpeed)
+        ? parsed.autoScrollVerticalSpeed === 60
+          ? DEFAULT_SETTINGS.autoScrollVerticalSpeedPresetIndex
+          : findNearestPresetIndex(autoScrollVerticalSpeedPresets, parsed.autoScrollVerticalSpeed)
+        : DEFAULT_SETTINGS.autoScrollVerticalSpeedPresetIndex;
 
   return {
     theme: pickFromSet(parsed.theme, VALID_THEMES, DEFAULT_SETTINGS.theme),
@@ -255,14 +303,11 @@ function normalizeSettings(raw: unknown): NanaSettings {
     showPageIndicator: pickBool(parsed.showPageIndicator, DEFAULT_SETTINGS.showPageIndicator),
     tapTurnEnabled: pickBool(parsed.tapTurnEnabled, DEFAULT_SETTINGS.tapTurnEnabled),
     verticalTapDirection: normalizeVerticalTapDirection(parsed.verticalTapDirection),
-    autoScrollIntervalSec: pickClampedInt(parsed.autoScrollIntervalSec, 1, 30, DEFAULT_SETTINGS.autoScrollIntervalSec),
+    autoScrollIntervalPresets,
+    autoScrollIntervalPresetIndex,
     autoScrollVerticalMode: normalizeVerticalAutoScrollMode(parsed.autoScrollVerticalMode),
-    autoScrollVerticalSpeed: pickClampedInt(
-      parsed.autoScrollVerticalSpeed,
-      20,
-      240,
-      DEFAULT_SETTINGS.autoScrollVerticalSpeed
-    ),
+    autoScrollVerticalSpeedPresets,
+    autoScrollVerticalSpeedPresetIndex,
   };
 }
 

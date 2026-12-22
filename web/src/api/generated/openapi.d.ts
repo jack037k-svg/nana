@@ -1235,6 +1235,8 @@ export interface components {
             total: number;
         };
         TagPreviewsInputBody: {
+            /** @description Category tag value to restrict preview archives and counts to (matched as category:<value>) */
+            category?: string;
             /** @description Include globally hidden tags in preview search matching */
             includeHiddenTags?: boolean;
             /**
@@ -2481,6 +2483,8 @@ export interface operations {
             query?: {
                 /** @description Minimum archive count for a tag to be included */
                 minCount?: number;
+                /** @description Category tag value to restrict tag statistics to (matched as category:<value>) */
+                category?: string;
                 /** @description Include globally hidden tags in the result */
                 includeHiddenTags?: boolean;
             };

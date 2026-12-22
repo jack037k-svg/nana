@@ -26,6 +26,8 @@ import {
   type SidebarNavId,
 } from '@/stores/settings';
 
+const CATEGORY_SCOPED_PATHS = new Set(['/', '/books', '/favorites', '/history', '/artists', '/tags']);
+
 const CUSTOMIZABLE_NAV_META: Record<
   SidebarNavId,
   { to: string; labelKey: MessageKey; icon: typeof Star }
@@ -49,8 +51,10 @@ export function SidebarNavList({ editingNav, categoryStats, frequentTags, onClos
   const { t, formatNumber } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
-  const activeCategory =
-    location.pathname === '/' ? new URLSearchParams(location.search).get('category')?.trim() || '' : '';
+  const isCategoryScopedRoute = CATEGORY_SCOPED_PATHS.has(location.pathname);
+  const activeCategory = isCategoryScopedRoute
+    ? new URLSearchParams(location.search).get('category')?.trim() || ''
+    : '';
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
@@ -235,7 +239,15 @@ export function SidebarNavList({ editingNav, categoryStats, frequentTags, onClos
                   type="button"
                   onClick={() => {
                     onCloseDrawer();
-                    navigate(selected ? '/' : `/?category=${encodeURIComponent(cat.text)}`);
+                    if (isCategoryScopedRoute) {
+                      const nextParams = new URLSearchParams(location.search);
+                      if (selected) nextParams.delete('category');
+                      else nextParams.set('category', cat.text);
+                      const qs = nextParams.toString();
+                      navigate(qs ? `${location.pathname}?${qs}` : location.pathname);
+                    } else {
+                      navigate(`/?category=${encodeURIComponent(cat.text)}`);
+                    }
                   }}
                   className={`flex items-center justify-between gap-2 rounded-2xl px-3 py-2 text-left text-sm font-medium transition ${
                     selected

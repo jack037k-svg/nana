@@ -264,11 +264,30 @@ export const api = {
     }),
 
   // Tags
-  getTagStats: (minCount = 1, includeHiddenTags = false) =>
-    call<TagStat[]>(http.GET('/tags', { params: { query: { minCount, includeHiddenTags: includeHiddenTags || undefined } } })),
+  getTagStats: (minCount = 1, includeHiddenTags = false, category?: string) =>
+    call<TagStat[]>(
+      http.GET('/tags', {
+        params: {
+          query: {
+            minCount,
+            category: category || undefined,
+            includeHiddenTags: includeHiddenTags || undefined,
+          },
+        },
+      })
+    ),
 
-  getTagPreviews: (tags: string[], limit = 12, includeHiddenTags = false) =>
-    call<TagPreviewsResponse>(http.POST('/tags/previews', { body: { tags, limit, includeHiddenTags: includeHiddenTags || undefined } })),
+  getTagPreviews: (tags: string[], limit = 12, includeHiddenTags = false, category?: string) =>
+    call<TagPreviewsResponse>(
+      http.POST('/tags/previews', {
+        body: {
+          tags,
+          limit,
+          category: category || undefined,
+          includeHiddenTags: includeHiddenTags || undefined,
+        },
+      })
+    ),
 
   updateTagVisibility: (body: {
     hidden: boolean;
