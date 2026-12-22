@@ -120,32 +120,47 @@ func (s *Store) TagPreviews(ctx context.Context, rawTags []string, limit int, in
 			return nil
 		}
 
-		catJoin := ""
+		var hasMissing int
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archives WHERE missing_since > 0)`).Scan(&hasMissing); err != nil {
+			return err
+		}
+
+		catExists := ""
 		if catTagID != 0 {
-			catJoin = ` JOIN archive_tags cat_at ON cat_at.archive_id = a.id AND cat_at.tag_id = ? AND cat_at.source != 'suppressed'`
+			catExists = ` AND EXISTS (SELECT 1 FROM archive_tags cat_at WHERE cat_at.archive_id = at.archive_id AND cat_at.tag_id = ? AND cat_at.source != 'suppressed')`
 		}
 
 		counts := make(map[int64]int, len(tagIDs))
 		for start := 0; start < len(tagIDs); start += sqlInChunkSize {
 			chunk := tagIDs[start:min(start+sqlInChunkSize, len(tagIDs))]
 			placeholders, idArgs := int64InClause(chunk)
-			var args []any
+			args := idArgs
 			if catTagID != 0 {
 				args = make([]any, 0, len(idArgs)+1)
-				args = append(args, catTagID)
 				args = append(args, idArgs...)
-			} else {
-				args = idArgs
+				args = append(args, catTagID)
 			}
-			rows, err := tx.QueryContext(ctx, `
-				SELECT at.tag_id, COUNT(*)
-				FROM archive_tags at
-				JOIN archives a ON a.id = at.archive_id`+catJoin+`
-				WHERE at.tag_id IN (`+placeholders+`)
-				  AND at.source != 'suppressed'
-				  AND a.missing_since = 0
-				GROUP BY at.tag_id
-			`, args...)
+			var countQuery string
+			if hasMissing == 0 {
+				countQuery = `
+					SELECT at.tag_id, COUNT(*)
+					FROM archive_tags at
+					WHERE at.tag_id IN (` + placeholders + `)
+					  AND at.source != 'suppressed'` + catExists + `
+					GROUP BY at.tag_id
+				`
+			} else {
+				countQuery = `
+					SELECT at.tag_id, COUNT(*)
+					FROM archive_tags at
+					JOIN archives a ON a.id = at.archive_id
+					WHERE at.tag_id IN (` + placeholders + `)
+					  AND at.source != 'suppressed'
+					  AND a.missing_since = 0` + catExists + `
+					GROUP BY at.tag_id
+				`
+			}
+			rows, err := tx.QueryContext(ctx, countQuery, args...)
 			if err != nil {
 				return err
 			}
@@ -175,17 +190,17 @@ func (s *Store) TagPreviews(ctx context.Context, rawTags []string, limit int, in
 			}
 			var qArgs []any
 			if catTagID != 0 {
-				qArgs = []any{catTagID, tid, limit}
+				qArgs = []any{tid, catTagID, limit}
 			} else {
 				qArgs = []any{tid, limit}
 			}
 			rows, err := tx.QueryContext(ctx, `
 				SELECT a.id
 				FROM archive_tags at
-				JOIN archives a ON a.id = at.archive_id`+catJoin+`
+				JOIN archives a ON a.id = at.archive_id
 				WHERE at.tag_id = ?
 				  AND at.source != 'suppressed'
-				  AND a.missing_since = 0
+				  AND a.missing_since = 0`+catExists+`
 				ORDER BY a.added_at DESC, a.id DESC
 				LIMIT ?
 			`, qArgs...)

@@ -10,60 +10,145 @@ import (
 )
 
 // TagStats returns tag frequencies for GET /api/v1/tags.
-// When category is empty, results are cached in memory and only invalidated on archive/tag structural changes.
-// When category is non-empty, counts are restricted to active archives carrying that category tag.
+// Results are cached in memory per generation (global and per-category, capped at maxTagStatsCatCache)
+// and only invalidated on archive/tag structural changes.
 func (s *Store) TagStats(ctx context.Context, minWeight int, includeHidden bool, category string) ([]model.TagStat, error) {
 	if minWeight < 1 {
 		minWeight = 1
 	}
 
-	if cat := strings.TrimSpace(category); cat != "" {
+	cat := strings.TrimSpace(category)
+	catKey := strings.ToLower(cat)
+	curGen := s.tagStatsGen.Load()
+
+	if catKey != "" {
+		s.tagStatsMu.RLock()
+		if s.tagStatsCachedGen == curGen {
+			if entry, ok := s.tagStatsCatCache[catKey]; ok {
+				s.tagStatsMu.RUnlock()
+				if !entry.found || (!includeHidden && entry.categoryHidden) {
+					return []model.TagStat{}, nil
+				}
+				return filterTagStats(entry.stats, minWeight, includeHidden), nil
+			}
+		}
+		s.tagStatsMu.RUnlock()
+
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		var computed []model.TagStat
-		err := s.withReadTx(ctx, func(tx *sql.Tx) error {
-			catTagID, ok, err := resolveCategoryTagIDTx(ctx, tx, cat, includeHidden)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return nil
-			}
-			rows, err := tx.QueryContext(ctx, `
-				SELECT t.namespace, t.name, COUNT(at.archive_id) AS weight, t.is_hidden
-				FROM archive_tags cat_at
-				JOIN archives a ON a.id = cat_at.archive_id AND a.missing_since = 0
-				JOIN archive_tags at ON at.archive_id = a.id AND at.source != 'suppressed'
-				JOIN tags t ON t.id = at.tag_id
-				WHERE cat_at.tag_id = ? AND cat_at.source != 'suppressed'
-				GROUP BY t.id
-				ORDER BY weight DESC, t.namespace ASC, t.name ASC
-			`, catTagID)
-			if err != nil {
-				return err
-			}
-			defer rows.Close()
 
-			computed = make([]model.TagStat, 0, 128)
-			for rows.Next() {
-				var st model.TagStat
-				var hiddenInt int
-				if err := rows.Scan(&st.Namespace, &st.Text, &st.Weight, &hiddenInt); err != nil {
+		entry, err := s.tagStatsSF.Do(tagStatsSFKey{gen: curGen, category: catKey}, func() (tagStatsCacheEntry, error) {
+			s.tagStatsMu.RLock()
+			if s.tagStatsCachedGen == curGen {
+				if cached, ok := s.tagStatsCatCache[catKey]; ok {
+					s.tagStatsMu.RUnlock()
+					return cached, nil
+				}
+			}
+			s.tagStatsMu.RUnlock()
+
+			qCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+
+			var computed tagStatsCacheEntry
+			err := s.withReadTx(qCtx, func(tx *sql.Tx) error {
+				catTagID, catHidden, found, err := findTagIDAndHiddenTx(qCtx, tx, model.Tag{Namespace: "category", Text: cat}, nil)
+				if err != nil {
 					return err
 				}
-				st.Hidden = hiddenInt != 0
-				computed = append(computed, st)
+				if !found {
+					return nil
+				}
+				computed.found = true
+				computed.categoryHidden = catHidden
+
+				var hasMissing int
+				if err := tx.QueryRowContext(qCtx, `SELECT EXISTS(SELECT 1 FROM archives WHERE missing_since > 0)`).Scan(&hasMissing); err != nil {
+					return err
+				}
+
+				query := `
+					SELECT t.namespace, t.name, agg.weight, t.is_hidden
+					FROM (
+						SELECT at.tag_id, COUNT(*) AS weight
+						FROM archive_tags cat_at
+						JOIN archive_tags at ON at.archive_id = cat_at.archive_id AND at.source != 'suppressed'
+						WHERE cat_at.tag_id = ? AND cat_at.source != 'suppressed'
+						GROUP BY at.tag_id
+					) agg
+					JOIN tags t ON t.id = agg.tag_id
+					ORDER BY agg.weight DESC, t.namespace ASC, t.name ASC
+				`
+				if hasMissing != 0 {
+					query = `
+						SELECT t.namespace, t.name, agg.weight, t.is_hidden
+						FROM (
+							SELECT at.tag_id, COUNT(*) AS weight
+							FROM archive_tags cat_at
+							JOIN archives a ON a.id = cat_at.archive_id AND a.missing_since = 0
+							JOIN archive_tags at ON at.archive_id = a.id AND at.source != 'suppressed'
+							WHERE cat_at.tag_id = ? AND cat_at.source != 'suppressed'
+							GROUP BY at.tag_id
+						) agg
+						JOIN tags t ON t.id = agg.tag_id
+						ORDER BY agg.weight DESC, t.namespace ASC, t.name ASC
+					`
+				}
+				rows, err := tx.QueryContext(qCtx, query, catTagID)
+				if err != nil {
+					return err
+				}
+				defer rows.Close()
+
+				stats := make([]model.TagStat, 0, 128)
+				for rows.Next() {
+					var st model.TagStat
+					var hiddenInt int
+					if err := rows.Scan(&st.Namespace, &st.Text, &st.Weight, &hiddenInt); err != nil {
+						return err
+					}
+					st.Hidden = hiddenInt != 0
+					stats = append(stats, st)
+				}
+				if err := rows.Err(); err != nil {
+					return err
+				}
+				computed.stats = stats
+				return nil
+			})
+			if err != nil {
+				return tagStatsCacheEntry{}, err
 			}
-			return rows.Err()
+
+			if computed.found {
+				s.tagStatsMu.Lock()
+				if s.tagStatsGen.Load() == curGen {
+					if s.tagStatsCachedGen != curGen {
+						s.tagStatsCached = nil
+						s.tagStatsCatCache = nil
+						s.tagStatsCachedGen = curGen
+					}
+					if s.tagStatsCatCache == nil {
+						s.tagStatsCatCache = make(map[string]tagStatsCacheEntry, 8)
+					}
+					if _, exists := s.tagStatsCatCache[catKey]; exists || len(s.tagStatsCatCache) < maxTagStatsCatCache {
+						s.tagStatsCatCache[catKey] = computed
+					}
+				}
+				s.tagStatsMu.Unlock()
+			}
+			return computed, nil
 		})
 		if err != nil {
 			return nil, err
 		}
-		return filterTagStats(computed, minWeight, includeHidden), nil
+		if !entry.found || (!includeHidden && entry.categoryHidden) {
+			return []model.TagStat{}, nil
+		}
+		return filterTagStats(entry.stats, minWeight, includeHidden), nil
 	}
 
-	curGen := s.tagStatsGen.Load()
 	s.tagStatsMu.RLock()
 	if s.tagStatsCached != nil && s.tagStatsCachedGen == curGen {
 		all := s.tagStatsCached
@@ -76,12 +161,12 @@ func (s *Store) TagStats(ctx context.Context, minWeight int, includeHidden bool,
 		return nil, err
 	}
 
-	all, err := s.tagStatsSF.Do(curGen, func() ([]model.TagStat, error) {
+	entry, err := s.tagStatsSF.Do(tagStatsSFKey{gen: curGen, category: ""}, func() (tagStatsCacheEntry, error) {
 		s.tagStatsMu.RLock()
 		if s.tagStatsCached != nil && s.tagStatsCachedGen == curGen {
 			cached := s.tagStatsCached
 			s.tagStatsMu.RUnlock()
-			return cached, nil
+			return tagStatsCacheEntry{stats: cached, found: true}, nil
 		}
 		s.tagStatsMu.RUnlock()
 
@@ -131,22 +216,25 @@ func (s *Store) TagStats(ctx context.Context, minWeight int, includeHidden bool,
 			return rows.Err()
 		})
 		if err != nil {
-			return nil, err
+			return tagStatsCacheEntry{}, err
 		}
 
 		s.tagStatsMu.Lock()
 		if s.tagStatsGen.Load() == curGen {
+			if s.tagStatsCachedGen != curGen {
+				s.tagStatsCatCache = nil
+				s.tagStatsCachedGen = curGen
+			}
 			s.tagStatsCached = computed
-			s.tagStatsCachedGen = curGen
 		}
 		s.tagStatsMu.Unlock()
-		return computed, nil
+		return tagStatsCacheEntry{stats: computed, found: true}, nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	return filterTagStats(all, minWeight, includeHidden), nil
+	return filterTagStats(entry.stats, minWeight, includeHidden), nil
 }
 
 func filterTagStats(all []model.TagStat, minWeight int, includeHidden bool) []model.TagStat {

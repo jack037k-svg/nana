@@ -200,6 +200,60 @@ func BenchmarkStore10k(b *testing.B) {
 		}
 	})
 
+	b.Run("TagStats_Warm", func(b *testing.B) {
+		if _, err := st.TagStats(ctx, 1, false, ""); err != nil {
+			b.Fatal(err)
+		}
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if _, err := st.TagStats(ctx, 1, false, ""); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("TagStats_CategoryCold", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			st.tagStatsGen.Add(1)
+			if _, err := st.TagStats(ctx, 1, false, "cat_00"); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("TagStats_CategoryWarm", func(b *testing.B) {
+		if _, err := st.TagStats(ctx, 1, false, "cat_00"); err != nil {
+			b.Fatal(err)
+		}
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if _, err := st.TagStats(ctx, 1, false, "cat_00"); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	artist24 := make([]string, 24)
+	for i := 0; i < len(artist24); i++ {
+		artist24[i] = fmt.Sprintf("artist:creator_%03d$", i)
+	}
+
+	b.Run("TagPreviews_24Artists", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if _, err := st.TagPreviews(ctx, artist24, 12, false, ""); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("TagPreviews_24ArtistsCategory", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if _, err := st.TagPreviews(ctx, artist24, 12, false, "cat_00"); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
 	b.Run("SetTagsVisibility_2k", func(b *testing.B) {
 		langTag := []model.Tag{{Namespace: "language", Text: "lang_0"}}
 		for i := 0; i < b.N; i++ {

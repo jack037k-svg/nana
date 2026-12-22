@@ -44,6 +44,19 @@ type Options struct {
 	Logger          *slog.Logger // nil discards initialization logs (tests)
 }
 
+const maxTagStatsCatCache = 64
+
+type tagStatsSFKey struct {
+	gen      int64
+	category string // "" for global; lowercased trimmed category otherwise
+}
+
+type tagStatsCacheEntry struct {
+	stats          []model.TagStat
+	categoryHidden bool
+	found          bool
+}
+
 // Store manages nana's SQLite database with isolated writer and reader pools.
 type Store struct {
 	writer          *sql.DB
@@ -55,10 +68,11 @@ type Store struct {
 	backupMu        sync.Mutex
 
 	tagStatsGen       atomic.Int64
-	tagStatsSF        singleflight.Group[int64, []model.TagStat]
+	tagStatsSF        singleflight.Group[tagStatsSFKey, tagStatsCacheEntry]
 	tagStatsMu        sync.RWMutex
 	tagStatsCachedGen int64
 	tagStatsCached    []model.TagStat
+	tagStatsCatCache  map[string]tagStatsCacheEntry
 }
 
 // maxMemConnector wraps a database/sql driver.Connector to inject sqlite3.WithMaxMemory
@@ -254,6 +268,7 @@ func (s *Store) ReleaseMemory(ctx context.Context) {
 	s.tagStatsMu.Lock()
 	s.tagStatsCached = nil
 	s.tagStatsCachedGen = 0
+	s.tagStatsCatCache = nil
 	s.tagStatsMu.Unlock()
 
 	if s.writer != nil {
