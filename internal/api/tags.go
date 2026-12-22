@@ -42,7 +42,7 @@ type tagPreviewsInput struct {
 }
 
 type tagPreviewEntryDTO struct {
-	Archives []archiveDTO `json:"archives" doc:"Newest archives carrying the tag"`
+	Archives []archiveDTO `json:"archives" nullable:"false" doc:"Newest archives carrying the tag"`
 	Total    int          `json:"total" doc:"Total archives carrying the tag"`
 }
 
@@ -62,9 +62,8 @@ func (s *Server) tagPreviews(ctx context.Context, in *tagPreviewsInput) (*tagPre
 	if limit <= 0 || limit > maxTagPreviewLimit {
 		limit = maxTagPreviewLimit
 	}
-	previews := make(map[string]tagPreviewEntryDTO, min(len(in.Body.Tags), maxTagPreviewBatch))
+	uniqueTags := make([]string, 0, min(len(in.Body.Tags), maxTagPreviewBatch))
 	seen := make(map[string]struct{}, len(in.Body.Tags))
-	count := 0
 	for _, rawTag := range in.Body.Tags {
 		trimmed := strings.TrimSpace(rawTag)
 		if trimmed == "" {
@@ -74,28 +73,22 @@ func (s *Server) tagPreviews(ctx context.Context, in *tagPreviewsInput) (*tagPre
 			continue
 		}
 		seen[trimmed] = struct{}{}
-		count++
-		if count > maxTagPreviewBatch {
+		uniqueTags = append(uniqueTags, trimmed)
+		if len(uniqueTags) >= maxTagPreviewBatch {
 			break
 		}
-		res, err := s.store.Search(ctx, store.SearchParams{
-			Filter:            trimmed,
-			Start:             0,
-			Limit:             limit,
-			SortBy:            "date_added",
-			Order:             "desc",
-			SkipTotalCount:    true,
-			IncludeHiddenTags: in.Body.IncludeHiddenTags,
-		})
-		if err != nil {
-			previews[trimmed] = tagPreviewEntryDTO{Archives: []archiveDTO{}, Total: 0}
-			continue
+	}
+	resMap, err := s.store.TagPreviews(ctx, uniqueTags, limit, in.Body.IncludeHiddenTags)
+	if err != nil {
+		return nil, storeProblem(err, "")
+	}
+	previews := make(map[string]tagPreviewEntryDTO, len(uniqueTags))
+	for _, tag := range uniqueTags {
+		entry := resMap[tag]
+		previews[tag] = tagPreviewEntryDTO{
+			Archives: toArchiveDTOs(entry.Archives),
+			Total:    entry.Total,
 		}
-		// RecordsFiltered is unset when SkipTotalCount is used by older paths;
-		// Search still computes it for non-empty results via the flat query.
-		total := res.RecordsFiltered
-		var archives []model.Archive = res.Data
-		previews[trimmed] = tagPreviewEntryDTO{Archives: toArchiveDTOs(archives), Total: total}
 	}
 	out := &tagPreviewsOutput{}
 	out.Body.Previews = previews
@@ -133,7 +126,7 @@ func (s *Server) updateTagVisibility(ctx context.Context, in *tagVisibilityInput
 			return nil, err
 		}
 		for _, t := range p {
-			if strings.EqualFold(strings.TrimSpace(t.Namespace), "date_added") {
+			if isReservedNamespace(t.Namespace) {
 				return nil, validationProblem("tag namespace \"date_added\" is reserved")
 			}
 		}
@@ -148,7 +141,7 @@ func (s *Server) updateTagVisibility(ctx context.Context, in *tagVisibilityInput
 			if ns == "" {
 				return nil, validationProblem("namespace must not be empty")
 			}
-			if ns == "date_added" {
+			if isReservedNamespace(ns) {
 				return nil, validationProblem("tag namespace \"date_added\" is reserved")
 			}
 			criteria.Namespace = ns
@@ -206,11 +199,11 @@ func (s *Server) mergeTags(ctx context.Context, in *tagMergeInput) (*tagMergeOut
 		return nil, validationProblem("invalid target tag")
 	}
 	target := targetParsed[0]
-	if strings.EqualFold(strings.TrimSpace(target.Namespace), "date_added") {
+	if isReservedNamespace(target.Namespace) {
 		return nil, validationProblem("tag namespace \"date_added\" is reserved")
 	}
 	for _, src := range sources {
-		if strings.EqualFold(strings.TrimSpace(src.Namespace), "date_added") {
+		if isReservedNamespace(src.Namespace) {
 			return nil, validationProblem("tag namespace \"date_added\" is reserved")
 		}
 	}

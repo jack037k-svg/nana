@@ -27,6 +27,38 @@ function patchArchiveFavoriteInList(list: Archive[] | undefined, archiveId: stri
   return changed ? next : list;
 }
 
+function patchTagPreviewsFavorite(
+  old: TagPreviewsResponse | undefined,
+  archiveId: string,
+  isFavorite: boolean,
+  favoritedAt: number
+): TagPreviewsResponse | undefined {
+  if (!old?.previews) return old;
+  let changed = false;
+  const nextPreviews = { ...old.previews };
+  for (const [k, entry] of Object.entries(nextPreviews)) {
+    const nextArchives = patchArchiveFavoriteInList(entry.archives, archiveId, isFavorite, favoritedAt);
+    if (nextArchives !== entry.archives && nextArchives) {
+      changed = true;
+      nextPreviews[k] = { ...entry, archives: nextArchives };
+    }
+  }
+  return changed ? { ...old, previews: nextPreviews } : old;
+}
+
+function isRandomNonFavoriteShelfKey(shelfKey: unknown): boolean {
+  if (typeof shelfKey !== 'string') return false;
+  try {
+    const parsed = JSON.parse(shelfKey) as unknown[];
+    if (!Array.isArray(parsed)) return false;
+    const favoriteOnly = Boolean(parsed[3]);
+    const sort = parsed[6];
+    return sort === 'random' && !favoriteOnly;
+  } catch {
+    return false;
+  }
+}
+
 export function useToggleFavoriteMutation() {
   const queryClient = useQueryClient();
   const { notify } = useJobActions();
@@ -65,21 +97,28 @@ export function useToggleFavoriteMutation() {
       queryClient.setQueriesData<RandomResponse>({ queryKey: queryKeys.randomArchivesRoot }, (old) =>
         old ? { ...old, items: patchArchiveFavoriteInList(old.items, archiveId, isFavorite, favoritedAt) ?? old.items } : old
       );
-      queryClient.setQueriesData<TagPreviewsResponse>({ queryKey: queryKeys.homeArtistPreviewsRoot }, (old) => {
-        if (!old?.previews) return old;
-        const nextPreviews = { ...old.previews };
-        for (const [k, entry] of Object.entries(nextPreviews)) {
-          nextPreviews[k] = {
-            ...entry,
-            archives: patchArchiveFavoriteInList(entry.archives, archiveId, isFavorite, favoritedAt) ?? entry.archives,
-          };
-        }
-        return { ...old, previews: nextPreviews };
-      });
+      queryClient.setQueriesData<TagPreviewsResponse>({ queryKey: queryKeys.homeArtistPreviewsRoot }, (old) =>
+        patchTagPreviewsFavorite(old, archiveId, isFavorite, favoritedAt)
+      );
+      queryClient.setQueriesData<TagPreviewsResponse>({ queryKey: queryKeys.tagPreviewsRoot }, (old) =>
+        patchTagPreviewsFavorite(old, archiveId, isFavorite, favoritedAt)
+      );
 
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.librarySearchRoot }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.homeShelfQueryRoot }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.librarySearchRoot,
+          predicate: (query) => {
+            const key = query.queryKey;
+            const mode = key[1];
+            const sortby = key[4];
+            const favoriteOnly = key[7];
+            return sortby !== 'random' || mode === 'favorites' || favoriteOnly === true;
+          },
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.homeShelfQueryRoot,
+          predicate: (query) => !isRandomNonFavoriteShelfKey(query.queryKey[1]),
+        }),
         queryClient.invalidateQueries({ queryKey: queryKeys.archiveDetail(archiveId) }),
       ]);
       notify(t(isFavorite ? 'bookmark.added' : 'bookmark.removed'), isFavorite ? 'success' : 'info');

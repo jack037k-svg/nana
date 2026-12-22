@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { LoaderCircle } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { formatTagQuery } from '@/lib/tags';
 import { useToggleFavoriteMutation } from '@/queries/mutations';
-import { useOverlays } from '@/stores/overlays';
+import { useOverlayActions, useOverlayState } from '@/stores/overlays';
 import { updateSettings, useSettings, type ReadingMode } from '@/stores/settings';
 import { EndPageOverlay } from './EndPageOverlay';
 import { QuickThumbStrip } from './QuickThumbStrip';
@@ -23,8 +23,11 @@ export function ReaderPage() {
   const navigate = useNavigate();
   const settings = useSettings();
   const { t, translateError } = useI18n();
-  const { isDetailOpen, openDetails } = useOverlays();
+  const { isDetailOpen } = useOverlayState();
+  const { openDetails } = useOverlayActions();
   const toggleFavorite = useToggleFavoriteMutation();
+  const progressRingRef = useRef<HTMLButtonElement | null>(null);
+  const lastWheelActivityRef = useRef(0);
 
   const [showThumbs, setShowThumbs] = useState(false);
   const [showQuickSettings, setShowQuickSettings] = useState(false);
@@ -66,14 +69,20 @@ export function ReaderPage() {
 
   const handleActivity = autoScroll.notifyActivity;
   useEffect(() => {
+    const onWheelActivity = () => {
+      const now = Date.now();
+      if (now - lastWheelActivityRef.current < 1000) return;
+      lastWheelActivityRef.current = now;
+      handleActivity();
+    };
     const opts: AddEventListenerOptions = { passive: true };
     window.addEventListener('pointerdown', handleActivity, opts);
     window.addEventListener('keydown', handleActivity, opts);
-    window.addEventListener('wheel', handleActivity, opts);
+    window.addEventListener('wheel', onWheelActivity, opts);
     return () => {
       window.removeEventListener('pointerdown', handleActivity);
       window.removeEventListener('keydown', handleActivity);
-      window.removeEventListener('wheel', handleActivity);
+      window.removeEventListener('wheel', onWheelActivity);
     };
   }, [handleActivity]);
 
@@ -100,25 +109,29 @@ export function ReaderPage() {
     nav.switchingEpisode;
   const autoScrollRunning = autoScroll.autoScrollActive && !autoScrollSuspended;
 
+  const { goEpisode } = nav;
+  const { stopAutoScroll } = autoScroll;
+
   const handleReachEndFromTicker = useCallback(() => {
-    void nav.goEpisode('next', { fromAutoScroll: true });
-  }, [nav.goEpisode]);
+    void goEpisode('next', { fromAutoScroll: true });
+  }, [goEpisode]);
 
   const useVerticalContinuousAutoScroll =
     nav.isVertical && settings.autoScrollVerticalMode === 'continuous';
   const usePageTicker = !nav.isVertical || settings.autoScrollVerticalMode === 'page';
 
   const handleSafetyTimeout = useCallback(() => {
-    autoScroll.stopAutoScroll('timeout');
-  }, [autoScroll.stopAutoScroll]);
+    stopAutoScroll('timeout');
+  }, [stopAutoScroll]);
 
   usePageAutoScrollTicker({
     running: autoScrollRunning && usePageTicker,
+    hudVisible: hud.hudVisible,
+    progressRingRef,
     intervalSec: settings.autoScrollIntervalSec,
     spreadIndex: nav.spreadIndex,
     spreads: nav.spreads,
     startedAtRef: autoScroll.autoScrollStartedAtRef,
-    onProgress: autoScroll.setAutoScrollProgress,
     onAdvancePage: nav.jumpToPage,
     onReachEnd: handleReachEndFromTicker,
     onSafetyTimeout: handleSafetyTimeout,
@@ -186,7 +199,7 @@ export function ReaderPage() {
           </p>
           <button
             type="button"
-            onClick={() => navigate(-1)}
+            onClick={nav.exitReader}
             className="rounded-full bg-white/15 px-5 py-2 text-sm font-semibold"
           >
             {t('reader.backToLibrary')}
@@ -246,7 +259,7 @@ export function ReaderPage() {
         nextPreview={adjacentPreviews.next}
         onPrevEpisode={() => void nav.goEpisode('prev')}
         onNextEpisode={() => void nav.goEpisode('next')}
-        onExit={() => navigate(-1)}
+        onExit={nav.exitReader}
         onDismiss={() => nav.setEndPageEdge(null)}
       />
 
@@ -257,7 +270,7 @@ export function ReaderPage() {
         isBookmarked={Boolean(nav.archive?.isFavorite)}
         isFullscreen={nav.isFullscreen}
         showQuickSettings={showQuickSettings}
-        onBack={() => navigate(-1)}
+        onBack={nav.exitReader}
         onOpenDetails={() => {
           if (!nav.archive) return;
           openDetails(nav.archive, {
@@ -294,7 +307,7 @@ export function ReaderPage() {
         switchingEpisode={nav.switchingEpisode}
         isVerticalContinuous={useVerticalContinuousAutoScroll}
         autoScrollActive={autoScroll.autoScrollActive}
-        autoScrollProgress={autoScroll.autoScrollProgress}
+        progressRingRef={progressRingRef}
         autoScrollIntervalSec={settings.autoScrollIntervalSec}
         autoScrollVerticalSpeed={settings.autoScrollVerticalSpeed}
         onScrubStart={() => autoScroll.setIsScrubbing(true)}

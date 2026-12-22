@@ -15,7 +15,8 @@ export const queryKeys = {
   randomArchivesRoot: ['random-archives'] as const,
   randomArchives: (seed: number) => ['random-archives', seed] as const,
   homeArtistPreviewsRoot: ['home-artist-previews'] as const,
-  homeArtistPreviews: (queries: readonly string[]) => ['home-artist-previews', queries] as const,
+  homeArtistPreviews: (limit: number, queries: readonly string[]) =>
+    ['home-artist-previews', limit, queries] as const,
   librarySearchRoot: ['library-search'] as const,
   librarySearch: (params: {
     mode: string;

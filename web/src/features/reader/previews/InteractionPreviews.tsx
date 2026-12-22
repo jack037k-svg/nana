@@ -61,18 +61,18 @@ export function AutoScrollPreview({
     ];
   }, [primary, rtl, spreadCoverOffset]);
 
-  const [stepIdx, setStepIdx] = useState(0);
-  const [stepAnimNonce, setStepAnimNonce] = useState(0);
+  const resetKey = `${primary}:${direction}:${spreadCoverOffset}:${autoScrollVerticalMode}`;
+  const [stepState, setStepState] = useState({ key: resetKey, idx: 0, nonce: 0 });
+  const stepIdx = stepState.key === resetKey ? stepState.idx : 0;
+  const stepAnimNonce = stepState.key === resetKey ? stepState.nonce : 0;
   const progressBarRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setStepIdx(0);
-    setStepAnimNonce(0);
     if (progressBarRef.current) {
       progressBarRef.current.style.transform = 'scaleX(0)';
     }
-  }, [primary, direction, spreadCoverOffset, autoScrollVerticalMode]);
+  }, [resetKey]);
 
   useEffect(() => {
     const prefersReducedMotion =
@@ -103,8 +103,15 @@ export function AutoScrollPreview({
         elapsedMs += dt;
         if (elapsedMs >= durMs) {
           elapsedMs = 0;
-          setStepIdx((i) => (i + 1) % sequence.length);
-          setStepAnimNonce((n) => n + 1);
+          setStepState((prev) => {
+            const curIdx = prev.key === resetKey ? prev.idx : 0;
+            const curNonce = prev.key === resetKey ? prev.nonce : 0;
+            return {
+              key: resetKey,
+              idx: (curIdx + 1) % sequence.length,
+              nonce: curNonce + 1,
+            };
+          });
         }
         if (progressBarRef.current) {
           progressBarRef.current.style.transform = `scaleX(${Math.min(1, elapsedMs / durMs)})`;
@@ -116,7 +123,7 @@ export function AutoScrollPreview({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isContinuous, autoScrollVerticalSpeed, autoScrollIntervalSec, sequence.length, verticalGapless]);
+  }, [isContinuous, autoScrollVerticalSpeed, autoScrollIntervalSec, sequence.length, verticalGapless, resetKey]);
 
   if (isContinuous) {
     const setPages = [0, 1, 2];

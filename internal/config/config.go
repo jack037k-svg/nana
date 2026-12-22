@@ -27,6 +27,7 @@ type Config struct {
 	SQLiteMaxMemMB  int64
 	SQLiteReaders   int
 	ArchivesPerPage int
+	MaxUploadMB     int64
 	LogLevel        slog.Level
 }
 
@@ -69,13 +70,15 @@ func Load() Config {
 	}
 
 	sqliteMaxMemMB := int64(envInt("NANA_SQLITE_MAX_MEM_MB", 32))
-	if sqliteMaxMemMB < 8 {
-		sqliteMaxMemMB = 8
+	if sqliteMaxMemMB < 16 {
+		sqliteMaxMemMB = 16
 	}
 
 	sqliteReaders := envInt("NANA_SQLITE_READERS", 4)
 	if sqliteReaders < 1 {
 		sqliteReaders = 1
+	} else if sqliteReaders > 16 {
+		sqliteReaders = 16
 	}
 
 	archivesPerPage := envInt("NANA_ARCHIVES_PER_PAGE", 100)
@@ -84,6 +87,11 @@ func Load() Config {
 	}
 	if archivesPerPage > 1000 {
 		archivesPerPage = 1000
+	}
+
+	maxUploadMB := int64(envInt("NANA_MAX_UPLOAD_MB", 2048))
+	if maxUploadMB < 1 {
+		maxUploadMB = 1
 	}
 
 	return Config{
@@ -102,6 +110,7 @@ func Load() Config {
 		SQLiteMaxMemMB:  sqliteMaxMemMB,
 		SQLiteReaders:   sqliteReaders,
 		ArchivesPerPage: archivesPerPage,
+		MaxUploadMB:     maxUploadMB,
 		LogLevel:        logLevel,
 	}
 }
@@ -166,6 +175,9 @@ func envDuration(key string, fallback time.Duration) time.Duration {
 	d, err := time.ParseDuration(v)
 	if err != nil {
 		return fallback
+	}
+	if d < 0 {
+		return 0
 	}
 	return d
 }

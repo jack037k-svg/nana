@@ -51,7 +51,7 @@ export function TagChipEditor({ value, onChange }: TagChipEditorProps) {
     moveActiveIndex,
     resetActiveIndex,
   } = useTagSuggestions({
-    enabled: true,
+    enabled: panelOpen || typing,
     token,
     isTyping: typing,
   });
@@ -103,6 +103,7 @@ export function TagChipEditor({ value, onChange }: TagChipEditorProps) {
     undoTimerRef.current = setTimeout(() => setLastRemoved(null), 5000);
     onChange(value.filter((_, i) => i !== index));
     if (editingIndex === index) setEditingIndex(null);
+    else if (editingIndex !== null && index < editingIndex) setEditingIndex(editingIndex - 1);
   };
 
   const undoRemove = () => {
@@ -158,9 +159,7 @@ export function TagChipEditor({ value, onChange }: TagChipEditorProps) {
     setEditingIndex(null);
     if (!current || !raw) return;
     const parsed = parseSingleTagInput(raw);
-    const next: TagDraft = parsed.namespace
-      ? parsed
-      : { namespace: current.namespace, text: parsed.text };
+    const next: TagDraft = parsed;
     if (!next.text) return;
     const nextKey = normalizeTagKey(next.namespace, next.text);
     if (value.some((t, i) => i !== editingIndex && normalizeTagKey(t.namespace, t.text) === nextKey)) {
@@ -323,6 +322,9 @@ export function TagChipEditor({ value, onChange }: TagChipEditorProps) {
               return;
             }
             if (e.key === 'Escape') {
+              if (panelOpen) {
+                e.stopPropagation();
+              }
               setPanelOpen(false);
               resetActiveIndex();
               inputRef.current?.blur();

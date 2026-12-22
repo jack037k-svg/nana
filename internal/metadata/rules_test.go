@@ -279,3 +279,56 @@ func TestExtractFolderWithDotsInName(t *testing.T) {
 		t.Fatalf("cbz title=%q, want %q", cbzRes.Title, "Sample Story Vol.1.5")
 	}
 }
+
+func TestRulesExampleFile(t *testing.T) {
+	cfgPath := filepath.Join("..", "..", "rules.example.json")
+	cfg, err := LoadConfigFromFile(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadConfigFromFile(%s): %v", cfgPath, err)
+	}
+	if len(cfg.TestCases) == 0 {
+		t.Fatalf("expected rules.example.json to contain at least one testCase")
+	}
+	ext, err := NewExtractor(cfg)
+	if err != nil {
+		t.Fatalf("NewExtractor: %v", err)
+	}
+	results := ext.RunTestCases(cfg.TestCases)
+	for _, res := range results {
+		if !res.Passed {
+			t.Errorf("rules.example.json testCase[%d] failed for %q: gotTitle=%q wantTitle=%q titleErr=%v missingTags=%v extraTags=%v gotTags=%v wantTags=%v",
+				res.Index, res.Path, res.GotTitle, res.WantTitle, res.TitleError, res.MissingTags, res.ExtraTags, res.GotTags, res.WantTags)
+		}
+	}
+}
+
+func TestExtractorNilBackslashAndDefaultTagsMatched(t *testing.T) {
+	var nilExt *Extractor
+	res := nilExt.Extract(`folder\Sample Book.cbz`)
+	if res.Title != "Sample Book" || len(res.Tags) != 0 {
+		t.Fatalf("nil Extractor unexpected result: %+v", res)
+	}
+	if nilExt.RunTestCases([]RuleTestCase{{Path: "a.cbz"}}) != nil {
+		t.Fatalf("expected nil RunTestCases on nil Extractor")
+	}
+
+	ext, err := NewExtractor(RulesConfig{
+		PathSegments: []PathSegmentRule{{Index: 0, Namespace: "category"}},
+		DefaultTags:  []string{"source:local"},
+	})
+	if err != nil {
+		t.Fatalf("NewExtractor: %v", err)
+	}
+
+	// DefaultTags alone must not set Matched=true.
+	rootRes := ext.Extract("Plain.cbz")
+	if rootRes.Matched {
+		t.Fatalf("expected Matched=false when only DefaultTags applied")
+	}
+
+	// Windows backslashes normalize consistently across OSes.
+	winRes := ext.Extract(`Manga\Story.cbz`)
+	if !winRes.Matched || len(winRes.Tags) != 2 {
+		t.Fatalf("expected backslash path matched with category + default tag, got %+v", winRes)
+	}
+}

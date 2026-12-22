@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { BookOpen } from 'lucide-react';
 import type { Archive } from '@/api/types';
 import { ArchiveThumbnail } from '@/components/ArchiveThumbnail';
@@ -5,7 +6,7 @@ import { getNamespaceColorClass } from '@/components/TagChip';
 import { useI18n } from '@/i18n';
 import type { DisplayTagItem } from './useTagBrowser';
 
-export function TagCoverCard({
+export const TagCoverCard = memo(function TagCoverCard({
   item,
   works,
   loading,
@@ -65,4 +66,4 @@ export function TagCoverCard({
       </div>
     </button>
   );
-}
+});

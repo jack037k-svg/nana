@@ -1,33 +1,43 @@
 package api
 
 import (
+	"mime"
 	"strings"
 )
 
 const (
-	cacheControlPage      = "private, max-age=86400, immutable"
-	cacheControlThumbnail = "private, no-cache"
-	cacheControlNoStore   = "no-store"
+	cacheControlPage             = "private, max-age=86400, immutable"
+	cacheControlThumbnail        = "private, no-cache"
+	cacheControlNoStore          = "no-store"
+	contentSecurityPolicySandbox = "default-src 'none'; sandbox"
 )
 
-// matchesETag checks RFC 9110 If-None-Match header values (supports "*", weak tags, and comma lists).
-func matchesETag(headerVal, quotedETag string) bool {
-	if headerVal == "" || quotedETag == "" {
-		return false
-	}
-	target := strings.TrimPrefix(quotedETag, "W/")
-	for _, part := range strings.Split(headerVal, ",") {
-		cand := strings.TrimSpace(part)
-		if cand == "*" {
-			return true
-		}
-		if strings.TrimPrefix(cand, "W/") == target {
-			return true
-		}
-	}
-	return false
+func isReservedNamespace(ns string) bool {
+	return strings.EqualFold(strings.TrimSpace(ns), "date_added")
 }
 
-func sanitizeHeaderFilename(name string) string {
-	return strings.NewReplacer(`"`, `'`, "\r", "", "\n", "").Replace(name)
+func stripControlChars(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c == 0x7f {
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// contentDispositionAttachment builds an RFC 6266 / RFC 5987 Content-Disposition header.
+func contentDispositionAttachment(filename string) string {
+	clean := strings.TrimSpace(stripControlChars(filename))
+	if clean == "" {
+		clean = "download.cbz"
+	}
+	cd := mime.FormatMediaType("attachment", map[string]string{"filename": clean})
+	if cd == "" {
+		return `attachment; filename="download.cbz"`
+	}
+	return cd
 }

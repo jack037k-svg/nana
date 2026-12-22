@@ -21,9 +21,7 @@ components:
           description: Globally hidden tags with their source; populated only on single-archive responses, empty in list responses
           items:
             $ref: "#/components/schemas/Tag"
-          type:
-            - array
-            - "null"
+          type: array
         id:
           description: Public archive identifier
           type: string
@@ -56,9 +54,7 @@ components:
           description: Visible (non-suppressed, not hidden) tags with their source (auto, manual, or tagger)
           items:
             $ref: "#/components/schemas/Tag"
-          type:
-            - array
-            - "null"
+          type: array
         tagsRaw:
           description: Derived comma-separated visible tag list (namespace:text entries)
           type: string
@@ -69,9 +65,7 @@ components:
           description: Table-of-contents entries
           items:
             $ref: "#/components/schemas/TocEntry"
-          type:
-            - array
-            - "null"
+          type: array
       required:
         - id
         - title
@@ -97,9 +91,7 @@ components:
           description: Archives matching the criteria
           items:
             $ref: "#/components/schemas/ArchiveDTO"
-          type:
-            - array
-            - "null"
+          type: array
         limit:
           description: Page size that was applied
           format: int64
@@ -125,9 +117,7 @@ components:
           description: Randomly selected archives
           items:
             $ref: "#/components/schemas/ArchiveDTO"
-          type:
-            - array
-            - "null"
+          type: array
         total:
           description: Total number of archives matching the criteria
           format: int64
@@ -263,9 +253,7 @@ components:
           description: Ordered list of home shelves
           items:
             $ref: "#/components/schemas/HomeShelfDTO"
-          type:
-            - array
-            - "null"
+          type: array
         showAllBooks:
           description: Whether the full archive grid is rendered below shelves on the home screen
           type: boolean
@@ -311,7 +299,10 @@ components:
           description: Restrict to archives marked new (query shelves only)
           type: boolean
         order:
-          description: "Sort direction (query shelves only): asc or desc"
+          description: Sort direction (query shelves only)
+          enum:
+            - asc
+            - desc
           maxLength: 8
           type: string
         rowCount:
@@ -321,7 +312,15 @@ components:
           minimum: 0
           type: integer
         sort:
-          description: "Sort field (query shelves only): random, dateAdded, lastRead, favoritedAt, title, pageCount, artist"
+          description: Sort field (query shelves only)
+          enum:
+            - random
+            - dateAdded
+            - lastRead
+            - favoritedAt
+            - title
+            - pageCount
+            - artist
           maxLength: 32
           type: string
         title:
@@ -360,9 +359,7 @@ components:
           description: Per-item failure details (may be truncated)
           items:
             $ref: "#/components/schemas/JobFailureDTO"
-          type:
-            - array
-            - "null"
+          type: array
         force:
           description: Whether a thumbnail regeneration job forces rebuilding all covers
           type: boolean
@@ -486,9 +483,7 @@ components:
           description: Jobs, newest first
           items:
             $ref: "#/components/schemas/JobDTO"
-          type:
-            - array
-            - "null"
+          type: array
         limit:
           description: Page size that was applied
           format: int64
@@ -523,9 +518,7 @@ components:
           description: Tags after path-rule evaluation
           items:
             $ref: "#/components/schemas/Tag"
-          type:
-            - array
-            - "null"
+          type: array
         tagsRaw:
           description: Derived comma-separated tag list
           type: string
@@ -584,9 +577,7 @@ components:
           description: Archives whose files are missing
           items:
             $ref: "#/components/schemas/MissingArchiveDTO"
-          type:
-            - array
-            - "null"
+          type: array
         total:
           description: Number of missing archives
           format: int64
@@ -620,9 +611,7 @@ components:
           description: Pages in reading order
           items:
             $ref: "#/components/schemas/PageItemDTO"
-          type:
-            - array
-            - "null"
+          type: array
       required:
         - pages
       type: object
@@ -636,7 +625,7 @@ components:
           description: Set the new flag
           type: boolean
         progress:
-          description: Reading progress page (0-based page number last read)
+          description: Reading progress page (1-based page number last read; 0 for unread)
           format: int64
           minimum: 0
           type: integer
@@ -764,7 +753,7 @@ components:
         version:
           description: Server version
           examples:
-            - 1.0.0
+            - 2.0.0
           type: string
       required:
         - name
@@ -916,9 +905,7 @@ components:
           description: Newest archives carrying the tag
           items:
             $ref: "#/components/schemas/ArchiveDTO"
-          type:
-            - array
-            - "null"
+          type: array
         total:
           description: Total archives carrying the tag
           format: int64
@@ -1035,30 +1022,22 @@ components:
           description: Previously tagger-owned tags removed because they were absent from the desired set
           items:
             type: string
-          type:
-            - array
-            - "null"
+          type: array
         inserted:
           description: Tags newly inserted with source 'tagger'
           items:
             type: string
-          type:
-            - array
-            - "null"
+          type: array
         skippedExisting:
           description: Desired tags already present under another source (manual or auto) and left unchanged
           items:
             type: string
-          type:
-            - array
-            - "null"
+          type: array
         suppressed:
           description: Desired tags blocked by a suppressed row (previously removed by the user)
           items:
             type: string
-          type:
-            - array
-            - "null"
+          type: array
       required:
         - archiveId
         - inserted
@@ -1158,7 +1137,7 @@ info:
 
     Conventions: all timestamps are Unix seconds (int64). Arrays are always present (never null).
   title: nana API
-  version: 1.0.0
+  version: 2.0.0
 openapi: 3.1.0
 paths:
   /archives:
@@ -1541,8 +1520,12 @@ paths:
                 format: binary
                 type: string
           description: Archive file
-        "304":
-          description: Not Modified (ETag matched)
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
       summary: Download the archive file (CBZ)
       tags:
         - Archives
@@ -1655,6 +1638,12 @@ paths:
           description: Page image
         "304":
           description: Not Modified (ETag matched)
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
       summary: Stream a page image
       tags:
         - Archives
@@ -1695,7 +1684,7 @@ paths:
         - Archives
   /archives/{id}/thumbnail:
     get:
-      description: "Get a WebP thumbnail: the cover by default, or a specific page with the page query parameter. Unsupported page formats fall back to the raw page image. Thumbnails must be revalidated (Cache-Control: private, no-cache) and carry content-derived ETags."
+      description: "Get a WebP thumbnail: the cover by default, or a specific page with the page query parameter. Unsupported page formats fall back to the raw page image unless noFallback is true. Thumbnails must be revalidated (Cache-Control: private, no-cache) and carry content-derived ETags."
       operationId: getArchiveThumbnail
       parameters:
         - description: Archive public ID
@@ -1715,12 +1704,12 @@ paths:
             format: int64
             minimum: 0
             type: integer
-        - description: Do not fall back to the raw page image (reserved; currently informational)
+        - description: Return 404 instead of falling back to the raw page image when the page format cannot be thumbnailed
           explode: false
           in: query
           name: noFallback
           schema:
-            description: Do not fall back to the raw page image (reserved; currently informational)
+            description: Return 404 instead of falling back to the raw page image when the page format cannot be thumbnailed
             type: boolean
         - description: ETag from a previous response
           in: header
@@ -1739,6 +1728,12 @@ paths:
           description: Thumbnail image
         "304":
           description: Not Modified (ETag matched)
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
       summary: Get cover or page thumbnail (WebP)
       tags:
         - Archives
@@ -2201,8 +2196,12 @@ paths:
                 format: binary
                 type: string
           description: SQLite backup file
-        "304":
-          description: Not Modified (ETag matched)
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
       summary: Download a consistent SQLite database backup
       tags:
         - System

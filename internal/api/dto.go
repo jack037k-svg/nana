@@ -13,8 +13,8 @@ type archiveDTO struct {
 	Title        string           `json:"title" doc:"Archive title"`
 	Filename     string           `json:"filename" doc:"Path relative to the content root"`
 	TagsRaw      string           `json:"tagsRaw" doc:"Derived comma-separated visible tag list (namespace:text entries)"`
-	Tags         []model.Tag      `json:"tags" doc:"Visible (non-suppressed, not hidden) tags with their source (auto, manual, or tagger)"`
-	HiddenTags   []model.Tag      `json:"hiddenTags" doc:"Globally hidden tags with their source; populated only on single-archive responses, empty in list responses"`
+	Tags         []model.Tag      `json:"tags" nullable:"false" doc:"Visible (non-suppressed, not hidden) tags with their source (auto, manual, or tagger)"`
+	HiddenTags   []model.Tag      `json:"hiddenTags" nullable:"false" doc:"Globally hidden tags with their source; populated only on single-archive responses, empty in list responses"`
 	Summary      string           `json:"summary" doc:"Archive summary"`
 	IsNew        bool             `json:"isNew" doc:"Whether the archive is marked new"`
 	IsFavorite   bool             `json:"isFavorite" doc:"Whether the archive is favorited"`
@@ -24,7 +24,7 @@ type archiveDTO struct {
 	PageCount    int64            `json:"pageCount" doc:"Number of image pages"`
 	LastReadTime int64            `json:"lastReadTime" doc:"Last read timestamp in Unix seconds (0 when never read)"`
 	Size         int64            `json:"size" doc:"Archive file size in bytes"`
-	Toc          []model.TocEntry `json:"toc" doc:"Table-of-contents entries"`
+	Toc          []model.TocEntry `json:"toc" nullable:"false" doc:"Table-of-contents entries"`
 }
 
 func toArchiveDTO(a model.Archive) archiveDTO {
@@ -64,13 +64,13 @@ type pageItemDTO struct {
 
 type pagesOutput struct {
 	Body struct {
-		Pages []pageItemDTO `json:"pages" doc:"Pages in reading order"`
+		Pages []pageItemDTO `json:"pages" nullable:"false" doc:"Pages in reading order"`
 	}
 }
 
 type serverInfoDTO struct {
 	Name                 string `json:"name" doc:"Server/application name" example:"nana"`
-	Version              string `json:"version" doc:"Server version" example:"1.0.0"`
+	Version              string `json:"version" doc:"Server version" example:"2.0.0"`
 	TotalArchives        int64  `json:"totalArchives" doc:"Number of archived items in the library"`
 	TotalPagesRead       int64  `json:"totalPagesRead" doc:"Total pages read across the library"`
 	ServerTracksProgress bool   `json:"serverTracksProgress" doc:"Whether reading progress is tracked on the server"`
@@ -118,10 +118,10 @@ func toSystemStatusDTO(in model.SystemStatus) systemStatusDTO {
 
 type taggerReconcileDTO struct {
 	ArchiveID       string   `json:"archiveId" doc:"Archive public ID"`
-	Inserted        []string `json:"inserted" doc:"Tags newly inserted with source 'tagger'"`
-	Deleted         []string `json:"deleted" doc:"Previously tagger-owned tags removed because they were absent from the desired set"`
-	SkippedExisting []string `json:"skippedExisting" doc:"Desired tags already present under another source (manual or auto) and left unchanged"`
-	Suppressed      []string `json:"suppressed" doc:"Desired tags blocked by a suppressed row (previously removed by the user)"`
+	Inserted        []string `json:"inserted" nullable:"false" doc:"Tags newly inserted with source 'tagger'"`
+	Deleted         []string `json:"deleted" nullable:"false" doc:"Previously tagger-owned tags removed because they were absent from the desired set"`
+	SkippedExisting []string `json:"skippedExisting" nullable:"false" doc:"Desired tags already present under another source (manual or auto) and left unchanged"`
+	Suppressed      []string `json:"suppressed" nullable:"false" doc:"Desired tags blocked by a suppressed row (previously removed by the user)"`
 }
 
 func tagRaws(tags []model.Tag) []string {
@@ -159,7 +159,7 @@ type cacheClearResultDTO struct {
 type metadataExtractDTO struct {
 	Title   string      `json:"title" doc:"Title after path-rule evaluation"`
 	TagsRaw string      `json:"tagsRaw" doc:"Derived comma-separated tag list"`
-	Tags    []model.Tag `json:"tags" doc:"Tags after path-rule evaluation"`
+	Tags    []model.Tag `json:"tags" nullable:"false" doc:"Tags after path-rule evaluation"`
 	RelPath string      `json:"relPath" doc:"Path relative to the content root"`
 	Matched bool        `json:"matched" doc:"Whether any path rule matched"`
 	Applied bool        `json:"applied" doc:"Whether the preview was applied to the archive"`
@@ -200,11 +200,38 @@ type jobDTO struct {
 	State     string          `json:"state" doc:"Job state" enum:"inactive,active,finished,failed,cancelled"`
 	Phase     string          `json:"phase" doc:"Current phase (empty when not reported)" enum:"walking,scanning,processing,finalizing,"`
 	Progress  jobProgressDTO  `json:"progress" doc:"Progress counters"`
-	Failures  []jobFailureDTO `json:"failures" doc:"Per-item failure details (may be truncated)"`
+	Failures  []jobFailureDTO `json:"failures" nullable:"false" doc:"Per-item failure details (may be truncated)"`
 	Error     string          `json:"error,omitempty" doc:"Error detail when the job failed"`
 	Force     bool            `json:"force,omitempty" doc:"Whether a thumbnail regeneration job forces rebuilding all covers"`
 	CreatedAt int64           `json:"createdAt" doc:"Creation timestamp in Unix seconds"`
 	UpdatedAt int64           `json:"updatedAt" doc:"Last update timestamp in Unix seconds"`
+}
+
+func noteString(m map[string]any, key string) string {
+	s, _ := m[key].(string)
+	return s
+}
+
+func parseJobFailures(raw any) []jobFailureDTO {
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return []jobFailureDTO{}
+	}
+	out := make([]jobFailureDTO, 0, len(items))
+	for _, entry := range items {
+		m, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		out = append(out, jobFailureDTO{
+			ID:    noteString(m, "id"),
+			Title: noteString(m, "title"),
+			Path:  noteString(m, "path"),
+			Page:  int(noteInt64(m, "page")),
+			Error: noteString(m, "error"),
+		})
+	}
+	return out
 }
 
 func noteInt64(notes map[string]any, key string) int64 {
@@ -256,16 +283,8 @@ func toJobDTO(j model.JobStatus) jobDTO {
 			Updated:   noteInt64(j.Notes, "updated"),
 		}
 		if raw, ok := j.Notes["failures"]; ok && raw != nil {
-			if b, err := json.Marshal(raw); err == nil {
-				var parsed []jobFailureDTO
-				if err := json.Unmarshal(b, &parsed); err == nil && parsed != nil {
-					failures = parsed
-				}
-			}
+			failures = parseJobFailures(raw)
 		}
-	}
-	if failures == nil {
-		failures = []jobFailureDTO{}
 	}
 	return jobDTO{
 		ID: j.ID, Task: task, State: j.State, Phase: phase, Progress: progress,

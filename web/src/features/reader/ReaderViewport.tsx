@@ -44,6 +44,7 @@ export function ReaderViewport({
   const rightSlotSpread = rtl ? prevSpread : nextSpread;
 
   const { containerRef, trackRef, centerStageRef, pointerHandlers } = useViewportGestures({
+    centerSlotRef,
     spreadKey,
     mode,
     fitMode,
@@ -127,11 +128,18 @@ export function ReaderViewport({
         ? 'my-auto flex w-full shrink-0 items-center justify-center will-change-transform'
         : 'mx-auto flex h-full shrink-0 items-center justify-center will-change-transform';
 
+  const touchActionClass =
+    fitMode === 'width'
+      ? 'touch-pan-y touch-pinch-zoom'
+      : fitMode === 'height'
+        ? 'touch-pan-x touch-pinch-zoom'
+        : 'touch-none';
+
   return (
     <div
       ref={containerRef}
       {...pointerHandlers}
-      className="relative h-full w-full select-none overflow-hidden bg-[#0c0d10] touch-none"
+      className={`relative h-full w-full select-none overflow-hidden bg-[#0c0d10] ${touchActionClass}`}
     >
       <div ref={trackRef} className="relative h-full w-full will-change-transform">
         {leftSlotSpread && (
@@ -140,7 +148,7 @@ export function ReaderViewport({
             className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
             style={{ transform: 'translate3d(-100%, 0, 0)' }}
           >
-            {renderSpreadItems(leftSlotSpread, false)}
+            {renderSpreadItems(leftSlotSpread, true)}
           </div>
         )}
 
@@ -156,7 +164,7 @@ export function ReaderViewport({
             className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
             style={{ transform: 'translate3d(100%, 0, 0)' }}
           >
-            {renderSpreadItems(rightSlotSpread, false)}
+            {renderSpreadItems(rightSlotSpread, true)}
           </div>
         )}
       </div>

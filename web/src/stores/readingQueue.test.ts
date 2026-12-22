@@ -237,4 +237,41 @@ describe('ensureAdjacentCommitted', () => {
     await expect(first).resolves.toEqual({ prevId: 'r1', nextId: 'r2' });
     expect(fetchRandom).toHaveBeenCalledTimes(2);
   });
+
+  it('stores index in its own key so stepping to a queued neighbor does not rewrite ids', async () => {
+    setReadingQueue(['a1', 'a2', 'a3'], 'a1');
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+    setItemSpy.mockClear();
+
+    const next = await resolveAdjacentArchive('a1', 'next', async () => []);
+    expect(next).toEqual({ id: 'a2', isRandom: false });
+    expect(getReadingQueue()?.index).toBe(1);
+
+    const writtenKeys = setItemSpy.mock.calls.map(([k]) => k);
+    expect(writtenKeys).toEqual(['nana.reading-queue.index.v2']);
+    setItemSpy.mockRestore();
+  });
+
+  it('keeps queue.index anchored on currentId during ensureAdjacentCommitted and serializes with navigation', async () => {
+    setReadingQueue(['a1'], 'a1');
+    let releaseRandom!: (v: Archive[]) => void;
+    const gate = new Promise<Archive[]>((resolve) => {
+      releaseRandom = resolve;
+    });
+    const fetchRandom = vi.fn()
+      .mockImplementationOnce(() => gate)
+      .mockResolvedValueOnce([makeArchive('r-next')]);
+
+    const commitPromise = ensureAdjacentCommitted('a1', { fetchRandom, priorityDir: 'prev' });
+    // Concurrent navigation must serialize behind ensureAdjacentCommitted and resolve cleanly.
+    const navPromise = resolveAdjacentArchive('a1', 'next', async () => [makeArchive('r-other')]);
+
+    releaseRandom([makeArchive('r-prev')]);
+    const committed = await commitPromise;
+    expect(committed).toEqual({ prevId: 'r-prev', nextId: 'r-next' });
+
+    const navResult = await navPromise;
+    expect(navResult).toEqual({ id: 'r-next', isRandom: false });
+    expect(getReadingQueue()?.index).toBe(2);
+  });
 });

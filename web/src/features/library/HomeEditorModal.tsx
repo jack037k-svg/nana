@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ArrowLeft,
   ChevronDown,
@@ -6,20 +6,14 @@ import {
   Cloud,
   Eye,
   EyeOff,
-  Folder,
   GripVertical,
   Pencil,
-  Play,
   Plus,
   RotateCcw,
-  Shuffle,
-  Sparkles,
-  Star,
-  Tag,
   Trash2,
-  UserRound,
 } from 'lucide-react';
-import type { HomeShelf } from '@/api/types';
+import { useQueryClient } from '@tanstack/react-query';
+import type { HomePreferences, HomeShelf } from '@/api/types';
 import { ModalSheet } from '@/components/ModalSheet';
 import { ToggleRow } from '@/components/ToggleRow';
 import { useI18n } from '@/i18n';
@@ -29,10 +23,12 @@ import {
   MAX_HOME_SHELVES,
   resolveShelfTitle,
 } from '@/lib/homeShelves';
+import { queryKeys } from '@/queries/keys';
 import { useHomePreferences } from '@/queries/library';
 import { useUpdateHomePreferencesMutation } from '@/queries/mutations';
 import { HomeShelfAddView } from './HomeShelfAddView';
 import { HomeShelfDetailEditor } from './HomeShelfDetailEditor';
+import { HomeShelfIcon } from './HomeShelfIcon';
 
 interface HomeEditorModalProps {
   open: boolean;
@@ -43,20 +39,22 @@ interface HomeEditorModalProps {
 type EditorView = 'list' | 'add' | 'detail';
 
 function shelfRowIcon(shelf: HomeShelf) {
-  if (shelf.type === 'continue') return <Play className="h-4 w-4 shrink-0 fill-current text-[var(--accent)]" />;
-  if (shelf.type === 'random_artists') return <UserRound className="h-4 w-4 shrink-0 text-[var(--accent)]" />;
-  if (shelf.favoriteOnly) return <Star className="h-4 w-4 shrink-0 fill-current text-[var(--accent)]" />;
-  if ((shelf.sort ?? 'dateAdded') === 'random') return <Shuffle className="h-4 w-4 shrink-0 text-[var(--accent)]" />;
-  if (shelf.sort === 'dateAdded' || shelf.newOnly) return <Sparkles className="h-4 w-4 shrink-0 text-[var(--accent)]" />;
-  if (shelf.category?.trim()) return <Folder className="h-4 w-4 shrink-0 text-[var(--accent)]" />;
-  return <Tag className="h-4 w-4 shrink-0 text-[var(--accent)]" />;
+  return <HomeShelfIcon shelf={shelf} className="h-4 w-4 shrink-0 text-[var(--accent)]" />;
 }
 
 export function HomeEditorModal({ open, initialDraft, onClose }: HomeEditorModalProps) {
+  if (!open) return null;
+  const contentKey = initialDraft ? `pin:${initialDraft.id}` : 'list';
+  return <HomeEditorModalContent key={contentKey} open={open} initialDraft={initialDraft} onClose={onClose} />;
+}
+
+function HomeEditorModalContent({ open, initialDraft, onClose }: HomeEditorModalProps) {
   const { t, formatCount } = useI18n();
+  const queryClient = useQueryClient();
   const { data: homePrefsData } = useHomePreferences(open);
   const updateHomePrefs = useUpdateHomePreferencesMutation();
   const prefs = homePrefsData ?? createDefaultHomePreferences();
+  const pendingShelvesRef = useRef<HomePreferences | null>(null);
 
   const [view, setView] = useState<EditorView>(initialDraft ? 'detail' : 'list');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -65,44 +63,53 @@ export function HomeEditorModal({ open, initialDraft, onClose }: HomeEditorModal
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    if (initialDraft) {
-      setView('detail');
-      setEditingId(null);
-      setDraft(initialDraft);
-      setOpenedFromPin(true);
-    } else {
-      setView('list');
-      setEditingId(null);
-      setDraft(null);
-      setOpenedFromPin(false);
-    }
-  }, [open, initialDraft]);
+  const getLatestPrefs = (): HomePreferences =>
+    pendingShelvesRef.current ??
+    queryClient.getQueryData<HomePreferences>(queryKeys.homePreferences) ??
+    prefs;
 
   const persist = (nextShowAllBooks: boolean, nextShelves: HomeShelf[], toastMessage?: string) => {
-    updateHomePrefs.mutate({
-      body: { showAllBooks: nextShowAllBooks, shelves: nextShelves },
-      toastMessage: toastMessage ?? t('homeEditor.savedSynced'),
-    });
+    const nextPrefs: HomePreferences = {
+      version: 1,
+      customized: true,
+      showAllBooks: nextShowAllBooks,
+      shelves: nextShelves,
+    };
+    pendingShelvesRef.current = nextPrefs;
+    updateHomePrefs.mutate(
+      {
+        body: { showAllBooks: nextShowAllBooks, shelves: nextShelves },
+        toastMessage: toastMessage ?? t('homeEditor.savedSynced'),
+      },
+      {
+        onSettled: () => {
+          if (pendingShelvesRef.current === nextPrefs) {
+            pendingShelvesRef.current = null;
+          }
+        },
+      }
+    );
   };
 
   const moveShelf = (fromIdx: number, toIdx: number) => {
-    if (toIdx < 0 || toIdx >= prefs.shelves.length || fromIdx === toIdx) return;
-    const next = [...prefs.shelves];
+    const current = getLatestPrefs();
+    if (toIdx < 0 || toIdx >= current.shelves.length || fromIdx === toIdx) return;
+    const next = [...current.shelves];
     const [moved] = next.splice(fromIdx, 1);
     next.splice(toIdx, 0, moved);
-    persist(prefs.showAllBooks, next);
+    persist(current.showAllBooks, next);
   };
 
   const toggleVisibility = (id: string) => {
-    const next = prefs.shelves.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s));
-    persist(prefs.showAllBooks, next);
+    const current = getLatestPrefs();
+    const next = current.shelves.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s));
+    persist(current.showAllBooks, next);
   };
 
   const deleteShelf = (id: string) => {
-    const next = prefs.shelves.filter((s) => s.id !== id);
-    persist(prefs.showAllBooks, next, t('homeEditor.deletedToast'));
+    const current = getLatestPrefs();
+    const next = current.shelves.filter((s) => s.id !== id);
+    persist(current.showAllBooks, next, t('homeEditor.deletedToast'));
   };
 
   const handleReset = () => {
@@ -112,19 +119,21 @@ export function HomeEditorModal({ open, initialDraft, onClose }: HomeEditorModal
 
   const handleAddShelves = (toAdd: HomeShelf[]) => {
     if (toAdd.length === 0) return;
-    const next = [...prefs.shelves, ...toAdd].slice(0, MAX_HOME_SHELVES);
-    persist(prefs.showAllBooks, next, t('homeEditor.addedCountToast', { count: toAdd.length }));
+    const current = getLatestPrefs();
+    const next = [...current.shelves, ...toAdd].slice(0, MAX_HOME_SHELVES);
+    persist(current.showAllBooks, next, t('homeEditor.addedCountToast', { count: toAdd.length }));
     setView('list');
   };
 
   const handleSaveDraft = () => {
     if (!draft) return;
+    const current = getLatestPrefs();
     const next = editingId
-      ? prefs.shelves.map((s) => (s.id === editingId ? draft : s))
-      : [...prefs.shelves, draft].slice(0, MAX_HOME_SHELVES);
+      ? current.shelves.map((s) => (s.id === editingId ? draft : s))
+      : [...current.shelves, draft].slice(0, MAX_HOME_SHELVES);
     const title = resolveShelfTitle(draft, t);
     persist(
-      prefs.showAllBooks,
+      current.showAllBooks,
       next,
       openedFromPin ? t('homeEditor.pinnedToast', { title }) : t('homeEditor.savedSynced')
     );

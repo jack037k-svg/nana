@@ -114,7 +114,7 @@ func hydrateArchiveRecords(ctx context.Context, q queryer, recs []ArchiveRecord,
 	for i, rec := range recs {
 		ids[i] = rec.InternalID
 	}
-	tagsMap, hiddenTagsMap, err := loadTagsForArchives(ctx, q, ids)
+	tagsMap, hiddenTagsMap, err := loadTagsForArchives(ctx, q, ids, includeHiddenTags)
 	if err != nil {
 		return nil, err
 	}
@@ -194,56 +194,129 @@ func (s *Store) ListAllActiveRecords(ctx context.Context) ([]ArchiveRecord, erro
 	return scanArchiveRecords(rows)
 }
 
+func loadArchivesByIDs(ctx context.Context, q queryer, ids []int64) (map[int64]ArchiveRecord, error) {
+	recByID := make(map[int64]ArchiveRecord, len(ids))
+	if len(ids) == 0 {
+		return recByID, nil
+	}
+	for start := 0; start < len(ids); start += sqlInChunkSize {
+		chunk := ids[start:min(start+sqlInChunkSize, len(ids))]
+		ph, phArgs := int64InClause(chunk)
+		rows, err := q.QueryContext(ctx, `
+			SELECT `+archiveSelectCols+`
+			FROM archives WHERE id IN (`+ph+`)
+		`, phArgs...)
+		if err != nil {
+			return nil, err
+		}
+		recs, err := scanArchiveRecords(rows)
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range recs {
+			recByID[rec.InternalID] = rec
+		}
+	}
+	return recByID, nil
+}
+
+func loadTocForArchives(ctx context.Context, q queryer, ids []int64) (map[int64][]model.TocEntry, error) {
+	result := make(map[int64][]model.TocEntry, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	for start := 0; start < len(ids); start += sqlInChunkSize {
+		chunk := ids[start:min(start+sqlInChunkSize, len(ids))]
+		placeholders, args := int64InClause(chunk)
+		rows, err := q.QueryContext(ctx, `
+			SELECT archive_id, page, name
+			FROM archive_toc
+			WHERE archive_id IN (`+placeholders+`)
+			ORDER BY page ASC
+		`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var aid int64
+			var entry model.TocEntry
+			if err := rows.Scan(&aid, &entry.Page, &entry.Name); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			result[aid] = append(result[aid], entry)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return result, nil
+}
+
+// ActiveRuleTarget holds the minimal fields needed to reapply path rules.
+type ActiveRuleTarget struct {
+	InternalID int64
+	RelPath    string
+}
+
+// ListActiveRuleTargets returns minimal projections for all non-missing archives.
+func (s *Store) ListActiveRuleTargets(ctx context.Context) ([]ActiveRuleTarget, error) {
+	rows, err := s.reader.QueryContext(ctx, `SELECT id, relpath FROM archives WHERE missing_since = 0 ORDER BY id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ActiveRuleTarget, 0)
+	for rows.Next() {
+		var t ActiveRuleTarget
+		if err := rows.Scan(&t.InternalID, &t.RelPath); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ActiveThumbTarget holds the minimal fields needed for batch cover regeneration.
+type ActiveThumbTarget struct {
+	PublicID  string
+	RelPath   string
+	Title     string
+	ThumbPage int
+}
+
+// ListActiveThumbTargets returns minimal projections for all non-missing archives.
+func (s *Store) ListActiveThumbTargets(ctx context.Context) ([]ActiveThumbTarget, error) {
+	rows, err := s.reader.QueryContext(ctx, `SELECT public_id, relpath, title, thumb_page FROM archives WHERE missing_since = 0 ORDER BY id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ActiveThumbTarget, 0)
+	for rows.Next() {
+		var t ActiveThumbTarget
+		if err := rows.Scan(&t.PublicID, &t.RelPath, &t.Title, &t.ThumbPage); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 // UpdateArchiveMetadata updates title, summary, and/or manual tags while preserving auto-tag suppression semantics.
 func (s *Store) UpdateArchiveMetadata(ctx context.Context, publicID string, title, tagsRaw, summary *string) error {
-	return s.execWriteTx(ctx, tagsRaw != nil, func(tx *sql.Tx) error {
-		var internalID int64
-		var curTitle, curTitleSource, curSummary string
-		var curAddedAt int64
-		err := tx.QueryRowContext(ctx, `SELECT id, title, title_source, summary, added_at FROM archives WHERE public_id = ? AND missing_since = 0`, publicID).
-			Scan(&internalID, &curTitle, &curTitleSource, &curSummary, &curAddedAt)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-
-		newTitle := curTitle
-		newTitleSource := curTitleSource
-		if title != nil {
-			trimmed := strings.TrimSpace(*title)
-			if trimmed != "" {
-				newTitle = trimmed
-				if newTitle != curTitle {
-					newTitleSource = "manual"
-				}
-			}
-		}
-		newSummary := curSummary
-		if summary != nil {
-			newSummary = *summary
-		}
-		newAddedAt := curAddedAt
-
-		if tagsRaw != nil {
-			parsed := model.ParseTags(*tagsRaw)
-			newAddedAt = addedAtFromTags(parsed, curAddedAt)
-			if err := replaceUserTagsTx(ctx, tx, internalID, parsed, nil); err != nil {
-				return err
-			}
-		}
-
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE archives
-			SET title = ?, title_sort_key = ?, title_source = ?, summary = ?, added_at = ?
-			WHERE id = ?
-		`, newTitle, model.NaturalSortKey(newTitle), newTitleSource, newSummary, newAddedAt, internalID); err != nil {
-			return err
-		}
-
-		return syncArchiveFTSTx(ctx, tx, internalID)
-	})
+	patch := ArchivePatch{
+		Title:   title,
+		Summary: summary,
+	}
+	if tagsRaw != nil {
+		patch.HasTags = true
+		patch.Tags = model.ParseTags(*tagsRaw)
+	}
+	return s.PatchArchive(ctx, publicID, patch)
 }
 
 // addedAtFromTags derives added_at from a date_added tag (if present and valid),
@@ -273,9 +346,7 @@ type ArchivePatch struct {
 	IsFavorite *bool
 }
 
-// PatchArchive applies an ArchivePatch in a single transaction:
-// metadata/tags, then progress (which clears is_new), then an explicit is_new,
-// then favorite. The whole patch is rolled back on any error.
+// PatchArchive applies an ArchivePatch in a single coalesced UPDATE transaction.
 func (s *Store) PatchArchive(ctx context.Context, publicID string, p ArchivePatch) error {
 	return s.execWriteTx(ctx, p.HasTags, func(tx *sql.Tx) error {
 		var internalID, curAddedAt, curFavoritedAt int64
@@ -289,58 +360,51 @@ func (s *Store) PatchArchive(ctx context.Context, publicID string, p ArchivePatc
 			return err
 		}
 
+		var setCols []string
+		var setArgs []any
 		touchFTS := false
-		if p.Title != nil || p.Summary != nil || p.HasTags {
-			newTitle := curTitle
-			newTitleSource := curTitleSource
-			if p.Title != nil {
-				if trimmed := strings.TrimSpace(*p.Title); trimmed != "" {
-					newTitle = trimmed
-					if newTitle != curTitle {
-						newTitleSource = "manual"
-					}
-				}
+
+		if p.Title != nil {
+			if trimmed := strings.TrimSpace(*p.Title); trimmed != "" && trimmed != curTitle {
+				setCols = append(setCols, "title = ?", "title_sort_key = ?", "title_source = ?")
+				setArgs = append(setArgs, trimmed, model.NaturalSortKey(trimmed), "manual")
+				touchFTS = true
 			}
-			newSummary := curSummary
-			if p.Summary != nil {
-				newSummary = *p.Summary
-			}
-			newAddedAt := curAddedAt
-			if p.HasTags {
-				newAddedAt = addedAtFromTags(p.Tags, curAddedAt)
-				if err := replaceUserTagsTx(ctx, tx, internalID, p.Tags, nil); err != nil {
-					return err
-				}
-			}
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE archives
-				SET title = ?, title_sort_key = ?, title_source = ?, summary = ?, added_at = ?
-				WHERE id = ?
-			`, newTitle, model.NaturalSortKey(newTitle), newTitleSource, newSummary, newAddedAt, internalID); err != nil {
+		}
+		if p.Summary != nil && *p.Summary != curSummary {
+			setCols = append(setCols, "summary = ?")
+			setArgs = append(setArgs, *p.Summary)
+			touchFTS = true
+		}
+		if p.HasTags {
+			newAddedAt := addedAtFromTags(p.Tags, curAddedAt)
+			if err := replaceUserTagsTx(ctx, tx, internalID, p.Tags, nil); err != nil {
 				return err
+			}
+			if newAddedAt != curAddedAt {
+				setCols = append(setCols, "added_at = ?")
+				setArgs = append(setArgs, newAddedAt)
 			}
 			touchFTS = true
 		}
 
+		isNewSet := false
 		if p.Progress != nil {
-			page := *p.Progress
-			if page < 0 {
-				page = 0
-			}
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE archives SET progress = ?, last_read_at = ?, is_new = 0 WHERE id = ?
-			`, page, time.Now().Unix(), internalID); err != nil {
-				return err
+			page := max(*p.Progress, 0)
+			setCols = append(setCols, "progress = ?", "last_read_at = ?")
+			setArgs = append(setArgs, page, time.Now().Unix())
+			if p.IsNew == nil {
+				setCols = append(setCols, "is_new = 0")
+				isNewSet = true
 			}
 		}
-		if p.IsNew != nil {
+		if p.IsNew != nil && !isNewSet {
 			flag := int64(0)
 			if *p.IsNew {
 				flag = 1
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE archives SET is_new = ? WHERE id = ?`, flag, internalID); err != nil {
-				return err
-			}
+			setCols = append(setCols, "is_new = ?")
+			setArgs = append(setArgs, flag)
 		}
 		if p.IsFavorite != nil {
 			favoritedAt := int64(0)
@@ -350,12 +414,17 @@ func (s *Store) PatchArchive(ctx context.Context, publicID string, p ArchivePatc
 				favoritedAt = time.Now().Unix()
 			}
 			if favoritedAt != curFavoritedAt {
-				if _, err := tx.ExecContext(ctx, `UPDATE archives SET favorited_at = ? WHERE id = ?`, favoritedAt, internalID); err != nil {
-					return err
-				}
+				setCols = append(setCols, "favorited_at = ?")
+				setArgs = append(setArgs, favoritedAt)
 			}
 		}
 
+		if len(setCols) > 0 {
+			setArgs = append(setArgs, internalID)
+			if _, err := tx.ExecContext(ctx, `UPDATE archives SET `+strings.Join(setCols, ", ")+` WHERE id = ?`, setArgs...); err != nil {
+				return err
+			}
+		}
 		if touchFTS {
 			return syncArchiveFTSTx(ctx, tx, internalID)
 		}
@@ -363,12 +432,12 @@ func (s *Store) PatchArchive(ctx context.Context, publicID string, p ArchivePatc
 	})
 }
 
-// DeleteArchive removes an archive from SQLite and returns its relative path for file removal.
+// DeleteArchive removes an active archive from SQLite and returns its relative path for file removal.
 func (s *Store) DeleteArchive(ctx context.Context, publicID string) (string, error) {
 	var relPath string
 	err := s.withTagWriteTx(ctx, func(tx *sql.Tx) error {
 		var internalID int64
-		err := tx.QueryRowContext(ctx, `SELECT id, relpath FROM archives WHERE public_id = ?`, publicID).Scan(&internalID, &relPath)
+		err := tx.QueryRowContext(ctx, `SELECT id, relpath FROM archives WHERE public_id = ? AND missing_since = 0`, publicID).Scan(&internalID, &relPath)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}

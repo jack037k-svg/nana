@@ -2,6 +2,9 @@ package jobs
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -27,6 +30,7 @@ type runningJob struct {
 // Runner executes deduplicated, cancellable background jobs persisted to SQLite.
 type Runner struct {
 	store            *store.Store
+	logger           *slog.Logger
 	progressInterval time.Duration
 
 	mu            sync.Mutex
@@ -45,12 +49,32 @@ func NewRunner(st *store.Store) *Runner {
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	return &Runner{
 		store:            st,
+		logger:           slog.Default(),
 		progressInterval: defaultProgressInterval,
 		activeJobs:       make(map[int64]*runningJob),
 		activeByTask:     make(map[string]int64),
 		startingTasks:    make(map[string]chan struct{}),
 		bgCtx:            bgCtx,
 		bgCancel:         bgCancel,
+	}
+}
+
+// SetLogger overrides the logger used for job failure and persistence warnings.
+func (r *Runner) SetLogger(logger *slog.Logger) {
+	if logger == nil {
+		return
+	}
+	r.mu.Lock()
+	r.logger = logger
+	r.mu.Unlock()
+}
+
+func (r *Runner) updateJobLogged(ctx context.Context, jobID int64, state string, notes map[string]any, errMsg string) {
+	if err := r.store.UpdateJob(ctx, jobID, state, notes, errMsg); err != nil {
+		r.mu.Lock()
+		log := r.logger
+		r.mu.Unlock()
+		log.Warn("failed to update job state", "jobId", jobID, "state", state, "error", err)
 	}
 }
 
@@ -127,7 +151,7 @@ func (r *Runner) Start(
 		return 0, false, err
 	}
 	if initialNotes != nil {
-		_ = r.store.UpdateJob(ctx, jobID, "active", initialNotes, "")
+		r.updateJobLogged(ctx, jobID, "active", initialNotes, "")
 	}
 
 	r.mu.Lock()
@@ -135,8 +159,10 @@ func (r *Runner) Start(
 	close(waitCh)
 	if r.closed {
 		r.mu.Unlock()
+		failCtx, failCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		r.updateJobLogged(failCtx, jobID, "failed", nil, "runner closed")
+		failCancel()
 		r.wg.Done()
-		_ = r.store.UpdateJob(ctx, jobID, "failed", nil, "runner closed")
 		return 0, false, context.Canceled
 	}
 	jobCtx, jobCancel := context.WithCancel(r.bgCtx)
@@ -162,6 +188,17 @@ func (r *Runner) Start(
 			}
 			r.mu.Unlock()
 		}()
+		defer func() {
+			if rec := recover(); rec != nil {
+				r.mu.Lock()
+				log := r.logger
+				r.mu.Unlock()
+				log.Error("background job panicked", "jobId", jobID, "task", task, "panic", rec, "stack", string(debug.Stack()))
+				failCtx, failCancel := context.WithTimeout(context.Background(), 2*time.Second)
+				r.updateJobLogged(failCtx, jobID, "failed", nil, fmt.Sprintf("panic: %v", rec))
+				failCancel()
+			}
+		}()
 
 		var reportMu sync.Mutex
 		var lastReport time.Time
@@ -177,20 +214,23 @@ func (r *Runner) Start(
 			}
 			lastReport = now
 			reportMu.Unlock()
-			_ = r.store.UpdateJob(r.bgCtx, jobID, "active", notes, "")
+			r.updateJobLogged(r.bgCtx, jobID, "active", notes, "")
 		}
 
 		finalNotes, runErr := run(jobCtx, r.bgCtx, report)
 		if r.bgCtx.Err() != nil {
+			cancelCtx, cancelDone := context.WithTimeout(context.Background(), 2*time.Second)
+			r.updateJobLogged(cancelCtx, jobID, "cancelled", finalNotes, "")
+			cancelDone()
 			return
 		}
 		switch {
 		case jobCtx.Err() != nil:
-			_ = r.store.UpdateJob(r.bgCtx, jobID, "cancelled", finalNotes, "")
+			r.updateJobLogged(r.bgCtx, jobID, "cancelled", finalNotes, "")
 		case runErr != nil:
-			_ = r.store.UpdateJob(r.bgCtx, jobID, "failed", finalNotes, runErr.Error())
+			r.updateJobLogged(r.bgCtx, jobID, "failed", finalNotes, runErr.Error())
 		default:
-			_ = r.store.UpdateJob(r.bgCtx, jobID, "finished", finalNotes, "")
+			r.updateJobLogged(r.bgCtx, jobID, "finished", finalNotes, "")
 		}
 	}()
 

@@ -183,6 +183,15 @@ export const api = {
   updateProgress: (id: string, page: number) =>
     call<Archive>(http.PATCH('/archives/{id}', { params: { path: { id } }, body: { progress: page } })),
 
+  updateProgressKeepalive: (id: string, page: number) => {
+    void fetch(`${V1}/archives/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ progress: page }),
+      keepalive: true,
+    }).catch(() => {});
+  },
+
   setIsNew: (id: string, isNew: boolean) =>
     call<Archive>(http.PATCH('/archives/{id}', { params: { path: { id } }, body: { isNew } })),
 
@@ -200,9 +209,15 @@ export const api = {
   uploadArchive: (
     file: File,
     opts: { title?: string; tags?: string; summary?: string },
-    onProgress?: (percent: number) => void
+    onProgress?: (percent: number) => void,
+    signal?: AbortSignal
   ): Promise<Archive> =>
     new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new DOMException('Aborted', 'AbortError'));
+        return;
+      }
+
       const form = new FormData();
       form.append('file', file);
       if (opts.title) form.append('title', opts.title);
@@ -210,6 +225,13 @@ export const api = {
       if (opts.summary) form.append('summary', opts.summary);
 
       const xhr = new XMLHttpRequest();
+      const cleanup = () => {
+        signal?.removeEventListener('abort', handleAbort);
+      };
+      const handleAbort = () => {
+        xhr.abort();
+      };
+
       xhr.open('POST', `${V1}/archives`);
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable && onProgress) {
@@ -217,6 +239,7 @@ export const api = {
         }
       };
       xhr.onload = () => {
+        cleanup();
         try {
           const parsed = JSON.parse(xhr.responseText || '{}') as Archive & { detail?: string };
           if (xhr.status >= 200 && xhr.status < 300) {
@@ -228,7 +251,15 @@ export const api = {
           reject(new ApiError(xhr.status, t('upload.failedStatus', { status: xhr.status })));
         }
       };
-      xhr.onerror = () => reject(new ApiError(0, t('upload.networkError')));
+      xhr.onerror = () => {
+        cleanup();
+        reject(new ApiError(0, t('upload.networkError')));
+      };
+      xhr.onabort = () => {
+        cleanup();
+        reject(new DOMException('Aborted', 'AbortError'));
+      };
+      signal?.addEventListener('abort', handleAbort, { once: true });
       xhr.send(form);
     }),
 

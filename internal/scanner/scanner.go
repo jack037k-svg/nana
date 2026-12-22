@@ -171,7 +171,7 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, report jobs.ReportFunc) 
 		report(scanProgressNotes("walking", 0, 0, 0, 0, 0, 0), true)
 	}
 
-	if err := os.MkdirAll(s.root.Dir(), 0o755); err != nil {
+	if err := os.MkdirAll(s.root.AbsDir(), 0o755); err != nil {
 		return stats, fmt.Errorf("ensure content dir: %w", err)
 	}
 
@@ -197,9 +197,10 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, report jobs.ReportFunc) 
 		isDir   bool
 	}
 	seenPaths := make(map[string]struct{}, len(snapshots))
+	var failedDirPrefixes []string
 	var toProcess []candidate
 
-	walkErr := archive.WalkContentDir(ctx, s.root.Dir(), func(item archive.DiscoveredItem) error {
+	walkErr := archive.WalkContentDir(ctx, s.root.AbsDir(), func(item archive.DiscoveredItem) error {
 		stats.TotalFiles++
 		seenPaths[item.RelPath] = struct{}{}
 
@@ -225,10 +226,22 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, report jobs.ReportFunc) 
 		return nil
 	}, func(p string, err error) {
 		s.logger.Warn("scan walk error", "path", p, "error", err)
+		if rel, relErr := s.root.RelPath(p); relErr == nil && rel != "" {
+			failedDirPrefixes = append(failedDirPrefixes, rel)
+		}
 		stats.Errors++
 	})
 	if walkErr != nil {
 		return stats, walkErr
+	}
+
+	isUnderFailedDir := func(relPath string) bool {
+		for _, prefix := range failedDirPrefixes {
+			if relPath == prefix || strings.HasPrefix(relPath, prefix+"/") {
+				return true
+			}
+		}
+		return false
 	}
 
 	// Mount-drop safety guard: if many records existed but 0 files are visible now, do not mark missing.
@@ -237,7 +250,7 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, report jobs.ReportFunc) 
 		var missingIDs []int64
 		for _, snap := range snapshots {
 			if snap.MissingAt == 0 {
-				if _, ok := seenPaths[snap.RelPath]; !ok {
+				if _, ok := seenPaths[snap.RelPath]; !ok && !isUnderFailedDir(snap.RelPath) {
 					missingIDs = append(missingIDs, snap.InternalID)
 					if abs, err := s.root.AbsPath(snap.RelPath); err == nil {
 						s.pool.Invalidate(abs)
@@ -246,7 +259,6 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, report jobs.ReportFunc) 
 			}
 		}
 		stats.Missing = len(missingIDs)
-		// Mark missing BEFORE upserting new files so moves/renames match by fingerprint in the same scan.
 		if err := s.store.MarkMissing(ctx, missingIDs, now); err != nil {
 			return stats, fmt.Errorf("mark missing: %w", err)
 		}
@@ -332,27 +344,37 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, report jobs.ReportFunc) 
 				}
 			}()
 		}
+		doneCh := make(chan struct{})
 		go func() {
 			wg.Wait()
 			close(resultsCh)
+			close(doneCh)
 		}()
 
 		batch := make([]store.UpsertScanInput, 0, scanBatchSize)
+		var batchErr error
 		for item := range resultsCh {
+			if batchErr != nil {
+				continue // drain resultsCh so workers never leak or block
+			}
 			batch = append(batch, item)
 			if len(batch) >= scanBatchSize {
 				if _, err := s.store.UpsertScannedBatch(ctx, batch); err != nil {
+					batchErr = err
 					workerCancel()
-					stats.Errors += int(errCount.Load())
-					return stats, err
+					continue
 				}
 				stats.Processed += len(batch)
 				batch = batch[:0]
 			}
 		}
+		<-doneCh
+		if batchErr != nil {
+			stats.Errors += int(errCount.Load())
+			return stats, batchErr
+		}
 		if len(batch) > 0 && ctx.Err() == nil {
 			if _, err := s.store.UpsertScannedBatch(ctx, batch); err != nil {
-				workerCancel()
 				stats.Errors += int(errCount.Load())
 				return stats, err
 			}
@@ -370,7 +392,9 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, report jobs.ReportFunc) 
 
 	// Purge long-missing entries (older than 24h) and clean up orphaned thumbnails.
 	cutoff := now - int64(MissingPurgeAge.Seconds())
-	if purgedIDs, err := s.store.PurgeMissingOlderThan(ctx, cutoff); err == nil && len(purgedIDs) > 0 {
+	if purgedIDs, err := s.store.PurgeMissingOlderThan(ctx, cutoff); err != nil {
+		s.logger.Warn("purge long-missing archives failed", "error", err)
+	} else if len(purgedIDs) > 0 {
 		for _, pubID := range purgedIDs {
 			s.thumbs.RemoveArchiveThumbs(pubID)
 		}

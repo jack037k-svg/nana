@@ -88,9 +88,14 @@ func (s *Store) UpsertScannedBatch(ctx context.Context, items []UpsertScanInput)
 	}
 	publicIDs := make([]string, len(items))
 	err := s.withTagWriteTx(ctx, func(tx *sql.Tx) error {
+		syncer, err := newFTSSyncer(ctx, tx)
+		if err != nil {
+			return err
+		}
+		defer syncer.Close()
 		tagCache := make(map[string]int64, 128)
 		for i, item := range items {
-			pubID, err := upsertScannedTx(ctx, tx, item, tagCache)
+			pubID, err := upsertScannedTx(ctx, tx, syncer, item, tagCache)
 			if err != nil {
 				return fmt.Errorf("upsert %q: %w", item.RelPath, err)
 			}
@@ -101,7 +106,7 @@ func (s *Store) UpsertScannedBatch(ctx context.Context, items []UpsertScanInput)
 	return publicIDs, err
 }
 
-func upsertScannedTx(ctx context.Context, tx *sql.Tx, item UpsertScanInput, tagCache map[string]int64) (string, error) {
+func upsertScannedTx(ctx context.Context, tx *sql.Tx, syncer *ftsSyncer, item UpsertScanInput, tagCache map[string]int64) (string, error) {
 	now := item.AddedAt
 	if now <= 0 {
 		now = time.Now().Unix()
@@ -120,7 +125,7 @@ func upsertScannedTx(ctx context.Context, tx *sql.Tx, item UpsertScanInput, tagC
 		if err != nil {
 			return "", err
 		}
-		if err := syncAutoMetadataTx(ctx, tx, internalID, item.Title, item.AutoTags, tagCache); err != nil {
+		if _, err := syncAutoMetadataTx(ctx, tx, syncer, internalID, item.Title, item.AutoTags, tagCache); err != nil {
 			return "", err
 		}
 		return publicID, nil
@@ -144,7 +149,7 @@ func upsertScannedTx(ctx context.Context, tx *sql.Tx, item UpsertScanInput, tagC
 		if err != nil {
 			return "", err
 		}
-		if err := syncAutoMetadataTx(ctx, tx, internalID, item.Title, item.AutoTags, tagCache); err != nil {
+		if _, err := syncAutoMetadataTx(ctx, tx, syncer, internalID, item.Title, item.AutoTags, tagCache); err != nil {
 			return "", err
 		}
 		return publicID, nil
@@ -194,42 +199,53 @@ func upsertScannedTx(ctx context.Context, tx *sql.Tx, item UpsertScanInput, tagC
 	if _, err := applyAutoTagsTx(ctx, tx, internalID, autoTags, tagCache); err != nil {
 		return "", err
 	}
-	if err := syncArchiveFTSTx(ctx, tx, internalID); err != nil {
+	if err := syncer.sync(ctx, internalID); err != nil {
 		return "", err
 	}
 	return publicID, nil
 }
 
 // ApplyAutoTagsBatch updates auto tags (and auto-generated titles where title_source = 'auto')
-// across many archives in a single transaction, skipping FTS re-indexing when nothing changed.
-func (s *Store) ApplyAutoTagsBatch(ctx context.Context, updates []AutoRuleUpdate) error {
+// across many archives in a single transaction, returning the number of archives actually modified.
+func (s *Store) ApplyAutoTagsBatch(ctx context.Context, updates []AutoRuleUpdate) (int, error) {
 	if len(updates) == 0 {
-		return nil
+		return 0, nil
 	}
-	return s.withTagWriteTx(ctx, func(tx *sql.Tx) error {
+	changedCount := 0
+	err := s.withTagWriteTx(ctx, func(tx *sql.Tx) error {
+		syncer, err := newFTSSyncer(ctx, tx)
+		if err != nil {
+			return err
+		}
+		defer syncer.Close()
 		tagCache := make(map[string]int64, 128)
 		for _, u := range updates {
-			if err := syncAutoMetadataTx(ctx, tx, u.InternalID, u.Title, u.AutoTags, tagCache); err != nil {
+			changed, err := syncAutoMetadataTx(ctx, tx, syncer, u.InternalID, u.Title, u.AutoTags, tagCache)
+			if err != nil {
 				return err
+			}
+			if changed {
+				changedCount++
 			}
 		}
 		return nil
 	})
+	return changedCount, err
 }
 
-func syncAutoMetadataTx(ctx context.Context, tx *sql.Tx, internalID int64, rawTitle string, autoTags []model.Tag, tagCache map[string]int64) error {
+func syncAutoMetadataTx(ctx context.Context, tx *sql.Tx, syncer *ftsSyncer, internalID int64, rawTitle string, autoTags []model.Tag, tagCache map[string]int64) (bool, error) {
 	titleChanged, err := updateAutoTitleTx(ctx, tx, internalID, rawTitle)
 	if err != nil {
-		return err
+		return false, err
 	}
 	tagsChanged, err := applyAutoTagsTx(ctx, tx, internalID, autoTags, tagCache)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if titleChanged || tagsChanged {
-		return syncArchiveFTSTx(ctx, tx, internalID)
+		return true, syncer.sync(ctx, internalID)
 	}
-	return nil
+	return false, nil
 }
 
 func updateAutoTitleTx(ctx context.Context, tx *sql.Tx, internalID int64, rawTitle string) (bool, error) {
@@ -305,19 +321,37 @@ func (s *Store) PurgeMissingByIDs(ctx context.Context, publicIDs []string) ([]st
 
 	var purgedIDs []string
 	err := s.withTagWriteTx(ctx, func(tx *sql.Tx) error {
-		for _, pubID := range dedup {
-			var internalID int64
-			err := tx.QueryRowContext(ctx, `SELECT id FROM archives WHERE public_id = ? AND missing_since > 0`, pubID).Scan(&internalID)
-			if errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
+		for start := 0; start < len(dedup); start += sqlInChunkSize {
+			chunk := dedup[start:min(start+sqlInChunkSize, len(dedup))]
+			ph, phArgs := stringArgsInClause(chunk)
+			rows, err := tx.QueryContext(ctx, `SELECT id, public_id FROM archives WHERE public_id IN (`+ph+`) AND missing_since > 0`, phArgs...)
 			if err != nil {
 				return err
 			}
-			if err := deleteArchiveRowTx(ctx, tx, internalID); err != nil {
+			type target struct {
+				id    int64
+				pubID string
+			}
+			var targets []target
+			for rows.Next() {
+				var t target
+				if err := rows.Scan(&t.id, &t.pubID); err != nil {
+					rows.Close()
+					return err
+				}
+				targets = append(targets, t)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
 				return err
 			}
-			purgedIDs = append(purgedIDs, pubID)
+			rows.Close()
+			for _, t := range targets {
+				if err := deleteArchiveRowTx(ctx, tx, t.id); err != nil {
+					return err
+				}
+				purgedIDs = append(purgedIDs, t.pubID)
+			}
 		}
 		return nil
 	})
@@ -379,10 +413,35 @@ func (s *Store) ListMissingRecords(ctx context.Context) ([]ArchiveRecord, error)
 	return scanArchiveRecords(rows)
 }
 
+// SystemDBSnapshot captures summary counters and public ID sets within a single read transaction.
+type SystemDBSnapshot struct {
+	Summary   LibrarySummary
+	ActiveIDs map[string]struct{}
+	AllIDs    map[string]struct{}
+}
+
+// GetSystemDBSnapshot returns consistent library counts and public ID sets from one WAL snapshot.
+func (s *Store) GetSystemDBSnapshot(ctx context.Context) (SystemDBSnapshot, error) {
+	var snap SystemDBSnapshot
+	err := s.withReadTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if snap.Summary, err = getLibrarySummaryTx(ctx, tx); err != nil {
+			return err
+		}
+		snap.ActiveIDs, snap.AllIDs, err = listPublicIDSetsTx(ctx, tx)
+		return err
+	})
+	return snap, err
+}
+
 // GetLibrarySummary returns active/missing counts and total pages read in a single scan.
 func (s *Store) GetLibrarySummary(ctx context.Context) (LibrarySummary, error) {
+	return getLibrarySummaryTx(ctx, s.reader)
+}
+
+func getLibrarySummaryTx(ctx context.Context, q queryer) (LibrarySummary, error) {
 	var sum LibrarySummary
-	err := s.reader.QueryRowContext(ctx, `
+	err := q.QueryRowContext(ctx, `
 		SELECT
 			COALESCE(SUM(CASE WHEN missing_since = 0 THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN missing_since > 0 THEN 1 ELSE 0 END), 0),
@@ -394,7 +453,11 @@ func (s *Store) GetLibrarySummary(ctx context.Context) (LibrarySummary, error) {
 
 // ListPublicIDSets returns the active (non-missing) public IDs and all stored public IDs.
 func (s *Store) ListPublicIDSets(ctx context.Context) (active map[string]struct{}, all map[string]struct{}, err error) {
-	rows, err := s.reader.QueryContext(ctx, `SELECT public_id, missing_since FROM archives`)
+	return listPublicIDSetsTx(ctx, s.reader)
+}
+
+func listPublicIDSetsTx(ctx context.Context, q queryer) (active map[string]struct{}, all map[string]struct{}, err error) {
+	rows, err := q.QueryContext(ctx, `SELECT public_id, missing_since FROM archives`)
 	if err != nil {
 		return nil, nil, err
 	}

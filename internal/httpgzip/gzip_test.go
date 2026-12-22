@@ -301,3 +301,82 @@ func TestConcurrentCompressedResponses(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestFlushSmallJSONThenWriteMore(t *testing.T) {
+	part1 := `{"a":"` + strings.Repeat("x", 20) + `",`
+	part2 := `"b":"` + strings.Repeat("y", 40) + `"}`
+	h := Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(part1))
+		w.(http.Flusher).Flush()
+		_, _ = w.Write([]byte(part2))
+	}))
+	rec := doRequest(t, h, http.MethodGet, "/", map[string]string{"Accept-Encoding": "gzip"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if cl := rec.Header().Get("Content-Length"); cl != "" {
+		t.Fatalf("Content-Length = %q, want empty when flushed before completion", cl)
+	}
+	if got := rec.Body.String(); got != part1+part2 {
+		t.Fatalf("body = %q, want %q", got, part1+part2)
+	}
+}
+
+func TestPanicPendingDoesNotFlush200(t *testing.T) {
+	inner := Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+		panic("boom")
+	}))
+	outer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if recover() != nil {
+				http.Error(w, "recovered", http.StatusInternalServerError)
+			}
+		}()
+		inner.ServeHTTP(w, r)
+	})
+	rec := doRequest(t, outer, http.MethodGet, "/", map[string]string{"Accept-Encoding": "gzip"})
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 after panic while pending", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "recovered") {
+		t.Fatalf("body = %q, want recovered error", rec.Body.String())
+	}
+}
+
+func TestPanicMidGzipDoesNotEmitValidTrailer(t *testing.T) {
+	inner := Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(largeJSON))
+		panic("boom")
+	}))
+	var panicked bool
+	outer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if recover() != nil {
+				panicked = true
+			}
+		}()
+		inner.ServeHTTP(w, r)
+	})
+	rec := doRequest(t, outer, http.MethodGet, "/", map[string]string{"Accept-Encoding": "gzip"})
+	if !panicked {
+		t.Fatal("expected panic")
+	}
+	if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("Content-Encoding = %q, want gzip", got)
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
+	if err == nil {
+		_, err = io.ReadAll(gr)
+		_ = gr.Close()
+	}
+	if err == nil {
+		t.Fatal("expected truncated gzip stream error after panic, got clean EOF")
+	}
+}

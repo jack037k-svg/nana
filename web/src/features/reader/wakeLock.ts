@@ -11,7 +11,27 @@
  * The caller drives lifetime via acquire()/release(): acquire when playback starts,
  * release on every stop path (manual stop, 30-minute auto-stop, reader unmount).
  */
-import NoSleep from 'nosleep.js';
+type NoSleepConstructor = typeof import('nosleep.js').default;
+type NoSleepInstance = InstanceType<NoSleepConstructor>;
+
+let noSleepCtorPromise: Promise<NoSleepConstructor | null> | null = null;
+
+function loadNoSleepCtor(): Promise<NoSleepConstructor | null> {
+  if (!noSleepCtorPromise) {
+    noSleepCtorPromise = import('nosleep.js')
+      .then((m) => m.default ?? null)
+      .catch(() => {
+        noSleepCtorPromise = null;
+        return null;
+      });
+  }
+  return noSleepCtorPromise;
+}
+
+/** @internal Exposed for tests to clear cached dynamic import state if needed. */
+export function resetNoSleepLoaderForTests() {
+  noSleepCtorPromise = null;
+}
 
 function canUseNativeWakeLock(): boolean {
   if (typeof window !== 'undefined' && window.isSecureContext === false) {
@@ -22,8 +42,10 @@ function canUseNativeWakeLock(): boolean {
 
 export class ReaderWakeLock {
   private sentinel: WakeLockSentinel | null = null;
+  private sentinelReleaseHandler: (() => void) | null = null;
   private wakePending = false;
-  private noSleep: NoSleep | null = null;
+  private noSleep: NoSleepInstance | null = null;
+  private noSleepLoading = false;
   private desired = false;
   private retryOnGestureAttached = false;
 
@@ -117,11 +139,14 @@ export class ReaderWakeLock {
           return;
         }
         this.sentinel = sentinel;
-        sentinel.addEventListener?.('release', () => {
+        const onRelease = () => {
           if (this.sentinel === sentinel) {
             this.sentinel = null;
+            this.sentinelReleaseHandler = null;
           }
-        });
+        };
+        this.sentinelReleaseHandler = onRelease;
+        sentinel.addEventListener?.('release', onRelease);
         this.disableNoSleep();
         this.detachGestureRetry();
       })
@@ -134,16 +159,9 @@ export class ReaderWakeLock {
       });
   }
 
-  private syncNoSleep(force = false) {
-    if (!this.noSleep) {
-      try {
-        this.noSleep = new NoSleep();
-      } catch {
-        this.noSleep = null;
-      }
-    }
-    if (!this.noSleep || (this.noSleep.isEnabled && !force)) return;
-    this.noSleep
+  private enableNoSleepInstance(instance: NoSleepInstance, force: boolean) {
+    if (!this.desired || (instance.isEnabled && !force)) return;
+    instance
       .enable()
       .then(() => {
         if (!this.desired) {
@@ -160,10 +178,44 @@ export class ReaderWakeLock {
       });
   }
 
+  private syncNoSleep(force = false) {
+    if (this.noSleep) {
+      this.enableNoSleepInstance(this.noSleep, force);
+      return;
+    }
+    if (this.noSleepLoading) return;
+    this.noSleepLoading = true;
+    void loadNoSleepCtor().then((NoSleepCtor) => {
+      this.noSleepLoading = false;
+      if (!NoSleepCtor) {
+        if (this.desired) this.attachGestureRetry();
+        return;
+      }
+      if (!this.noSleep) {
+        try {
+          this.noSleep = new NoSleepCtor();
+        } catch {
+          this.noSleep = null;
+          return;
+        }
+      }
+      if (!this.desired) {
+        this.disableNoSleep();
+        return;
+      }
+      this.enableNoSleepInstance(this.noSleep, force);
+    });
+  }
+
   private releaseSentinel() {
     const sentinel = this.sentinel;
+    const handler = this.sentinelReleaseHandler;
     this.sentinel = null;
+    this.sentinelReleaseHandler = null;
     if (sentinel) {
+      if (handler) {
+        sentinel.removeEventListener?.('release', handler);
+      }
       sentinel.release().catch(() => {});
     }
   }

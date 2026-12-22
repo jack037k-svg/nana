@@ -22,7 +22,9 @@ export function useVerticalAutoScroll({
   onReachEnd,
 }: UseVerticalAutoScrollOptions) {
   const latestRef = useRef({ pageCount, onReachEnd });
-  latestRef.current = { pageCount, onReachEnd };
+  useEffect(() => {
+    latestRef.current = { pageCount, onReachEnd };
+  });
 
   useEffect(() => {
     if (!active) {

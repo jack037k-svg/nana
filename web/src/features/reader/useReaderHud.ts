@@ -18,7 +18,7 @@ export function useReaderHud({
   onBeforeToggleHud,
 }: UseReaderHudOptions) {
   const [hudVisible, setHudVisible] = useState(true);
-  const [hudFadingOut, setHudFadingOut] = useState(false);
+  const [rawHudFadingOut, setHudFadingOut] = useState(false);
   const [hudHideDelayMs, setHudHideDelayMs] = useState(AUTO_SCROLL_START_HUD_HIDE_MS);
   const [hudActivityNonce, setHudActivityNonce] = useState(0);
 
@@ -57,10 +57,12 @@ export function useReaderHud({
     }
   }, [autoScrollActive, bumpHudIdleTimer, clearHudFadeTimer, hudVisible, onBeforeToggleHud]);
 
+  const hudHideActive = autoScrollActive && hudVisible && !hasOverlayOpen && !isScrubbing;
+  const hudFadingOut = hudHideActive && rawHudFadingOut;
+
   useEffect(() => {
     clearHudFadeTimer();
-    setHudFadingOut(false);
-    if (!autoScrollActive || !hudVisible || hasOverlayOpen || isScrubbing) {
+    if (!hudHideActive) {
       return;
     }
 
@@ -76,7 +78,7 @@ export function useReaderHud({
     }, hudHideDelayMs);
 
     return () => clearHudFadeTimer();
-  }, [autoScrollActive, hudVisible, hasOverlayOpen, isScrubbing, hudHideDelayMs, hudActivityNonce, clearHudFadeTimer]);
+  }, [hudHideActive, hudHideDelayMs, hudActivityNonce, clearHudFadeTimer]);
 
   useEffect(() => clearHudFadeTimer, [clearHudFadeTimer]);
 

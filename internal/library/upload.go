@@ -9,8 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"nana/internal/archive"
+	"nana/internal/model"
 	"nana/internal/store"
 )
 
@@ -29,14 +31,38 @@ func (s *Service) CreateUploadTempFile() (*os.File, error) {
 	return os.CreateTemp(s.root.Dir(), ".upload-*.tmp")
 }
 
+// CleanupStaleTempFiles removes orphaned upload/backup temp artifacts older than maxAge.
+func (s *Service) CleanupStaleTempFiles(maxAge time.Duration) {
+	cutoff := time.Now().Add(-maxAge)
+	if entries, err := os.ReadDir(s.root.Dir()); err == nil {
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasPrefix(e.Name(), ".upload-") || !strings.HasSuffix(e.Name(), ".tmp") {
+				continue
+			}
+			if info, err := e.Info(); err == nil && info.ModTime().Before(cutoff) {
+				_ = os.Remove(filepath.Join(s.root.Dir(), e.Name()))
+			}
+		}
+	}
+	backupParent := s.backupParentDir()
+	if entries, err := os.ReadDir(backupParent); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() || !strings.HasPrefix(e.Name(), "nana-backup-") {
+				continue
+			}
+			if info, err := e.Info(); err == nil && info.ModTime().Before(cutoff) {
+				_ = os.RemoveAll(filepath.Join(backupParent, e.Name()))
+			}
+		}
+	}
+}
+
 // CommitUploadedFile validates tmpFilePath as a non-empty CBZ/ZIP, moves it to a collision-free
-// target in the content root, indexes it immediately, and applies optional metadata and category.
-// On validation or rename failure, the caller retains responsibility for cleaning up tmpFilePath.
-// Once renamed, CommitUploadedFile removes the committed file if indexing fails.
+// target in the content root, indexes it immediately, and applies optional metadata additively.
 func (s *Service) CommitUploadedFile(ctx context.Context, tmpFilePath, origName string, meta UploadMetadata) (pubID string, committed bool, err error) {
 	pageCount, err := archive.CountPages(tmpFilePath)
 	if err != nil {
-		return "", false, fmt.Errorf("%w: invalid CBZ/ZIP archive: %v", store.ErrInvalidInput, err)
+		return "", false, fmt.Errorf("%w: invalid CBZ/ZIP archive: %w", store.ErrInvalidInput, err)
 	}
 	if pageCount == 0 {
 		return "", false, fmt.Errorf("%w: archive contains no supported image pages", store.ErrInvalidInput)
@@ -62,21 +88,21 @@ func (s *Service) CommitUploadedFile(ctx context.Context, tmpFilePath, origName 
 		return "", true, fmt.Errorf("index uploaded archive: %w", err)
 	}
 
-	var titlePtr, tagsPtr, summaryPtr *string
+	var titlePtr, summaryPtr *string
 	if meta.Title != "" {
 		t := meta.Title
 		titlePtr = &t
-	}
-	if meta.Tags != "" {
-		t := meta.Tags
-		tagsPtr = &t
 	}
 	if meta.Summary != "" {
 		sm := meta.Summary
 		summaryPtr = &sm
 	}
-	if titlePtr != nil || tagsPtr != nil || summaryPtr != nil {
-		if err := s.store.UpdateArchiveMetadata(ctx, pubID, titlePtr, tagsPtr, summaryPtr); err != nil && !errors.Is(err, store.ErrNotFound) {
+	var addTags []model.Tag
+	if meta.Tags != "" {
+		addTags = model.ParseTags(meta.Tags)
+	}
+	if titlePtr != nil || summaryPtr != nil || len(addTags) > 0 {
+		if err := s.store.ApplyUploadMetadata(ctx, pubID, titlePtr, summaryPtr, addTags); err != nil {
 			return pubID, true, err
 		}
 	}
@@ -86,9 +112,14 @@ func (s *Service) CommitUploadedFile(ctx context.Context, tmpFilePath, origName 
 func sanitizeUploadFilename(name string) string {
 	base := filepath.Base(name)
 	replacer := strings.NewReplacer("/", "_", `\`, "_", "\x00", "")
-	clean := strings.TrimSpace(replacer.Replace(base))
+	clean := strings.TrimLeft(strings.TrimSpace(replacer.Replace(base)), ".")
+	clean = strings.TrimSpace(clean)
 	if clean == "" || clean == "." || clean == ".." {
 		return "upload.cbz"
+	}
+	ext := strings.ToLower(filepath.Ext(clean))
+	if ext != ".cbz" && ext != ".zip" {
+		clean += ".cbz"
 	}
 	return clean
 }
@@ -97,6 +128,8 @@ func uniqueTargetPath(dir, filename string) (string, error) {
 	candidate := filepath.Join(dir, filename)
 	if _, err := os.Stat(candidate); errors.Is(err, os.ErrNotExist) {
 		return candidate, nil
+	} else if err != nil {
+		return "", err
 	}
 	ext := filepath.Ext(filename)
 	stem := strings.TrimSuffix(filename, ext)
@@ -104,6 +137,8 @@ func uniqueTargetPath(dir, filename string) (string, error) {
 		c := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
 		if _, err := os.Stat(c); errors.Is(err, os.ErrNotExist) {
 			return c, nil
+		} else if err != nil {
+			return "", err
 		}
 	}
 	var suffix [6]byte
@@ -113,6 +148,8 @@ func uniqueTargetPath(dir, filename string) (string, error) {
 	c := filepath.Join(dir, fmt.Sprintf("%s-%s%s", stem, hex.EncodeToString(suffix[:]), ext))
 	if _, err := os.Stat(c); errors.Is(err, os.ErrNotExist) {
 		return c, nil
+	} else if err != nil {
+		return "", err
 	}
 	return "", errors.New("could not find unique target path")
 }

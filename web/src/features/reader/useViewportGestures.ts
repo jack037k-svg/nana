@@ -1,21 +1,27 @@
 import type React from 'react';
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { FitMode, ReadingMode } from '@/stores/settings';
 import {
   applyEdgeDragResistance,
   clampZoomOffset,
   computePinchZoom,
-  DRAG_THRESHOLD_PX,
   easeOutCubic,
   resolveHorizontalTapZone,
-  resolveSlideRelease,
   SLIDE_ANIM_MS,
   stepZoomInertia,
   ZOOM_ACTIVE_EPSILON,
   type ZoomState,
 } from './gestureMath';
+import {
+  computePinchAnchor,
+  resolveDragTransition,
+  resolveSlideReleaseByVelocity,
+  type GesturePhase,
+  type ScrollBounds,
+} from './gestureMachine';
 
 interface UseViewportGesturesOptions {
+  centerSlotRef: React.RefObject<HTMLDivElement | null>;
   spreadKey: string;
   mode: ReadingMode;
   fitMode: FitMode;
@@ -50,95 +56,110 @@ function useViewportAnimator(
   const slideRafRef = useRef(0);
   const inertiaRafRef = useRef(0);
 
-  const cancel = () => {
-    if (slideRafRef.current) {
-      cancelAnimationFrame(slideRafRef.current);
-      slideRafRef.current = 0;
-    }
-    if (inertiaRafRef.current) {
-      cancelAnimationFrame(inertiaRafRef.current);
-      inertiaRafRef.current = 0;
-    }
-  };
-
-  const applyTrackOffset = (px: number) => {
-    dragXRef.current = px;
-    const el = trackRef.current;
-    if (el) el.style.transform = `translate3d(${px}px, 0, 0)`;
-  };
-
-  const applyZoomTransform = () => {
-    const el = centerStageRef.current;
-    if (!el) return;
-    const { scale, x, y } = zoomRef.current;
-    el.style.transform =
-      scale <= 1.001 && x === 0 && y === 0 ? '' : `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
-  };
-
-  const animateTrackTo = (targetX: number, onComplete?: () => void) => {
-    cancel();
-    const fromX = dragXRef.current;
-    if (Math.abs(targetX - fromX) < 0.5) {
-      applyTrackOffset(targetX);
-      onComplete?.();
-      return;
-    }
-    const startTs = performance.now();
-    const step = (now: number) => {
-      const progress = Math.min(1, (now - startTs) / SLIDE_ANIM_MS);
-      applyTrackOffset(fromX + (targetX - fromX) * easeOutCubic(progress));
-      if (progress < 1) {
-        slideRafRef.current = requestAnimationFrame(step);
-      } else {
+  return useMemo<ViewportAnimator>(() => {
+    const cancel = () => {
+      if (slideRafRef.current) {
+        cancelAnimationFrame(slideRafRef.current);
         slideRafRef.current = 0;
-        onComplete?.();
+      }
+      if (inertiaRafRef.current) {
+        cancelAnimationFrame(inertiaRafRef.current);
+        inertiaRafRef.current = 0;
       }
     };
-    slideRafRef.current = requestAnimationFrame(step);
-  };
 
-  const startZoomInertia = (vxPxPerMs: number, vyPxPerMs: number) => {
-    cancel();
-    if (Math.hypot(vxPxPerMs, vyPxPerMs) < 0.08) return;
-    let vx = vxPxPerMs * 16;
-    let vy = vyPxPerMs * 16;
-    let lastTs = performance.now();
+    const applyTrackOffset = (px: number) => {
+      dragXRef.current = px;
+      const el = trackRef.current;
+      if (el) el.style.transform = `translate3d(${px}px, 0, 0)`;
+    };
 
-    const step = (now: number) => {
-      const rect = containerRef.current?.getBoundingClientRect();
-      if (!rect) {
-        inertiaRafRef.current = 0;
+    const applyZoomTransform = () => {
+      const el = centerStageRef.current;
+      if (!el) return;
+      const { scale, x, y } = zoomRef.current;
+      el.style.transform =
+        scale <= 1.001 && x === 0 && y === 0 ? '' : `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+    };
+
+    const animateTrackTo = (targetX: number, onComplete?: () => void) => {
+      cancel();
+      const fromX = dragXRef.current;
+      if (Math.abs(targetX - fromX) < 0.5) {
+        applyTrackOffset(targetX);
+        onComplete?.();
         return;
       }
-      const next = stepZoomInertia(zoomRef.current, vx, vy, now - lastTs, rect.width, rect.height);
-      lastTs = now;
-      vx = next.vx;
-      vy = next.vy;
-      zoomRef.current.x = next.x;
-      zoomRef.current.y = next.y;
-      applyZoomTransform();
-      if (next.done) {
-        inertiaRafRef.current = 0;
-        return;
-      }
+      const startTs = performance.now();
+      const step = (now: number) => {
+        const progress = Math.min(1, (now - startTs) / SLIDE_ANIM_MS);
+        applyTrackOffset(fromX + (targetX - fromX) * easeOutCubic(progress));
+        if (progress < 1) {
+          slideRafRef.current = requestAnimationFrame(step);
+        } else {
+          slideRafRef.current = 0;
+          onComplete?.();
+        }
+      };
+      slideRafRef.current = requestAnimationFrame(step);
+    };
+
+    const startZoomInertia = (vxPxPerMs: number, vyPxPerMs: number) => {
+      cancel();
+      if (Math.hypot(vxPxPerMs, vyPxPerMs) < 0.08) return;
+      let vx = vxPxPerMs * 16;
+      let vy = vyPxPerMs * 16;
+      let lastTs = performance.now();
+
+      const step = (now: number) => {
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (!rect) {
+          inertiaRafRef.current = 0;
+          return;
+        }
+        const next = stepZoomInertia(zoomRef.current, vx, vy, now - lastTs, rect.width, rect.height);
+        lastTs = now;
+        vx = next.vx;
+        vy = next.vy;
+        zoomRef.current.x = next.x;
+        zoomRef.current.y = next.y;
+        applyZoomTransform();
+        if (next.done) {
+          inertiaRafRef.current = 0;
+          return;
+        }
+        inertiaRafRef.current = requestAnimationFrame(step);
+      };
       inertiaRafRef.current = requestAnimationFrame(step);
     };
-    inertiaRafRef.current = requestAnimationFrame(step);
-  };
 
+    return {
+      dragXRef,
+      zoomRef,
+      isSliding: () => slideRafRef.current !== 0,
+      cancel,
+      applyTrackOffset,
+      applyZoomTransform,
+      animateTrackTo,
+      startZoomInertia,
+    };
+  }, [containerRef, trackRef, centerStageRef]);
+}
+
+function readScrollBounds(el: HTMLDivElement | null): ScrollBounds | null {
+  if (!el) return null;
   return {
-    dragXRef,
-    zoomRef,
-    isSliding: () => slideRafRef.current !== 0,
-    cancel,
-    applyTrackOffset,
-    applyZoomTransform,
-    animateTrackTo,
-    startZoomInertia,
+    scrollLeft: el.scrollLeft,
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+    scrollTop: el.scrollTop,
+    scrollHeight: el.scrollHeight,
+    clientHeight: el.clientHeight,
   };
 }
 
 export function useViewportGestures({
+  centerSlotRef,
   spreadKey,
   mode,
   fitMode,
@@ -159,6 +180,7 @@ export function useViewportGestures({
   const { dragXRef, zoomRef } = animator;
 
   const latestRef = useRef({
+    fitMode,
     rtl,
     tapTurnEnabled,
     leftHasTarget,
@@ -168,24 +190,28 @@ export function useViewportGestures({
     onToggleHud,
     onInteractionChange,
   });
-  latestRef.current = {
-    rtl,
-    tapTurnEnabled,
-    leftHasTarget,
-    rightHasTarget,
-    onNext,
-    onPrev,
-    onToggleHud,
-    onInteractionChange,
-  };
+  useEffect(() => {
+    latestRef.current = {
+      fitMode,
+      rtl,
+      tapTurnEnabled,
+      leftHasTarget,
+      rightHasTarget,
+      onNext,
+      onPrev,
+      onToggleHud,
+      onInteractionChange,
+    };
+  });
 
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const interactingRef = useRef(false);
 
   const gestureRef = useRef({
+    phase: 'idle' as GesturePhase,
+    capturedPointerId: null as number | null,
     startX: 0,
     startY: 0,
-    startTime: 0,
     startDragX: 0,
     startTx: 0,
     startTy: 0,
@@ -197,20 +223,58 @@ export function useViewportGestures({
     pinchPrevDist: 0,
     pinchPrevMidX: 0,
     pinchPrevMidY: 0,
-    hasDragged: false,
-    isHorizontalSlide: false,
     wasPinching: false,
   });
 
-  const syncInteraction = () => {
-    const g = gestureRef.current;
-    const pointerInteracting =
-      pointersRef.current.size >= 2 || (pointersRef.current.size === 1 && g.hasDragged);
-    const active = pointerInteracting || zoomRef.current.scale > ZOOM_ACTIVE_EPSILON;
-    if (active !== interactingRef.current) {
-      interactingRef.current = active;
-      latestRef.current.onInteractionChange?.(active);
+  const syncInteraction = useMemo(
+    () => () => {
+      const g = gestureRef.current;
+      const pointerInteracting =
+        pointersRef.current.size >= 2 ||
+        g.phase === 'sliding' ||
+        g.phase === 'panning' ||
+        g.phase === 'pinching';
+      const active = pointerInteracting || zoomRef.current.scale > ZOOM_ACTIVE_EPSILON;
+      if (active !== interactingRef.current) {
+        interactingRef.current = active;
+        latestRef.current.onInteractionChange?.(active);
+      }
+    },
+    [zoomRef]
+  );
+
+  const capturePointer = (target: HTMLDivElement, pointerId: number) => {
+    if (gestureRef.current.capturedPointerId === pointerId) return;
+    try {
+      target.setPointerCapture(pointerId);
+      gestureRef.current.capturedPointerId = pointerId;
+    } catch {
+      // Ignore synthetic pointer capture failures
     }
+  };
+
+  const releaseCapturedPointer = (target: HTMLDivElement, pointerId?: number) => {
+    const id = pointerId ?? gestureRef.current.capturedPointerId;
+    if (id === null) return;
+    if (gestureRef.current.capturedPointerId === id) {
+      gestureRef.current.capturedPointerId = null;
+    }
+    try {
+      if (target.hasPointerCapture?.(id)) {
+        target.releasePointerCapture(id);
+      }
+    } catch {
+      // Ignore synthetic pointer release failures
+    }
+  };
+
+  const resetGestureState = () => {
+    const g = gestureRef.current;
+    g.phase = 'idle';
+    g.capturedPointerId = null;
+    g.vx = 0;
+    g.vy = 0;
+    g.wasPinching = false;
   };
 
   // Synchronously reset track & zoom AFTER React swaps spread DOM and BEFORE browser paint.
@@ -220,7 +284,7 @@ export function useViewportGestures({
     zoomRef.current = { scale: 1, x: 0, y: 0 };
     animator.applyZoomTransform();
     syncInteraction();
-  }, [spreadKey, mode, fitMode]);
+  }, [spreadKey, mode, fitMode, animator, zoomRef, syncInteraction]);
 
   useEffect(() => {
     return () => {
@@ -230,18 +294,12 @@ export function useViewportGestures({
         latestRef.current.onInteractionChange?.(false);
       }
     };
-  }, []);
+  }, [animator]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic pointer capture failures
-    }
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
     const g = gestureRef.current;
 
     if (pointersRef.current.size === 1) {
@@ -252,27 +310,29 @@ export function useViewportGestures({
       g.startY = e.clientY;
       g.lastX = e.clientX;
       g.lastY = e.clientY;
-      g.startTime = performance.now();
-      g.lastMoveTime = g.startTime;
+      g.lastMoveTime = performance.now();
       g.startDragX = interruptedSlide ? dragXRef.current : 0;
       g.startTx = zoomRef.current.x;
       g.startTy = zoomRef.current.y;
       g.vx = 0;
       g.vy = 0;
-      g.hasDragged = interruptedSlide;
-      g.isHorizontalSlide = interruptedSlide;
       g.wasPinching = false;
+      g.phase = interruptedSlide ? 'sliding' : 'pending';
+      if (interruptedSlide || zoomRef.current.scale > ZOOM_ACTIVE_EPSILON) {
+        capturePointer(e.currentTarget, e.pointerId);
+      }
     } else if (pointersRef.current.size === 2) {
       animator.cancel();
       if (dragXRef.current !== 0) animator.applyTrackOffset(0);
 
       const pts = Array.from(pointersRef.current.values());
-      g.pinchPrevDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-      g.pinchPrevMidX = (pts[0].x + pts[1].x) / 2;
-      g.pinchPrevMidY = (pts[0].y + pts[1].y) / 2;
+      const anchor = computePinchAnchor(pts[0], pts[1]);
+      g.pinchPrevDist = anchor.dist;
+      g.pinchPrevMidX = anchor.midX;
+      g.pinchPrevMidY = anchor.midY;
       g.wasPinching = true;
-      g.hasDragged = true;
-      g.isHorizontalSlide = false;
+      g.phase = 'pinching';
+      capturePointer(e.currentTarget, e.pointerId);
     }
     syncInteraction();
   };
@@ -282,56 +342,63 @@ export function useViewportGestures({
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gestureRef.current;
 
-    if (pointersRef.current.size === 2) {
+    if (pointersRef.current.size >= 2) {
       const pts = Array.from(pointersRef.current.values());
-      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-      const midX = (pts[0].x + pts[1].x) / 2;
-      const midY = (pts[0].y + pts[1].y) / 2;
+      const anchor = computePinchAnchor(pts[0], pts[1]);
 
       if (g.pinchPrevDist > 0) {
         const rect = containerRef.current?.getBoundingClientRect() ?? null;
         zoomRef.current = computePinchZoom(
           zoomRef.current,
           { x: g.pinchPrevMidX, y: g.pinchPrevMidY },
-          { x: midX, y: midY },
-          dist / g.pinchPrevDist,
+          { x: anchor.midX, y: anchor.midY },
+          anchor.dist / g.pinchPrevDist,
           rect
         );
         animator.applyZoomTransform();
         syncInteraction();
       }
 
-      g.pinchPrevDist = dist;
-      g.pinchPrevMidX = midX;
-      g.pinchPrevMidY = midY;
-      g.hasDragged = true;
+      g.pinchPrevDist = anchor.dist;
+      g.pinchPrevMidX = anchor.midX;
+      g.pinchPrevMidY = anchor.midY;
+      g.phase = 'pinching';
       return;
     }
 
-    if (pointersRef.current.size !== 1) return;
+    if (pointersRef.current.size !== 1 || g.phase === 'idle') return;
 
     const dx = e.clientX - g.startX;
     const dy = e.clientY - g.startY;
     const now = performance.now();
     const dt = Math.max(1, now - g.lastMoveTime);
 
-    if (!g.hasDragged && (Math.abs(dx) > DRAG_THRESHOLD_PX || Math.abs(dy) > DRAG_THRESHOLD_PX)) {
-      g.hasDragged = true;
-      syncInteraction();
-      if (zoomRef.current.scale <= ZOOM_ACTIVE_EPSILON && Math.abs(dx) >= Math.abs(dy)) {
-        g.isHorizontalSlide = true;
+    if (g.phase === 'pending') {
+      const decision = resolveDragTransition(
+        latestRef.current.fitMode,
+        zoomRef.current.scale,
+        dx,
+        dy,
+        readScrollBounds(centerSlotRef.current)
+      );
+      if (decision === 'pending') return;
+      if (decision === 'native') {
+        g.phase = 'idle';
+        syncInteraction();
+        return;
       }
+      g.phase = decision;
+      capturePointer(e.currentTarget, e.pointerId);
+      syncInteraction();
     }
 
-    if (!g.hasDragged) return;
+    g.vx = (e.clientX - g.lastX) / dt;
+    g.vy = (e.clientY - g.lastY) / dt;
+    g.lastX = e.clientX;
+    g.lastY = e.clientY;
+    g.lastMoveTime = now;
 
-    if (zoomRef.current.scale > ZOOM_ACTIVE_EPSILON) {
-      g.vx = (e.clientX - g.lastX) / dt;
-      g.vy = (e.clientY - g.lastY) / dt;
-      g.lastX = e.clientX;
-      g.lastY = e.clientY;
-      g.lastMoveTime = now;
-
+    if (g.phase === 'panning') {
       const rect = containerRef.current?.getBoundingClientRect();
       const clamped = rect
         ? clampZoomOffset(zoomRef.current.scale, g.startTx + dx, g.startTy + dy, rect.width, rect.height)
@@ -342,7 +409,7 @@ export function useViewportGestures({
       return;
     }
 
-    if (g.isHorizontalSlide) {
+    if (g.phase === 'sliding') {
       const visualOffset = applyEdgeDragResistance(
         g.startDragX + dx,
         latestRef.current.leftHasTarget,
@@ -355,8 +422,20 @@ export function useViewportGestures({
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!pointersRef.current.has(e.pointerId)) return;
     pointersRef.current.delete(e.pointerId);
+    releaseCapturedPointer(e.currentTarget, e.pointerId);
 
     const g = gestureRef.current;
+
+    if (pointersRef.current.size >= 2) {
+      const pts = Array.from(pointersRef.current.values());
+      const anchor = computePinchAnchor(pts[0], pts[1]);
+      g.pinchPrevDist = anchor.dist;
+      g.pinchPrevMidX = anchor.midX;
+      g.pinchPrevMidY = anchor.midY;
+      g.phase = 'pinching';
+      syncInteraction();
+      return;
+    }
 
     if (pointersRef.current.size === 1) {
       const remaining = Array.from(pointersRef.current.values())[0];
@@ -368,20 +447,24 @@ export function useViewportGestures({
       g.startTy = zoomRef.current.y;
       g.vx = 0;
       g.vy = 0;
+      g.phase = zoomRef.current.scale > ZOOM_ACTIVE_EPSILON ? 'panning' : 'idle';
       syncInteraction();
       return;
     }
 
-    if (pointersRef.current.size > 0) {
-      syncInteraction();
-      return;
-    }
-
+    const finishedPhase = g.phase;
+    const wasPinching = g.wasPinching;
+    const vx = g.vx;
+    const vy = g.vy;
+    const lastMoveTime = g.lastMoveTime;
+    const startDragX = g.startDragX;
+    const startX = g.startX;
+    resetGestureState();
     syncInteraction();
 
-    if (!g.hasDragged && !g.wasPinching) {
+    if (finishedPhase === 'pending' && !wasPinching) {
       const rect = containerRef.current?.getBoundingClientRect();
-      if (!rect) return;
+      if (!rect || rect.width <= 0) return;
       const relX = (e.clientX - rect.left) / rect.width;
       const action = resolveHorizontalTapZone(
         relX,
@@ -395,20 +478,19 @@ export function useViewportGestures({
       return;
     }
 
-    if (zoomRef.current.scale > ZOOM_ACTIVE_EPSILON) {
-      if (performance.now() - g.lastMoveTime < 80) {
-        animator.startZoomInertia(g.vx, g.vy);
+    if (finishedPhase === 'panning' || zoomRef.current.scale > ZOOM_ACTIVE_EPSILON) {
+      if (performance.now() - lastMoveTime < 80) {
+        animator.startZoomInertia(vx, vy);
       }
       return;
     }
 
-    if (g.isHorizontalSlide) {
+    if (finishedPhase === 'sliding') {
       const viewportW = containerRef.current?.clientWidth || window.innerWidth || 1;
-      const totalDx = g.startDragX + (e.clientX - g.startX);
-      const elapsed = performance.now() - g.startTime;
-      const release = resolveSlideRelease(
+      const totalDx = startDragX + (e.clientX - startX);
+      const release = resolveSlideReleaseByVelocity(
         totalDx,
-        elapsed,
+        performance.now() - lastMoveTime < 100 ? vx : 0,
         viewportW,
         latestRef.current.rtl,
         latestRef.current.leftHasTarget,
@@ -430,6 +512,40 @@ export function useViewportGestures({
     }
   };
 
+  const handlePointerAbort = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointersRef.current.has(e.pointerId)) return;
+    pointersRef.current.delete(e.pointerId);
+    releaseCapturedPointer(e.currentTarget, e.pointerId);
+
+    const g = gestureRef.current;
+    if (pointersRef.current.size >= 2) {
+      const pts = Array.from(pointersRef.current.values());
+      const anchor = computePinchAnchor(pts[0], pts[1]);
+      g.pinchPrevDist = anchor.dist;
+      g.pinchPrevMidX = anchor.midX;
+      g.pinchPrevMidY = anchor.midY;
+      syncInteraction();
+      return;
+    }
+    if (pointersRef.current.size === 1) {
+      const remaining = Array.from(pointersRef.current.values())[0];
+      g.startX = remaining.x;
+      g.startY = remaining.y;
+      g.lastX = remaining.x;
+      g.lastY = remaining.y;
+      g.phase = 'idle';
+      syncInteraction();
+      return;
+    }
+
+    const wasSliding = g.phase === 'sliding';
+    resetGestureState();
+    syncInteraction();
+    if (wasSliding && dragXRef.current !== 0) {
+      animator.animateTrackTo(0);
+    }
+  };
+
   return {
     containerRef,
     trackRef,
@@ -438,7 +554,8 @@ export function useViewportGestures({
       onPointerDown: handlePointerDown,
       onPointerMove: handlePointerMove,
       onPointerUp: handlePointerUp,
-      onPointerCancel: handlePointerUp,
+      onPointerCancel: handlePointerAbort,
+      onLostPointerCapture: handlePointerAbort,
     },
   };
 }

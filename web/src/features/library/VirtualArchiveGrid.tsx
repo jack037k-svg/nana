@@ -3,7 +3,7 @@ import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import type { Archive } from '@/api/types';
 import { ArchiveCard } from '@/components/ArchiveCard';
 import { useI18n } from '@/i18n';
-import { BREAKPOINT_LG, BREAKPOINT_SM } from '@/lib/breakpoints';
+import { BREAKPOINT_LG, BREAKPOINT_SM, resolveGridColumns } from '@/lib/breakpoints';
 import { useSettings } from '@/stores/settings';
 
 interface VirtualArchiveGridProps {
@@ -24,7 +24,12 @@ export const VirtualArchiveGrid = memo(function VirtualArchiveGrid({
   const containerRef = useRef<HTMLDivElement>(null);
   const marginRafRef = useRef<number | null>(null);
   const hasMountedMeasureRef = useRef(false);
-  const [width, setWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1024));
+  const [containerWidth, setContainerWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1024
+  );
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1024
+  );
   const [scrollMargin, setScrollMargin] = useState(0);
   const [layoutReady, setLayoutReady] = useState(false);
 
@@ -32,12 +37,14 @@ export const VirtualArchiveGrid = memo(function VirtualArchiveGrid({
     if (marginRafRef.current !== null) return;
     marginRafRef.current = window.requestAnimationFrame(() => {
       marginRafRef.current = null;
+      const vw = Math.round(window.innerWidth);
+      setViewportWidth((prev) => (prev === vw ? prev : vw));
       const el = containerRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
       if (rect.width > 0) {
         const nextWidth = Math.round(rect.width);
-        setWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+        setContainerWidth((prev) => (prev === nextWidth ? prev : nextWidth));
       }
       const nextMargin = Math.round(rect.top + window.scrollY);
       setScrollMargin((prev) => (prev === nextMargin ? prev : nextMargin));
@@ -55,7 +62,7 @@ export const VirtualArchiveGrid = memo(function VirtualArchiveGrid({
           const raw = entry.contentRect.width;
           if (raw && raw > 0) {
             const rounded = Math.round(raw);
-            setWidth((prev) => (prev === rounded ? prev : rounded));
+            setContainerWidth((prev) => (prev === rounded ? prev : rounded));
           }
         }
       }
@@ -81,28 +88,25 @@ export const VirtualArchiveGrid = memo(function VirtualArchiveGrid({
 
   useEffect(() => {
     scheduleMarginUpdate();
-  }, [archives.length, width, settings.viewMode, scheduleMarginUpdate]);
+  }, [archives.length, containerWidth, viewportWidth, settings.viewMode, scheduleMarginUpdate]);
 
   const isList = settings.viewMode === 'list';
   const columns = isList
-    ? width >= BREAKPOINT_LG
+    ? viewportWidth >= BREAKPOINT_LG
       ? 2
       : 1
-    : width < BREAKPOINT_SM
-      ? settings.gridColumnsMobile
-      : width < BREAKPOINT_LG
-        ? 4
-        : settings.gridColumnsDesktop;
+    : resolveGridColumns(viewportWidth, settings.gridColumnsMobile, settings.gridColumnsDesktop);
 
   const rowCount = Math.ceil(archives.length / columns);
-  const gap = isList ? 10 : width < BREAKPOINT_SM ? 8 : 14;
-  const estItemWidth = Math.max(100, (width - gap * (columns - 1)) / columns);
+  const gap = isList ? 10 : viewportWidth < BREAKPOINT_SM ? 8 : 14;
+  const estItemWidth = Math.max(100, (containerWidth - gap * (columns - 1)) / columns);
   const estRowHeight = isList ? 124 : Math.round(estItemWidth * 1.5) + gap;
 
+  // oxlint-disable-next-line react/incompatible-library
   const virtualizer = useWindowVirtualizer({
     count: rowCount,
     estimateSize: () => estRowHeight,
-    overscan: width < BREAKPOINT_SM ? 2 : 4,
+    overscan: viewportWidth < BREAKPOINT_SM ? 2 : 4,
     scrollMargin,
   });
 
@@ -114,60 +118,58 @@ export const VirtualArchiveGrid = memo(function VirtualArchiveGrid({
     virtualizer.measure();
   }, [virtualizer, estRowHeight, isList, columns]);
 
-  if (archives.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-[var(--border)] py-20 text-center text-sm text-[var(--fg-muted)]">
-        {t('library.empty')}
-      </div>
-    );
-  }
-
   return (
     <div ref={containerRef} className="w-full">
-      <div
-        className="relative w-full"
-        style={{ height: `${layoutReady ? virtualizer.getTotalSize() : rowCount * estRowHeight}px` }}
-      >
-        {layoutReady &&
-          virtualizer.getVirtualItems().map((vRow) => {
-            const startIdx = vRow.index * columns;
-            const rowItems = archives.slice(startIdx, startIdx + columns);
-            return (
-              <div
-                key={vRow.key}
-                data-index={vRow.index}
-                ref={isList ? virtualizer.measureElement : undefined}
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  width: '100%',
-                  transform: `translateY(${vRow.start - virtualizer.options.scrollMargin}px)`,
-                  paddingBottom: `${gap}px`,
-                }}
-              >
+      {archives.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-[var(--border)] py-20 text-center text-sm text-[var(--fg-muted)]">
+          {t('library.empty')}
+        </div>
+      ) : (
+        <div
+          className="relative w-full"
+          style={{ height: `${layoutReady ? virtualizer.getTotalSize() : rowCount * estRowHeight}px` }}
+        >
+          {layoutReady &&
+            virtualizer.getVirtualItems().map((vRow) => {
+              const startIdx = vRow.index * columns;
+              const rowItems = archives.slice(startIdx, startIdx + columns);
+              return (
                 <div
-                  className="grid"
+                  key={vRow.key}
+                  data-index={vRow.index}
+                  ref={isList ? virtualizer.measureElement : undefined}
                   style={{
-                    gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-                    gap: `${gap}px`,
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    transform: `translateY(${vRow.start - virtualizer.options.scrollMargin}px)`,
+                    paddingBottom: `${gap}px`,
                   }}
                 >
-                  {rowItems.map((arc) => (
-                    <ArchiveCard
-                      key={arc.id}
-                      archive={arc}
-                      viewMode={settings.viewMode}
-                      onOpen={onOpen}
-                      onDetails={onDetails}
-                      onToggleFavorite={onToggleFavorite}
-                    />
-                  ))}
+                  <div
+                    className="grid"
+                    style={{
+                      gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+                      gap: `${gap}px`,
+                    }}
+                  >
+                    {rowItems.map((arc) => (
+                      <ArchiveCard
+                        key={arc.id}
+                        archive={arc}
+                        viewMode={settings.viewMode}
+                        onOpen={onOpen}
+                        onDetails={onDetails}
+                        onToggleFavorite={onToggleFavorite}
+                      />
+                    ))}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-      </div>
+              );
+            })}
+        </div>
+      )}
     </div>
   );
 });

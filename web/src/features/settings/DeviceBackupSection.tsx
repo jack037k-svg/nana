@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Download, FileUp, RotateCcw, Upload } from 'lucide-react';
+import { ConfirmModal } from '@/components/ConfirmModal';
 import { useI18n } from '@/i18n';
 import { useJobActions } from '@/stores/jobs';
 import { exportSettingsJSON, importSettingsJSON, resetSettings } from '@/stores/settings';
@@ -18,6 +19,7 @@ export function DeviceBackupSection() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importText, setImportText] = useState('');
   const [showPasteImport, setShowPasteImport] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
 
   const handleExport = () => {
     const blob = new Blob([exportSettingsJSON()], { type: 'application/json' });
@@ -26,7 +28,7 @@ export function DeviceBackupSection() {
     a.href = url;
     a.download = formatExportFilename();
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     notify(t('settings.exported'), 'success');
   };
 
@@ -121,17 +123,26 @@ export function DeviceBackupSection() {
         </div>
         <button
           type="button"
-          onClick={() => {
-            if (window.confirm(t('settings.resetConfirm'))) {
-              resetSettings();
-              notify(t('settings.resetDone'));
-            }
-          }}
+          onClick={() => setResetConfirmOpen(true)}
           className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-rose-500/10 px-4 py-2 text-xs font-semibold text-rose-500 transition hover:bg-rose-500/20"
         >
           <RotateCcw className="h-3.5 w-3.5" /> {t('common.reset')}
         </button>
       </div>
+
+      <ConfirmModal
+        open={resetConfirmOpen}
+        title={t('settings.resetDeviceLabel')}
+        message={t('settings.resetConfirm')}
+        confirmLabel={t('common.reset')}
+        tone="danger"
+        onCancel={() => setResetConfirmOpen(false)}
+        onConfirm={() => {
+          setResetConfirmOpen(false);
+          resetSettings();
+          notify(t('settings.resetDone'));
+        }}
+      />
     </section>
   );
 }

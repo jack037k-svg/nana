@@ -9,8 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -33,7 +33,7 @@ type DiscoveredItem struct {
 
 // IsSupportedImageExt reports whether the filename has a supported image extension.
 func IsSupportedImageExt(filename string) bool {
-	ext := strings.ToLower(path.Ext(filename))
+	ext := strings.ToLower(filepath.Ext(filename))
 	_, ok := supportedImageExts[ext]
 	return ok
 }
@@ -48,27 +48,39 @@ func IsIgnoredEntryName(name string) bool {
 
 // ImageContentType returns the MIME content type for a supported image filename.
 func ImageContentType(filename string) (string, bool) {
-	ext := strings.ToLower(path.Ext(filename))
+	ext := strings.ToLower(filepath.Ext(filename))
 	ct, ok := supportedImageExts[ext]
 	return ct, ok
 }
 
-// dirEffectiveMtimeNs computes the maximum mtime across the directory itself and
-// all supported image entries inside it so in-place image edits invalidate caches.
-func dirEffectiveMtimeNs(dirPath string, dirInfo os.FileInfo) (int64, error) {
-	maxMtimeNs := dirInfo.ModTime().UnixNano()
+func readDirImageEntries(dirPath string) ([]os.DirEntry, error) {
 	entries, err := os.ReadDir(dirPath)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
+	imgs := make([]os.DirEntry, 0, len(entries))
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
 			continue
 		}
 		name := entry.Name()
 		if IsIgnoredEntryName(name) || !IsSupportedImageExt(name) {
 			continue
 		}
+		imgs = append(imgs, entry)
+	}
+	return imgs, nil
+}
+
+// dirEffectiveMtimeNs computes the maximum mtime across the directory itself and
+// all supported image entries inside it so in-place image edits invalidate caches.
+func dirEffectiveMtimeNs(dirPath string, dirInfo os.FileInfo) (int64, error) {
+	maxMtimeNs := dirInfo.ModTime().UnixNano()
+	entries, err := readDirImageEntries(dirPath)
+	if err != nil {
+		return 0, err
+	}
+	for _, entry := range entries {
 		info, err := entry.Info()
 		if err != nil {
 			continue
@@ -111,6 +123,9 @@ func walkDirRecursive(
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
+		if dir == rootDir {
+			return err
+		}
 		if onErr != nil {
 			onErr(dir, err)
 			return nil
@@ -125,6 +140,10 @@ func walkDirRecursive(
 	)
 
 	for _, entry := range entries {
+		// Skip symlinks consistently so Lstat/Stat never diverge across differential scans.
+		if entry.Type()&fs.ModeSymlink != 0 {
+			continue
+		}
 		name := entry.Name()
 		if entry.IsDir() {
 			if IsIgnoredEntryName(name) {
@@ -256,7 +275,7 @@ func InspectDir(dirPath string) (CBZInfo, error) {
 		return CBZInfo{}, fmt.Errorf("not a directory: %q", dirPath)
 	}
 
-	entries, err := os.ReadDir(dirPath)
+	entries, err := readDirImageEntries(dirPath)
 	if err != nil {
 		return CBZInfo{}, err
 	}
@@ -271,13 +290,7 @@ func InspectDir(dirPath string) (CBZInfo, error) {
 	maxMtimeNs := dirInfo.ModTime().UnixNano()
 
 	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
 		name := entry.Name()
-		if IsIgnoredEntryName(name) || !IsSupportedImageExt(name) {
-			continue
-		}
 		info, err := entry.Info()
 		if err != nil {
 			return CBZInfo{}, err
@@ -327,21 +340,15 @@ func InspectDir(dirPath string) (CBZInfo, error) {
 	}, nil
 }
 
-func extractSortedDirPages(dirPath string) ([]PageMeta, map[string]*PageMeta, error) {
-	entries, err := os.ReadDir(dirPath)
+func extractSortedDirPages(dirPath string) ([]PageMeta, error) {
+	entries, err := readDirImageEntries(dirPath)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read image folder %q: %w", dirPath, err)
+		return nil, fmt.Errorf("read image folder %q: %w", dirPath, err)
 	}
 
 	raw := make([]PageMeta, 0, len(entries))
 	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
 		name := entry.Name()
-		if IsIgnoredEntryName(name) {
-			continue
-		}
 		ct, ok := ImageContentType(name)
 		if !ok {
 			continue
@@ -357,13 +364,12 @@ func extractSortedDirPages(dirPath string) ([]PageMeta, map[string]*PageMeta, er
 			filePath:    filepath.Join(dirPath, name),
 		})
 	}
-	pages, byKey := buildSortedPages(raw)
-	return pages, byKey, nil
+	return buildSortedPages(raw), nil
 }
 
 // WriteFolderAsCBZ streams all supported images in dirPath as an uncompressed (Store) ZIP/CBZ to w.
 func WriteFolderAsCBZ(w io.Writer, dirPath string) error {
-	pages, _, err := extractSortedDirPages(dirPath)
+	pages, err := extractSortedDirPages(dirPath)
 	if err != nil {
 		return err
 	}
@@ -371,6 +377,7 @@ func WriteFolderAsCBZ(w io.Writer, dirPath string) error {
 }
 
 // WriteFolderPagesAsCBZ streams pre-sorted directory PageMeta entries as an uncompressed (Store) ZIP/CBZ to w.
+// Intentionally omits zw.Close() on error branches so incomplete downloads never get a valid ZIP footer.
 func WriteFolderPagesAsCBZ(w io.Writer, pages []PageMeta) error {
 	if len(pages) == 0 {
 		return ErrEmptyArchive
@@ -380,13 +387,11 @@ func WriteFolderPagesAsCBZ(w io.Writer, pages []PageMeta) error {
 	for _, page := range pages {
 		f, err := os.Open(page.filePath)
 		if err != nil {
-			_ = zw.Close()
 			return err
 		}
 		st, err := f.Stat()
 		if err != nil {
 			_ = f.Close()
-			_ = zw.Close()
 			return err
 		}
 		hdr := &zip.FileHeader{
@@ -397,17 +402,14 @@ func WriteFolderPagesAsCBZ(w io.Writer, pages []PageMeta) error {
 		ew, err := zw.CreateHeader(hdr)
 		if err != nil {
 			_ = f.Close()
-			_ = zw.Close()
 			return err
 		}
 		_, copyErr := io.Copy(ew, f)
 		closeErr := f.Close()
 		if copyErr != nil {
-			_ = zw.Close()
 			return copyErr
 		}
 		if closeErr != nil {
-			_ = zw.Close()
 			return closeErr
 		}
 	}

@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import { api } from '@/api/client';
 import { useCoverPageOverride } from '@/stores/coverOverride';
@@ -11,6 +11,12 @@ interface ArchiveThumbnailProps {
   className?: string;
 }
 
+interface ImgLoadState {
+  src: string;
+  loaded: boolean;
+  failed: boolean;
+}
+
 export const ArchiveThumbnail = memo(function ArchiveThumbnail({
   id,
   title,
@@ -21,19 +27,21 @@ export const ArchiveThumbnail = memo(function ArchiveThumbnail({
   const overridePage = useCoverPageOverride(id);
   const effectivePage = page ?? overridePage;
   const src = api.thumbnailUrl(id, { page: effectivePage });
-  const imgRef = useRef<HTMLImageElement>(null);
-  const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const [imgState, setImgState] = useState<ImgLoadState>({ src, loaded: false, failed: false });
 
-  useEffect(() => {
-    setFailed(false);
-    const img = imgRef.current;
-    if (img && img.complete && img.naturalWidth > 0) {
-      setLoaded(true);
-    } else {
-      setLoaded(false);
-    }
-  }, [src]);
+  const loaded = imgState.src === src && imgState.loaded;
+  const failed = imgState.src === src && imgState.failed;
+
+  const imgRefCallback = useCallback(
+    (img: HTMLImageElement | null) => {
+      if (img && img.complete && img.naturalWidth > 0) {
+        setImgState((prev) =>
+          prev.src === src && prev.loaded ? prev : { src, loaded: true, failed: false }
+        );
+      }
+    },
+    [src]
+  );
 
   if (failed) {
     return (
@@ -47,15 +55,15 @@ export const ArchiveThumbnail = memo(function ArchiveThumbnail({
     <div className={`relative overflow-hidden bg-[var(--surface-2)] ${className}`}>
       {!priority && !loaded && <div className="absolute inset-0 animate-pulse bg-[var(--surface-2)]" />}
       <img
-        ref={imgRef}
+        ref={imgRefCallback}
         src={src}
         alt={title}
         loading={priority ? 'eager' : 'lazy'}
         fetchPriority={priority ? 'high' : undefined}
         decoding="async"
         draggable={false}
-        onLoad={() => setLoaded(true)}
-        onError={() => setFailed(true)}
+        onLoad={() => setImgState({ src, loaded: true, failed: false })}
+        onError={() => setImgState({ src, loaded: false, failed: true })}
         className={
           priority
             ? 'h-full w-full object-cover'

@@ -3,7 +3,7 @@ import { Check, LoaderCircle } from 'lucide-react';
 import type { Archive } from '@/api/types';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { useI18n } from '@/i18n';
-import { parseTagsString, serializeTags, toTagDrafts, type TagDraft } from '@/lib/tags';
+import { normalizeTagKey, parseTagsString, serializeTags, toTagDrafts, type TagDraft } from '@/lib/tags';
 import { useUpdateArchiveMutation } from '@/queries/mutations';
 import { TagChipEditor } from './TagChipEditor';
 
@@ -28,7 +28,17 @@ export function ArchiveMetadataEditor({ archive, onSaved, onCancel }: ArchiveMet
     if (next === 'text') {
       setTagsInput(serializeTags(draftTags));
     } else {
-      setDraftTags(parseTagsString(tagsInput));
+      const sourceByKey = new Map<string, TagDraft['source']>();
+      for (const tag of draftTags) {
+        if (tag.source) {
+          sourceByKey.set(normalizeTagKey(tag.namespace, tag.text), tag.source);
+        }
+      }
+      const parsed = parseTagsString(tagsInput).map((tag) => {
+        const preservedSource = sourceByKey.get(normalizeTagKey(tag.namespace, tag.text));
+        return preservedSource ? { ...tag, source: preservedSource } : tag;
+      });
+      setDraftTags(parsed);
     }
     setTagEditMode(next);
   };

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQueries } from '@tanstack/react-query';
 import { api } from '@/api/client';
@@ -19,6 +19,7 @@ export interface DisplayTagItem {
   stat: TagStat;
   tagQuery: string;
   displayLabel: string;
+  searchKey: string;
 }
 
 export const PREVIEW_CHUNK_SIZE = 16;
@@ -96,6 +97,7 @@ export function useTagBrowser(mode: 'tags' | 'artists', managing = false) {
   );
 
   const query = searchParams.get('q') ?? '';
+  const deferredQuery = useDeferredValue(query);
   const setQuery = useCallback(
     (next: string) => {
       updateTagParams((params) => {
@@ -146,21 +148,15 @@ export function useTagBrowser(mode: 'tags' | 'artists', managing = false) {
     () => savedView.randomSeed ?? Math.floor(Math.random() * 0x7fffffff)
   );
 
+  const activeModeRef = useRef(mode);
   useEffect(() => {
+    activeModeRef.current = mode;
     saveTagView(mode, { visibleCount, randomSeed });
   }, [mode, visibleCount, randomSeed]);
 
   const tagViewMode: TagViewMode = settings.tagViewMode;
   const effectiveViewMode: TagViewMode = managing ? 'list' : tagViewMode;
   const sortBy: TagSortBy = settings.tagSortBy;
-
-  const prevModeRef = useRef(mode);
-  useEffect(() => {
-    if (prevModeRef.current === mode) return;
-    prevModeRef.current = mode;
-    clearTagViewParams();
-    setVisibleCount(PREVIEW_CHUNK_SIZE);
-  }, [mode, clearTagViewParams]);
 
   const { data: allStats = [], isLoading } = useTagStats(true, true);
 
@@ -210,43 +206,57 @@ export function useTagBrowser(mode: 'tags' | 'artists', managing = false) {
   const showSortControl = !managing && effectiveNs !== 'date_added';
 
   // Skip the mount run so a session-restored visibleCount survives.
-  const skipCountResetRef = useRef(true);
+  const filterKey = `${rawNs}|${query}|${sortBy}|${tagViewMode}|${randomSeed}|${tagVisibility}`;
+  const prevFilterKeyRef = useRef(filterKey);
   useEffect(() => {
-    if (skipCountResetRef.current) {
-      skipCountResetRef.current = false;
-      return;
-    }
+    if (prevFilterKeyRef.current === filterKey) return;
+    prevFilterKeyRef.current = filterKey;
     setVisibleCount(PREVIEW_CHUNK_SIZE);
-  }, [rawNs, query, sortBy, tagViewMode, randomSeed, tagVisibility]);
+  }, [filterKey]);
 
-  const preparedGroups = useMemo(() => {
-    const q = query.trim().toLowerCase();
+  // Precompute display labels & lowercase search haystacks independent of query changes.
+  const indexedGroups = useMemo(() => {
     return groups
       .filter((g) => effectiveNs === 'all' || g.namespace === effectiveNs)
       .map((g) => {
         const dupes = g.namespace === 'date_added' ? findDuplicateDateDays(g.tags) : undefined;
-        let items: DisplayTagItem[] = g.tags.map((stat) => ({
-          stat,
-          tagQuery: formatTagQuery(stat.namespace, stat.text),
-          displayLabel: formatTagDisplayText(g.namespace, stat.text, dupes),
-        }));
-
-        if (q) {
-          items = items.filter((item) => {
-            const rawFull = `${item.stat.namespace ?? ''}:${item.stat.text}`.toLowerCase();
-            const displayFull = `${item.stat.namespace ?? ''}:${item.displayLabel}`.toLowerCase();
-            return rawFull.includes(q) || displayFull.includes(q);
-          });
-        }
-
-        if (g.namespace !== 'date_added') {
-          items = sortDisplayItems(items, sortBy, randomSeed, locale);
-        }
-
+        const items: DisplayTagItem[] = g.tags.map((stat) => {
+          const displayLabel = formatTagDisplayText(g.namespace, stat.text, dupes);
+          const ns = stat.namespace ?? '';
+          return {
+            stat,
+            tagQuery: formatTagQuery(stat.namespace, stat.text),
+            displayLabel,
+            searchKey: `${ns}:${stat.text}\0${ns}:${displayLabel}`.toLowerCase(),
+          };
+        });
         return { namespace: g.namespace, items };
-      })
+      });
+  }, [groups, effectiveNs]);
+
+  const filteredGroups = useMemo(() => {
+    const q = deferredQuery.trim().toLowerCase();
+    if (!q) return indexedGroups;
+    return indexedGroups
+      .map((g) => ({
+        namespace: g.namespace,
+        items: g.items.filter((item) => item.searchKey.includes(q)),
+      }))
       .filter((g) => g.items.length > 0);
-  }, [groups, query, effectiveNs, sortBy, randomSeed, locale]);
+  }, [indexedGroups, deferredQuery]);
+
+  // Sort once: per-group only when list mode or single-namespace view is active.
+  const preparedGroups = useMemo(() => {
+    const shouldSortPerGroup = effectiveViewMode === 'list' || effectiveNs !== 'all';
+    if (!shouldSortPerGroup) return filteredGroups;
+    return filteredGroups.map((g) => ({
+      namespace: g.namespace,
+      items:
+        g.namespace === 'date_added'
+          ? g.items
+          : sortDisplayItems(g.items, sortBy, randomSeed, locale),
+    }));
+  }, [filteredGroups, effectiveViewMode, effectiveNs, sortBy, randomSeed, locale]);
 
   const flatItems = useMemo(() => {
     if (effectiveViewMode === 'list') return [] as DisplayTagItem[];
@@ -281,51 +291,56 @@ export function useTagBrowser(mode: 'tags' | 'artists', managing = false) {
     return chunks;
   }, [effectiveViewMode, visibleItems]);
 
-  const previewQueryResults = useQueries({
+  const includeHidden = tagVisibility === 'hidden';
+  const { previewMap, loadingTagQueries } = useQueries({
     queries: previewChunks.map((chunk) => ({
-      queryKey: queryKeys.tagPreviews(previewLimit, chunk, tagVisibility === 'hidden'),
-      queryFn: () => api.getTagPreviews(chunk, previewLimit, tagVisibility === 'hidden'),
+      queryKey: queryKeys.tagPreviews(previewLimit, chunk, includeHidden),
+      queryFn: () => api.getTagPreviews(chunk, previewLimit, includeHidden),
       staleTime: 5 * 60_000,
     })),
-  });
-
-  const { previewMap, loadingTagQueries } = useMemo(() => {
-    const map = new Map<string, TagPreviewEntry>();
-    const loadingSet = new Set<string>();
-    previewChunks.forEach((chunk, idx) => {
-      const res = previewQueryResults[idx];
-      if (res?.data?.previews) {
-        for (const [k, v] of Object.entries(res.data.previews)) {
-          map.set(k, v);
+    combine: (results) => {
+      const map = new Map<string, TagPreviewEntry>();
+      const loadingSet = new Set<string>();
+      for (let idx = 0; idx < results.length; idx++) {
+        const res = results[idx];
+        const chunk = previewChunks[idx];
+        if (!chunk) continue;
+        if (res?.data?.previews) {
+          for (const [k, v] of Object.entries(res.data.previews)) {
+            map.set(k, v);
+          }
+        } else if (res?.isLoading || res?.isFetching) {
+          for (const q of chunk) loadingSet.add(q);
         }
-      } else if (res?.isLoading || res?.isFetching) {
-        for (const q of chunk) loadingSet.add(q);
       }
-    });
-    return { previewMap: map, loadingTagQueries: loadingSet };
-  }, [previewChunks, previewQueryResults]);
+      return { previewMap: map, loadingTagQueries: loadingSet };
+    },
+  });
 
   const hasMoreItems = effectiveViewMode !== 'list' && flatItems.length > visibleCount;
 
-  const setTagViewMode = (next: TagViewMode) => {
+  const setTagViewMode = useCallback((next: TagViewMode) => {
     updateSettings({ tagViewMode: next });
-  };
+  }, []);
 
-  const selectSort = (next: TagSortBy) => {
-    const reselectedRandom = next === 'random' && sortBy === 'random';
-    updateSettings({ tagSortBy: next });
-    if (reselectedRandom) {
-      setRandomSeed((s) => s + 1);
-    }
-    return reselectedRandom;
-  };
+  const selectSort = useCallback(
+    (next: TagSortBy) => {
+      const reselectedRandom = next === 'random' && sortBy === 'random';
+      updateSettings({ tagSortBy: next });
+      if (reselectedRandom) {
+        setRandomSeed((s) => s + 1);
+      }
+      return reselectedRandom;
+    },
+    [sortBy]
+  );
 
-  const loadMore = () => setVisibleCount((c) => c + PREVIEW_CHUNK_SIZE);
+  const loadMore = useCallback(() => setVisibleCount((c) => c + PREVIEW_CHUNK_SIZE), []);
 
-  const resetView = () => {
+  const resetView = useCallback(() => {
     clearTagViewParams();
     setVisibleCount(PREVIEW_CHUNK_SIZE);
-  };
+  }, [clearTagViewParams]);
 
   return {
     query,

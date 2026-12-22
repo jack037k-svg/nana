@@ -39,8 +39,8 @@ function AppShellRoot() {
           <Route path="/books" element={<LibraryView mode="books" />} />
           <Route path="/favorites" element={<LibraryView mode="favorites" />} />
           <Route path="/history" element={<LibraryView mode="history" />} />
-          <Route path="/artists" element={<TagsPage mode="artists" />} />
-          <Route path="/tags" element={<TagsPage mode="tags" />} />
+          <Route path="/artists" element={<TagsPage key="artists" mode="artists" />} />
+          <Route path="/tags" element={<TagsPage key="tags" mode="tags" />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/read/:id" element={<ReaderPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

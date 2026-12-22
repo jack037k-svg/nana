@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { detectBrowserLocale, normalizeLanguage, resolveLocale } from '@/stores/settings';
 import { en } from './en';
 import { ja } from './ja';
@@ -76,7 +76,7 @@ describe('i18n dictionaries integrity', () => {
   });
 
   it('keeps Taiwan Traditional Chinese free of common Mainland calques', () => {
-    const mainlandTerms = ['屏幕', '滚动', '默认', '加载', '文件', '重置', '撤销', '跳转', '信息', '软件'];
+    const mainlandTerms = ['屏幕', '滚动', '默认', '加载', '文件', '重置', '撤销', '跳转', '信息', '软件', '列表'];
     for (const key of Object.keys(zhTW) as MessageKey[]) {
       for (const term of mainlandTerms) {
         expect(zhTW[key].includes(term), `Mainland term "${term}" found in zh-TW ${key}: ${zhTW[key]}`).toBe(false);
@@ -195,6 +195,7 @@ describe('translation, interpolation, pluralization, and API errors', () => {
     expect(formatCount('page', 4, 'zh-TW')).toBe('4 頁');
     expect(formatCount('page', 4, 'ko')).toBe('4페이지');
 
+    expect(formatCount('column', 1, 'en')).toBe('1 col');
     expect(formatCount('column', 3, 'en')).toBe('3 cols');
     expect(formatCount('column', 3, 'ja')).toBe('3列');
     expect(formatCount('column', 3, 'zh-CN')).toBe('3 列');
@@ -233,5 +234,98 @@ describe('translation, interpolation, pluralization, and API errors', () => {
     expect(translateErrorMessage(null, 'common.failed', 'zh-CN')).toBe('操作失败');
     expect(translateErrorMessage(null, 'common.failed', 'zh-TW')).toBe('操作失敗');
     expect(translateErrorMessage(null, 'common.failed', 'ko')).toBe('작업에 실패했습니다');
+
+    expect(
+      translateErrorMessage(new Error('archive contains no supported image pages'), 'common.failed', 'en')
+    ).toBe('Archive contains no supported image pages');
+    expect(
+      translateErrorMessage(new Error('invalid input: archive contains no supported image pages'), 'common.failed', 'ja')
+    ).toBe('アーカイブに対応する画像ページが含まれていません');
+    expect(
+      translateErrorMessage(new Error('invalid input: invalid CBZ/ZIP archive: bad header'), 'common.failed', 'ja')
+    ).toBe('不正な CBZ/ZIP アーカイブです: bad header');
+    expect(
+      translateErrorMessage(Object.assign(new Error('conflict'), { code: 'conflict' }), 'common.failed', 'en')
+    ).toBe('Request conflicts with current state');
+    expect(
+      translateErrorMessage(Object.assign(new Error('conflict'), { code: 'conflict' }), 'common.failed', 'ja')
+    ).toBe('現在の状態と競合するため処理できません');
+  });
+
+  it('formats missing archive purge messages without doubled classifiers across all 5 locales', () => {
+    const forbidden: Record<Locale, string> = {
+      en: 'items missing archives',
+      ja: '件 件',
+      ko: '개 항목',
+      'zh-CN': '项 缺失',
+      'zh-TW': '項 遺失',
+    };
+    for (const locale of ALL_LOCALES) {
+      const count = formatCount('item', 3, locale);
+      const confirmMsg = translate(locale, 'settings.missingPurgeAllConfirm', { count });
+      const doneMsg = translate(locale, 'settings.missingPurged', { count });
+      expect(confirmMsg).toContain(count);
+      expect(doneMsg).toContain(count);
+      expect(confirmMsg).not.toContain(forbidden[locale]);
+      expect(doneMsg).not.toContain(forbidden[locale]);
+    }
+    expect(translate('en', 'settings.missingPurged', { count: formatCount('item', 3, 'en') })).toBe(
+      'Removed missing archives (3 items)'
+    );
+    expect(translate('ko', 'settings.missingPurged', { count: formatCount('item', 3, 'ko') })).toBe(
+      '누락된 아카이브 3개를 삭제했습니다'
+    );
+    expect(translate('zh-CN', 'settings.missingPurged', { count: formatCount('item', 3, 'zh-CN') })).toBe(
+      '已删除缺失作品（3 项）'
+    );
+    expect(translate('zh-TW', 'settings.missingPurged', { count: formatCount('item', 3, 'zh-TW') })).toBe(
+      '已刪除遺失作品（3 項）'
+    );
+  });
+});
+
+describe('runtime locale loading resilience', () => {
+  it('keeps the previous loaded locale active during chunk load and retries after failure', async () => {
+    vi.resetModules();
+
+    let resolveKo!: (dict: Record<MessageKey, string>) => void;
+    let attempt = 0;
+
+    vi.doMock('./ko', () => ({
+      get ko() {
+        attempt += 1;
+        if (attempt === 1) {
+          throw new Error('network glitch');
+        }
+        return new Promise<Record<MessageKey, string>>((resolve) => {
+          resolveKo = resolve;
+        });
+      },
+    }));
+
+    try {
+      const settingsMod = await import('@/stores/settings');
+      const i18nMod = await import('./index');
+
+      settingsMod.updateSettings({ language: 'ja' });
+      await i18nMod.ensureLocaleLoaded('ja');
+      expect(i18nMod.t('common.close')).toBe(ja['common.close']);
+
+      // First attempt rejects; inflight map is cleared and ja stays active (no English FOUT).
+      settingsMod.updateSettings({ language: 'ko' });
+      await expect(i18nMod.ensureLocaleLoaded('ko')).rejects.toThrow('network glitch');
+      expect(i18nMod.t('common.close')).toBe(ja['common.close']);
+
+      // Second attempt stays on ja until resolved, then switches cleanly to ko.
+      const retryPromise = i18nMod.ensureLocaleLoaded('ko');
+      await new Promise((r) => setTimeout(r, 0));
+      expect(i18nMod.t('common.close')).toBe(ja['common.close']);
+      resolveKo(ko);
+      await retryPromise;
+      expect(i18nMod.t('common.close')).toBe(ko['common.close']);
+    } finally {
+      vi.doUnmock('./ko');
+      vi.resetModules();
+    }
   });
 });

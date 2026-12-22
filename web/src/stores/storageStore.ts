@@ -9,6 +9,24 @@ export interface StorageStore<T> {
   useStore: () => T;
 }
 
+export function getWebStorage(kind: 'local' | 'session'): Storage | null {
+  const key = kind === 'session' ? 'sessionStorage' : 'localStorage';
+  try {
+    if (typeof window !== 'undefined') {
+      const target = window[key];
+      return typeof target !== 'undefined' && typeof target.getItem === 'function' ? target : null;
+    }
+    const desc = Object.getOwnPropertyDescriptor(globalThis, key);
+    if (desc && 'value' in desc && desc.value) {
+      const candidate = desc.value as Storage;
+      return typeof candidate.getItem === 'function' ? candidate : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function createStorageStore<T>(options: {
   key: string;
   deserialize: (raw: unknown) => T;
@@ -18,12 +36,7 @@ export function createStorageStore<T>(options: {
   const { key, deserialize, storage = 'local', onChange } = options;
 
   function getBackend(): Storage | null {
-    try {
-      const target = storage === 'session' ? globalThis.sessionStorage : globalThis.localStorage;
-      return typeof target !== 'undefined' && typeof target.getItem === 'function' ? target : null;
-    } catch {
-      return null;
-    }
+    return getWebStorage(storage);
   }
 
   function load(): T {

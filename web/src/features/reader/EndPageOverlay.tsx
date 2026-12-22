@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import { api } from '@/api/client';
 import { useI18n } from '@/i18n';
@@ -21,21 +21,25 @@ const THUMB_BOX_CLASS =
 
 /** Cover thumbnail for an episode card; decorative (the button carries the accessible name). */
 function EpisodeThumb({ id, pending }: { id?: string; pending?: boolean }) {
-  const imgRef = useRef<HTMLImageElement>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
-
   const src = id ? api.thumbnailUrl(id) : undefined;
+  const [imgState, setImgState] = useState<{ src: string | undefined; loaded: boolean; failed: boolean }>({
+    src,
+    loaded: false,
+    failed: false,
+  });
+  const loaded = imgState.src === src && imgState.loaded;
+  const failed = imgState.src === src && imgState.failed;
 
-  useEffect(() => {
-    setFailed(false);
-    const img = imgRef.current;
-    if (img && img.complete && img.naturalWidth > 0) {
-      setLoaded(true);
-    } else {
-      setLoaded(false);
-    }
-  }, [src]);
+  const imgRefCallback = useCallback(
+    (img: HTMLImageElement | null) => {
+      if (img && img.complete && img.naturalWidth > 0) {
+        setImgState((prev) =>
+          prev.src === src && prev.loaded ? prev : { src, loaded: true, failed: false }
+        );
+      }
+    },
+    [src]
+  );
 
   if (!id && pending) {
     return (
@@ -57,15 +61,15 @@ function EpisodeThumb({ id, pending }: { id?: string; pending?: boolean }) {
     <div className={THUMB_BOX_CLASS}>
       {!loaded && <div className="absolute inset-0 animate-pulse bg-white/10" />}
       <img
-        ref={imgRef}
+        ref={imgRefCallback}
         src={src}
         alt=""
         aria-hidden="true"
         loading="eager"
         fetchPriority="high"
         decoding="async"
-        onLoad={() => setLoaded(true)}
-        onError={() => setFailed(true)}
+        onLoad={() => setImgState({ src, loaded: true, failed: false })}
+        onError={() => setImgState({ src, loaded: false, failed: true })}
         className={`h-full w-full object-cover transition-opacity duration-200 ${loaded ? 'opacity-100' : 'opacity-0'}`}
       />
     </div>
@@ -190,6 +194,39 @@ export function EndPageOverlay({
   // the compact text buttons exactly as before.
   const useCards = Boolean(prevPreview.id || nextPreview.id || prevPreview.pending || nextPreview.pending);
 
+  const renderEpisodeControl = (kind: 'prev' | 'next') => {
+    const isPrev = kind === 'prev';
+    const preview = isPrev ? prevPreview : nextPreview;
+    const label = isPrev ? t('reader.prevEpisode') : t('reader.nextEpisode');
+    const handler = isPrev ? onPrevEpisode : onNextEpisode;
+    if (useCards) {
+      return (
+        <EpisodeCardButton
+          key={kind}
+          preview={preview}
+          label={label}
+          busy={busy}
+          onClick={handler}
+        />
+      );
+    }
+    return (
+      <button
+        key={kind}
+        type="button"
+        disabled={busy}
+        onClick={handler}
+        className="rounded-2xl px-4 py-2.5 text-base font-semibold text-white/90 transition hover:bg-white/10 hover:text-white active:scale-95 disabled:opacity-50 sm:text-lg"
+      >
+        {label}
+      </button>
+    );
+  };
+
+  // Match reading direction: in RTL, Next sits on the left and Prev on the right.
+  const leftKind = rtl ? 'next' : 'prev';
+  const rightKind = rtl ? 'prev' : 'next';
+
   return (
     <div
       role="dialog"
@@ -211,23 +248,7 @@ export function EndPageOverlay({
               : 'flex items-center justify-center gap-8 sm:gap-14'
           }
         >
-          {useCards ? (
-            <EpisodeCardButton
-              preview={prevPreview}
-              label={t('reader.prevEpisode')}
-              busy={busy}
-              onClick={onPrevEpisode}
-            />
-          ) : (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onPrevEpisode}
-              className="rounded-2xl px-4 py-2.5 text-base font-semibold text-white/90 transition hover:bg-white/10 hover:text-white active:scale-95 disabled:opacity-50 sm:text-lg"
-            >
-              {t('reader.prevEpisode')}
-            </button>
-          )}
+          {renderEpisodeControl(leftKind)}
 
           <button
             type="button"
@@ -237,23 +258,7 @@ export function EndPageOverlay({
             {t('reader.endOverlayExit')}
           </button>
 
-          {useCards ? (
-            <EpisodeCardButton
-              preview={nextPreview}
-              label={t('reader.nextEpisode')}
-              busy={busy}
-              onClick={onNextEpisode}
-            />
-          ) : (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onNextEpisode}
-              className="rounded-2xl px-4 py-2.5 text-base font-semibold text-white/90 transition hover:bg-white/10 hover:text-white active:scale-95 disabled:opacity-50 sm:text-lg"
-            >
-              {t('reader.nextEpisode')}
-            </button>
-          )}
+          {renderEpisodeControl(rightKind)}
         </div>
 
         <p className="mt-10 text-xs text-white/50">{t('reader.endOverlayDismissHint')}</p>

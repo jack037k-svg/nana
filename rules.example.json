@@ -16,6 +16,24 @@
       "stripFromTitle": true
     },
     {
+      "name": "photo-person-first",
+      "target": "relpath",
+      "pattern": "^photo/[^/]+/([^/&]+?)(?:\\s+&[^/&]+?\\s+-\\s|\\s+-\\s)",
+      "namespace": "person"
+    },
+    {
+      "name": "photo-person-second",
+      "target": "relpath",
+      "pattern": "^photo/[^/]+/[^/&]+&\\s*([^/&]+?)\\s+-\\s",
+      "namespace": "person"
+    },
+    {
+      "name": "photo-date-after-person",
+      "target": "relpath",
+      "pattern": "^photo/[^/]+/[^/]+?\\s+-\\s+(\\d{4}-\\d{2}(?:-\\d{2})?)(?:\\s.*)?\\.(?:cbz|zip)$",
+      "namespace": "date"
+    },
+    {
       "name": "leading-event",
       "target": "title",
       "pattern": "^\\(([^()]+)\\)(?:\\s+|$)",
@@ -117,6 +135,41 @@
       "path": "artbooks/[CreatorB] Open Field.cbz",
       "title": "Open Field",
       "tags": ["category:artbooks", "artist:CreatorB"]
+    },
+    {
+      "path": "comics/Author One/Sunrise - Part 2.cbz",
+      "title": "Sunrise - Part 2",
+      "tags": ["category:comics", "artist:Author One"]
+    },
+    {
+      "path": "photo/Studio X/Watercolor.cbz",
+      "title": "Watercolor",
+      "tags": ["category:photo", "artist:Studio X"]
+    },
+    {
+      "path": "photo/Studio X/PersonA & PersonB.cbz",
+      "title": "PersonA & PersonB",
+      "tags": ["category:photo", "artist:Studio X"]
+    },
+    {
+      "path": "photo/Studio X/PersonA - TitleWork.cbz",
+      "title": "PersonA - TitleWork",
+      "tags": ["category:photo", "artist:Studio X", "person:PersonA"]
+    },
+    {
+      "path": "photo/Studio X/PersonA & PersonB - TitleWork.cbz",
+      "title": "PersonA & PersonB - TitleWork",
+      "tags": ["category:photo", "artist:Studio X", "person:PersonA", "person:PersonB"]
+    },
+    {
+      "path": "photo/Studio X/PersonA - 2025-10 TitleWork.cbz",
+      "title": "PersonA - 2025-10 TitleWork",
+      "tags": ["category:photo", "artist:Studio X", "person:PersonA", "date:2025-10"]
+    },
+    {
+      "path": "photo/Studio X/2025-10.cbz",
+      "title": "2025-10",
+      "tags": ["category:photo", "artist:Studio X", "date:2025-10"]
     }
   ]
 }

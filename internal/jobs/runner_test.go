@@ -105,3 +105,50 @@ func TestRunnerDeduplicationCancelAndClose(t *testing.T) {
 		t.Fatalf("expected context.Canceled after Close, got %v", err)
 	}
 }
+
+func TestRunnerPanicRecoveryAndCloseMarksCancelled(t *testing.T) {
+	st := openTestStore(t)
+	runner := NewRunner(st)
+	ctx := context.Background()
+
+	idPanic, _, err := runner.Start(ctx, "panic_task", nil, func(context.Context, context.Context, ReportFunc) (map[string]any, error) {
+		panic("unexpected boom")
+	})
+	if err != nil {
+		t.Fatalf("Start panic_task: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		js, err := st.GetJob(ctx, idPanic)
+		if err != nil {
+			t.Fatalf("GetJob panic_task: %v", err)
+		}
+		if js.State == "failed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected failed state after panic, got %+v", js)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	started := make(chan struct{})
+	idRun, _, err := runner.Start(ctx, "shutdown_task", nil, func(jobCtx, _ context.Context, _ ReportFunc) (map[string]any, error) {
+		close(started)
+		<-jobCtx.Done()
+		return nil, jobCtx.Err()
+	})
+	if err != nil {
+		t.Fatalf("Start shutdown_task: %v", err)
+	}
+	<-started
+	runner.Close()
+
+	js, err := st.GetJob(ctx, idRun)
+	if err != nil {
+		t.Fatalf("GetJob shutdown_task: %v", err)
+	}
+	if js.State != "cancelled" {
+		t.Fatalf("expected cancelled state after runner.Close, got %q", js.State)
+	}
+}

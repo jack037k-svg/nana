@@ -248,3 +248,74 @@ func TestImportLRRBackupSelfContained(t *testing.T) {
 		t.Fatalf("favorite search failed: err=%v filtered=%d", err, favRes.RecordsFiltered)
 	}
 }
+
+func TestImportLRRFlexIsNewDuplicateArcIDAndEmptyTags(t *testing.T) {
+	var a1, a2 LRRBackupArchive
+	if err := json.Unmarshal([]byte(`{"arcid":"x","isnew":"true"}`), &a1); err != nil || a1.IsNew == nil || !*a1.IsNew {
+		t.Fatalf("expected string true to decode, got %+v err=%v", a1.IsNew, err)
+	}
+	if err := json.Unmarshal([]byte(`{"arcid":"x","isnew":0}`), &a2); err != nil || a2.IsNew == nil || *a2.IsNew {
+		t.Fatalf("expected numeric 0 to decode false, got %+v err=%v", a2.IsNew, err)
+	}
+
+	tmp := t.TempDir()
+	contentDir := filepath.Join(tmp, "content")
+	cbzPath := filepath.Join(contentDir, "CreatorX", "Book One.cbz")
+	writeSampleCBZ(t, cbzPath, color.RGBA{10, 80, 120, 255})
+
+	legacyID, err := archive.ComputeLegacyLRRArcID(cbzPath)
+	if err != nil {
+		t.Fatalf("ComputeLegacyLRRArcID: %v", err)
+	}
+
+	backupPath := filepath.Join(tmp, "backup.json")
+	backupJSON, _ := json.Marshal(map[string]any{
+		"archives": []map[string]any{
+			{"arcid": legacyID, "title": "First Title", "filename": "Book One", "tags": ""},
+			{"arcid": legacyID, "title": "Should Not Overwrite", "filename": "Book One", "tags": ""},
+		},
+	})
+	if err := os.WriteFile(backupPath, backupJSON, 0o644); err != nil {
+		t.Fatalf("write backup: %v", err)
+	}
+
+	st, err := store.Open(store.Options{DBPath: filepath.Join(tmp, "nana.db"), MaxMemoryMB: 32, ReaderConns: 2})
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+	pool := archive.NewPool(4, time.Minute)
+	defer pool.Close()
+	ext, err := metadata.NewExtractor(metadata.RulesConfig{
+		PathSegments: []metadata.PathSegmentRule{{Index: 0, Namespace: "artist"}},
+	})
+	if err != nil {
+		t.Fatalf("NewExtractor: %v", err)
+	}
+	sc := scanner.New(scanner.Options{ContentDir: contentDir, Store: st, Pool: pool, Extractor: ext, Workers: 2})
+	defer sc.Close()
+
+	report, err := ImportLRRBackup(context.Background(), backupPath, st, sc)
+	if err != nil {
+		t.Fatalf("ImportLRRBackup: %v", err)
+	}
+	if report.ArchivesMatched != 1 || report.ArchivesUnmatched != 1 {
+		t.Fatalf("expected 1 matched and 1 unmatched for duplicate ArcID, got %+v", report)
+	}
+	sr, err := st.Search(context.Background(), store.SearchParams{})
+	if err != nil || len(sr.Data) != 1 {
+		t.Fatalf("Search: err=%v len=%d", err, len(sr.Data))
+	}
+	if sr.Data[0].Title != "First Title" {
+		t.Fatalf("duplicate ArcID overwrote title: got %q want %q", sr.Data[0].Title, "First Title")
+	}
+	hasArtist := false
+	for _, tg := range sr.Data[0].Tags {
+		if tg.Namespace == "artist" && tg.Text == "CreatorX" {
+			hasArtist = true
+		}
+	}
+	if !hasArtist {
+		t.Fatalf("empty backup tags suppressed auto artist tag: %+v", sr.Data[0].Tags)
+	}
+}

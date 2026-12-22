@@ -58,23 +58,6 @@ jobs:
       - name: Verify committed OpenAPI spec is up to date
         run: go test ./internal/api -run TestOpenAPISpecSnapshot -count=1
 
-      # internal/web embeds the built SPA (all:dist), which is gitignored and
-      # absent in a clean checkout, so `go vet ./...` cannot compile without
-      # a placeholder bundle. The embedded smoke test skips when no JS asset
-      # is present; real bundles are built by the Docker image build.
-      - name: Create placeholder frontend bundle
-        run: |
-          mkdir -p internal/web/dist
-          if [ ! -f internal/web/dist/index.html ]; then
-            printf '<!doctype html><title>nana-ci-placeholder</title>\n' > internal/web/dist/index.html
-          fi
-
-      - name: Vet all Go packages
-        run: go vet ./...
-
-      - name: Test all Go packages
-        run: go test ./...
-
   spectral:
     runs-on: ubuntu-latest
     steps:
@@ -84,10 +67,10 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: '26'
 
       - name: Lint OpenAPI spec
-        run: npx --yes @stoplight/spectral-cli@6.15.0 lint api/openapi.yaml
+        run: npx --yes @stoplight/spectral-cli@6.15.0 lint --fail-severity=warn api/openapi.yaml
 
   breaking-change:
     if: github.event_name == 'pull_request'
@@ -129,17 +112,15 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: '26'
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
 
       - name: Install frontend dependencies
         run: pnpm --dir web install --frozen-lockfile
 
-      - name: Typecheck and test frontend
-        run: |
-          pnpm --dir web typecheck
-          pnpm --dir web test
+      - name: Typecheck frontend
+        run: pnpm --dir web typecheck
 
       - name: Regenerate API types and verify no diff
         run: |

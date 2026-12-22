@@ -1,8 +1,9 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { Cloud, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { ConfirmModal } from '@/components/ConfirmModal';
 import { ReaderSettingsPanel } from '@/features/reader/ReaderSettingsPanel';
 import { MAX_PREVIEW_PAGES } from '@/features/reader/ReaderSettingsPreviews';
 import { DeviceBackupSection } from '@/features/settings/DeviceBackupSection';
@@ -16,7 +17,7 @@ import { queryKeys } from '@/queries/keys';
 import { useDisplayPreviewArchives, useHomePreferences } from '@/queries/library';
 import { useUpdateHomePreferencesMutation } from '@/queries/mutations';
 import { useJobActions } from '@/stores/jobs';
-import { useOverlays } from '@/stores/overlays';
+import { useOverlayActions } from '@/stores/overlays';
 import {
   DEFAULT_SIDEBAR_NAV_ITEMS,
   updateSettings,
@@ -30,7 +31,8 @@ export function SettingsPage() {
   const settings = useSettings();
   const { t } = useI18n();
   const { notify } = useJobActions();
-  const { openHomeEditor } = useOverlays();
+  const { openHomeEditor } = useOverlayActions();
+  const [homeResetConfirmOpen, setHomeResetConfirmOpen] = useState(false);
   const { data: homePrefsData } = useHomePreferences(true);
   const updateHomePrefs = useUpdateHomePreferencesMutation();
   const homePrefs = homePrefsData ?? createDefaultHomePreferences();
@@ -155,19 +157,29 @@ export function SettingsPage() {
             </button>
             <button
               type="button"
-              onClick={() => {
-                const def = createDefaultHomePreferences();
-                updateHomePrefs.mutate({
-                  body: { showAllBooks: def.showAllBooks, shelves: def.shelves },
-                  toastMessage: t('homeEditor.resetToast'),
-                });
-              }}
+              onClick={() => setHomeResetConfirmOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold transition hover:bg-[var(--surface-3)]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>{t('common.reset')}</span>
             </button>
           </div>
+          <ConfirmModal
+            open={homeResetConfirmOpen}
+            title={t('settings.homeShelvesHeading')}
+            message={t('homeEditor.resetConfirm')}
+            confirmLabel={t('common.reset')}
+            tone="danger"
+            onCancel={() => setHomeResetConfirmOpen(false)}
+            onConfirm={() => {
+              setHomeResetConfirmOpen(false);
+              const def = createDefaultHomePreferences();
+              updateHomePrefs.mutate({
+                body: { showAllBooks: def.showAllBooks, shelves: def.shelves },
+                toastMessage: t('homeEditor.resetToast'),
+              });
+            }}
+          />
         </section>
 
         {/* Reader settings */}

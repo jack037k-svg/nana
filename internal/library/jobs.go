@@ -64,7 +64,7 @@ func (s *Service) QueueReapplyRules(ctx context.Context) (int64, bool, error) {
 }
 
 func (s *Service) reapplyRulesWithProgress(ctx context.Context, report jobs.ReportFunc) (int, int, error) {
-	recs, err := s.store.ListAllActiveRecords(ctx)
+	recs, err := s.store.ListActiveRuleTargets(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -77,6 +77,7 @@ func (s *Service) reapplyRulesWithProgress(ctx context.Context, report jobs.Repo
 		}, true)
 	}
 	batch := make([]store.AutoRuleUpdate, 0, ruleBatchSize)
+	processed := 0
 	updated := 0
 	for _, rec := range recs {
 		if ctx.Err() != nil {
@@ -89,25 +90,29 @@ func (s *Service) reapplyRulesWithProgress(ctx context.Context, report jobs.Repo
 			AutoTags:   extRes.Tags,
 		})
 		if len(batch) >= ruleBatchSize {
-			if err := s.store.ApplyAutoTagsBatch(ctx, batch); err != nil {
+			changed, err := s.store.ApplyAutoTagsBatch(ctx, batch)
+			if err != nil {
 				return updated, total, err
 			}
-			updated += len(batch)
+			updated += changed
+			processed += len(batch)
 			batch = batch[:0]
 			if report != nil {
 				report(map[string]any{
 					"phase":     "processing",
-					"processed": updated,
+					"processed": processed,
+					"updated":   updated,
 					"total":     total,
 				}, false)
 			}
 		}
 	}
 	if len(batch) > 0 && ctx.Err() == nil {
-		if err := s.store.ApplyAutoTagsBatch(ctx, batch); err != nil {
+		changed, err := s.store.ApplyAutoTagsBatch(ctx, batch)
+		if err != nil {
 			return updated, total, err
 		}
-		updated += len(batch)
+		updated += changed
 	}
 	if ctx.Err() != nil {
 		return updated, total, ctx.Err()
@@ -135,12 +140,12 @@ func (s *Service) QueueRegenThumbs(ctx context.Context, force bool) (int64, bool
 		writeCtx context.Context,
 		report jobs.ReportFunc,
 	) (map[string]any, error) {
-		recs, err := s.store.ListAllActiveRecords(jobCtx)
+		recs, err := s.store.ListActiveThumbTargets(jobCtx)
 		if err != nil {
 			return map[string]any{"force": force}, err
 		}
 
-		var targets []store.ArchiveRecord
+		var targets []store.ActiveThumbTarget
 		for _, r := range recs {
 			if jobCtx.Err() != nil {
 				break
@@ -153,7 +158,7 @@ func (s *Service) QueueRegenThumbs(ctx context.Context, force bool) (int64, bool
 		var done, failed atomic.Int64
 		var failMu sync.Mutex
 		var failures []thumbFailure
-		recordFailure := func(rec store.ArchiveRecord, page int, err error) {
+		recordFailure := func(rec store.ActiveThumbTarget, page int, err error) {
 			s.logger.Warn("regen thumb failed",
 				"id", rec.PublicID,
 				"path", rec.RelPath,
@@ -178,7 +183,7 @@ func (s *Service) QueueRegenThumbs(ctx context.Context, force bool) (int64, bool
 		report(regenProgressNotes("processing", 0, total, 0, force), true)
 
 		if total > 0 && jobCtx.Err() == nil {
-			ch := make(chan store.ArchiveRecord, max(s.workers*4, 16))
+			ch := make(chan store.ActiveThumbTarget, max(s.workers*4, 16))
 			go func() {
 				defer close(ch)
 				for _, r := range targets {
@@ -252,12 +257,18 @@ func (s *Service) QueueRegenThumbs(ctx context.Context, force bool) (int64, bool
 			for upd := range updatesCh {
 				batch = append(batch, upd)
 				if len(batch) >= thumbUpdateBatch {
-					_ = s.store.UpdateThumbnailPagesBatch(writeCtx, batch)
+					if err := s.store.UpdateThumbnailPagesBatch(writeCtx, batch); err != nil {
+						s.logger.Warn("update thumbnail hashes batch failed", "count", len(batch), "error", err)
+						failed.Add(int64(len(batch)))
+					}
 					batch = batch[:0]
 				}
 			}
 			if len(batch) > 0 && writeCtx.Err() == nil {
-				_ = s.store.UpdateThumbnailPagesBatch(writeCtx, batch)
+				if err := s.store.UpdateThumbnailPagesBatch(writeCtx, batch); err != nil {
+					s.logger.Warn("update thumbnail hashes batch failed", "count", len(batch), "error", err)
+					failed.Add(int64(len(batch)))
+				}
 			}
 		}
 

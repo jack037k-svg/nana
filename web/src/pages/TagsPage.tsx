@@ -34,7 +34,7 @@ import { formatTagQuery, namespaceLabel, normalizeTagKey } from '@/lib/tags';
 import { invalidateArchiveMutations } from '@/queries/keys';
 import { recordTagInteraction } from '@/stores/frequentTags';
 import { useJobActions } from '@/stores/jobs';
-import { useOverlays } from '@/stores/overlays';
+import { useOverlayActions } from '@/stores/overlays';
 import type { TagSortBy, TagViewMode } from '@/stores/settings';
 
 const VISIBILITY_API_CHUNK_SIZE = 500;
@@ -59,7 +59,7 @@ function statToApiTag(stat: TagStat): string {
 export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
   const navigate = useNavigate();
   const openArchive = useOpenArchive();
-  const { openDetails } = useOverlays();
+  const { openDetails } = useOverlayActions();
   const queryClient = useQueryClient();
   const { notify } = useJobActions();
   const { locale, t, formatCount } = useI18n();
@@ -122,14 +122,6 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [sortMenuOpen]);
-
-  // Reset management state when switching between /tags and /artists routes.
-  useEffect(() => {
-    setManaging(false);
-    setSelectedKeys(new Set());
-    setSortMenuOpen(false);
-    setBulkSheetOpen(false);
-  }, [mode]);
 
   const statByKey = useMemo(() => {
     const map = new Map<string, TagStat>();
@@ -198,13 +190,14 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
     if (tagStrings.length === 0) return;
     setSubmittingVisibility(true);
     let updatedTotal = 0;
+    let anySucceeded = false;
     try {
       for (let i = 0; i < tagStrings.length; i += VISIBILITY_API_CHUNK_SIZE) {
         const chunk = tagStrings.slice(i, i + VISIBILITY_API_CHUNK_SIZE);
         const res = await api.updateTagVisibility({ hidden, tags: chunk });
+        anySucceeded = true;
         updatedTotal += res.updated;
       }
-      await invalidateArchiveMutations(queryClient);
       setSelectedKeys(new Set());
       setBulkSheetOpen(false);
 
@@ -228,6 +221,9 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
     } catch {
       notify(t('tags.visibilityUpdateFailed'), 'error');
     } finally {
+      if (anySucceeded) {
+        await invalidateArchiveMutations(queryClient);
+      }
       setSubmittingVisibility(false);
     }
   };

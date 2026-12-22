@@ -119,7 +119,7 @@ func TestPoolNaturalSortShiftJISAndFingerprint(t *testing.T) {
 	}
 
 	// Verify Shift-JIS page can be opened via its decoded UTF-8 path.
-	stream, err := pool.OpenPage(cbzPath, "表紙_00.jpg")
+	stream, err := pool.OpenPageByIndex(cbzPath, 1)
 	if err != nil {
 		t.Fatalf("OpenPage Shift-JIS: %v", err)
 	}
@@ -171,7 +171,7 @@ func TestPoolEvictIdleSkipsPinned(t *testing.T) {
 	defer pool.Close()
 
 	// Pin cbz1 (oldest in LRU) and release cbz2 (newer in LRU).
-	s1, err := pool.OpenPage(cbz1, "01.jpg")
+	s1, err := pool.OpenPageByIndex(cbz1, 1)
 	if err != nil {
 		t.Fatalf("OpenPage cbz1: %v", err)
 	}
@@ -220,7 +220,7 @@ func TestPoolConcurrentStressAndClose(t *testing.T) {
 						t.Errorf("ListPages len=%d want 2", len(pages))
 					}
 				case 1:
-					s, err := pool.OpenPage(p, "01.jpg")
+					s, err := pool.OpenPageByIndex(p, 1)
 					if err != nil {
 						if !errors.Is(err, ErrPoolClosed) {
 							t.Errorf("OpenPage: %v", err)

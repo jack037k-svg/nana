@@ -40,7 +40,7 @@ vi.mock('nosleep.js', () => {
   return { default: MockNoSleep };
 });
 
-import { IDLE_WAKE_LOCK_MS, ReaderWakeLock, ReaderWakeLockController } from './wakeLock';
+import { IDLE_WAKE_LOCK_MS, ReaderWakeLock, ReaderWakeLockController, resetNoSleepLoaderForTests } from './wakeLock';
 
 type Listener = (...args: unknown[]) => void;
 
@@ -68,19 +68,22 @@ function makeSentinel() {
   return {
     release: vi.fn(async () => {}),
     addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
   };
 }
 
 async function tick() {
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  for (let i = 0; i < 6; i++) {
+    await Promise.resolve();
+  }
 }
 
 describe('ReaderWakeLock', () => {
   beforeEach(() => {
     mocks.instances.length = 0;
     mocks.failNextEnable = false;
+    resetNoSleepLoaderForTests();
   });
 
   afterEach(() => {
@@ -208,6 +211,43 @@ describe('ReaderWakeLock', () => {
 
     lock.release();
     expect(mocks.instances[0].disableCalls).toBe(1);
+  });
+
+  it('removes the release event listener when releasing a native sentinel', async () => {
+    const { mockDocument } = createMockDocument();
+    const sentinel = makeSentinel();
+    const request = vi.fn(async () => sentinel);
+
+    vi.stubGlobal('window', { isSecureContext: true });
+    vi.stubGlobal('navigator', { wakeLock: { request } });
+    vi.stubGlobal('document', mockDocument);
+
+    const lock = new ReaderWakeLock();
+    lock.acquire();
+    await tick();
+
+    expect(sentinel.addEventListener).toHaveBeenCalledWith('release', expect.any(Function));
+    const handler = sentinel.addEventListener.mock.calls[0][1];
+
+    lock.release();
+    expect(sentinel.removeEventListener).toHaveBeenCalledWith('release', handler);
+  });
+
+  it('does not enable NoSleep if release() is called while dynamic import is in flight', async () => {
+    const { mockDocument } = createMockDocument();
+    vi.stubGlobal('window', { isSecureContext: false });
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('document', mockDocument);
+
+    const lock = new ReaderWakeLock();
+    lock.acquire();
+    lock.release();
+    await tick();
+
+    expect(lock.isUsingVideoFallback()).toBe(false);
+    if (mocks.instances.length > 0) {
+      expect(mocks.instances[0].enableCalls).toBe(0);
+    }
   });
 });
 

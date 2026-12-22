@@ -120,32 +120,54 @@ func (s *Store) CountJobs(ctx context.Context) (int, error) {
 
 // ListJobs returns recent jobs ordered newest first.
 func (s *Store) ListJobs(ctx context.Context, limit int) ([]model.JobStatus, error) {
+	items, _, err := s.ListJobsPage(ctx, 0, limit)
+	return items, err
+}
+
+// ListJobsPage returns a page of jobs ordered newest first and the total retained job count
+// inside a single read transaction.
+func (s *Store) ListJobsPage(ctx context.Context, offset, limit int) ([]model.JobStatus, int, error) {
+	if offset < 0 {
+		offset = 0
+	}
 	if limit <= 0 {
 		limit = 20
 	}
 	if limit > maxRetainedFinishedJobs {
 		limit = maxRetainedFinishedJobs
 	}
-	rows, err := s.reader.QueryContext(ctx, `
-		SELECT id, task, state, notes_json, error, created_at, updated_at
-		FROM jobs
-		ORDER BY id DESC
-		LIMIT ?
-	`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 
-	out := make([]model.JobStatus, 0)
-	for rows.Next() {
-		var st model.JobStatus
-		var notesRaw string
-		if err := rows.Scan(&st.ID, &st.Task, &st.State, &notesRaw, &st.Error, &st.CreatedAt, &st.UpdatedAt); err != nil {
-			return nil, err
+	var out []model.JobStatus
+	var total int
+	err := s.withReadTx(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs`).Scan(&total); err != nil {
+			return err
 		}
-		st.Notes = decodeJobNotes(notesRaw)
-		out = append(out, st)
+		rows, err := tx.QueryContext(ctx, `
+			SELECT id, task, state, notes_json, error, created_at, updated_at
+			FROM jobs
+			ORDER BY id DESC
+			LIMIT ? OFFSET ?
+		`, limit, offset)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+
+		out = make([]model.JobStatus, 0)
+		for rows.Next() {
+			var st model.JobStatus
+			var notesRaw string
+			if err := rows.Scan(&st.ID, &st.Task, &st.State, &notesRaw, &st.Error, &st.CreatedAt, &st.UpdatedAt); err != nil {
+				return err
+			}
+			st.Notes = decodeJobNotes(notesRaw)
+			out = append(out, st)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, 0, err
 	}
-	return out, rows.Err()
+	return out, total, nil
 }

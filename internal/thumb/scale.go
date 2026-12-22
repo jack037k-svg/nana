@@ -164,23 +164,32 @@ func downscaleNRGBA(dst *image.NRGBA, img *image.NRGBA, sb image.Rectangle, dstW
 			if x1 <= x0 {
 				x1 = x0 + 1
 			}
-			var sumR, sumG, sumB, sumA uint32
-			cnt := uint32((y1 - y0) * (x1 - x0))
+			var sumR, sumG, sumB, sumA uint64
+			cnt := uint64((y1 - y0) * (x1 - x0))
 			for sy := y0; sy < y1; sy++ {
 				sRow := (sy - minY) * sStride
 				row := sPix[sRow+(x0-minX)*4 : sRow+(x1-minX)*4]
 				for i := 0; i < len(row); i += 4 {
-					sumR += uint32(row[i+0])
-					sumG += uint32(row[i+1])
-					sumB += uint32(row[i+2])
-					sumA += uint32(row[i+3])
+					a := uint64(row[i+3])
+					sumR += uint64(row[i+0]) * a
+					sumG += uint64(row[i+1]) * a
+					sumB += uint64(row[i+2]) * a
+					sumA += a
 				}
 			}
 			off := dx * 4
-			dstRow[off+0] = uint8(sumR / cnt)
-			dstRow[off+1] = uint8(sumG / cnt)
-			dstRow[off+2] = uint8(sumB / cnt)
-			dstRow[off+3] = uint8(sumA / cnt)
+			avgA := sumA / cnt
+			if avgA == 0 || sumA == 0 {
+				dstRow[off+0] = 0
+				dstRow[off+1] = 0
+				dstRow[off+2] = 0
+				dstRow[off+3] = 0
+			} else {
+				dstRow[off+0] = uint8(min(255, sumR/sumA))
+				dstRow[off+1] = uint8(min(255, sumG/sumA))
+				dstRow[off+2] = uint8(min(255, sumB/sumA))
+				dstRow[off+3] = uint8(min(255, avgA))
+			}
 		}
 	}
 }
@@ -230,10 +239,10 @@ func downscaleRGBA(dst *image.NRGBA, img *image.RGBA, sb image.Rectangle, dstW, 
 				dstRow[off+2] = 0
 				dstRow[off+3] = 0
 			default:
-				// Un-premultiply averaged premultiplied RGB into NRGBA.
-				r := (sumR * 255) / sumA
-				g := (sumG * 255) / sumA
-				b := (sumB * 255) / sumA
+				// Un-premultiply averaged premultiplied RGB into NRGBA using 64-bit math.
+				r := (uint64(sumR) * 255) / uint64(sumA)
+				g := (uint64(sumG) * 255) / uint64(sumA)
+				b := (uint64(sumB) * 255) / uint64(sumA)
 				if r > 255 {
 					r = 255
 				}

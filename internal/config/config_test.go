@@ -39,3 +39,24 @@ func TestLoadLogLevelDefault(t *testing.T) {
 		t.Fatalf("Load().LogLevel = %v, want %v", got, slog.LevelDebug)
 	}
 }
+
+func TestConfigBoundsAndDuration(t *testing.T) {
+	t.Setenv("NANA_SQLITE_MAX_MEM_MB", "4")
+	t.Setenv("NANA_SQLITE_READERS", "64")
+	t.Setenv("NANA_SCAN_INTERVAL", "-5m")
+	cfg := Load()
+	if cfg.SQLiteMaxMemMB != 16 {
+		t.Fatalf("SQLiteMaxMemMB=%d, want floor 16", cfg.SQLiteMaxMemMB)
+	}
+	if cfg.SQLiteReaders != 16 {
+		t.Fatalf("SQLiteReaders=%d, want cap 16", cfg.SQLiteReaders)
+	}
+	if cfg.ScanInterval != 0 {
+		t.Fatalf("ScanInterval=%v, want 0 for negative duration", cfg.ScanInterval)
+	}
+
+	t.Setenv("NANA_SCAN_INTERVAL", "off")
+	if got := Load().ScanInterval; got != 0 {
+		t.Fatalf("ScanInterval(off)=%v, want 0", got)
+	}
+}

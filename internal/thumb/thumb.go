@@ -21,6 +21,7 @@ import (
 	"github.com/kolesa-team/go-webp/v2/decoder"
 	"github.com/kolesa-team/go-webp/v2/encoder"
 	"github.com/kolesa-team/go-webp/v2/webp"
+	_ "golang.org/x/image/bmp"
 
 	"nana/internal/archive"
 	"nana/internal/singleflight"
@@ -37,11 +38,14 @@ const (
 	maxPooledOutBytes = 512 * 1024
 	pageTouchInterval = time.Hour
 
-	largeImagePixels  = 4_000_000        // >4MP (~16MB RGBA) decodes serialized to bound peak RSS
-	idleFreeThreshold = 16 * 1024 * 1024 // >=16MiB decoded pixel volume schedules idle OS memory release
-	idleFreeDelay     = 3 * time.Second  // quiet window before debug.FreeOSMemory()
-	webpEncodeMethod  = 2                // ~2x faster than method 4 with ~2.5% size difference
-	sfGenTimeout      = 60 * time.Second // detached per-generation timeout inside singleflight
+	largeImagePixels     = 4_000_000        // >4MP (~16MB RGBA) decodes serialized to bound peak RSS
+	maxDecodedPixels     = 64_000_000       // >64MP rejected before full decode to prevent decompression bombs
+	maxWebPDimension     = 16383            // WebP hard maximum width/height in pixels
+	pruneMinIntervalSec  = 60               // avoid thrashing HDD with back-to-back page cache walks
+	idleFreeThreshold    = 16 * 1024 * 1024 // >=16MiB decoded pixel volume schedules idle OS memory release
+	idleFreeDelay        = 3 * time.Second  // quiet window before debug.FreeOSMemory()
+	webpEncodeMethod     = 2                // ~2x faster than method 4 with ~2.5% size difference
+	sfGenTimeout         = 60 * time.Second // detached per-generation timeout inside singleflight
 )
 
 // ErrUnsupportedFormat indicates an image format that cannot be decoded into a thumbnail.
@@ -58,9 +62,11 @@ type Manager struct {
 	coverLocks     [64]sync.Mutex
 	bufPool        sync.Pool
 	sf             singleflight.Group[string, string]
-	createdDirs    sync.Map
-	pageWrites     atomic.Int64
-	pruning        atomic.Bool
+	createdDirs        sync.Map
+	pageWrites         atomic.Int64
+	estimatedPageBytes atomic.Int64
+	lastPruneUnix      atomic.Int64
+	pruning            atomic.Bool
 
 	memMu         sync.Mutex
 	activeJobs    int
@@ -103,6 +109,7 @@ func NewManager(thumbDir string, workers int, pageCacheMaxMB int64, pool *archiv
 		bgCtx:          bgCtx,
 		bgCancel:       bgCancel,
 	}
+	m.estimatedPageBytes.Store(-1)
 	m.bufPool.New = func() any {
 		wb := &workerBuf{
 			src:   make([]byte, 0, 1*1024*1024),
@@ -125,6 +132,9 @@ func (m *Manager) coverLockFor(publicID string) *sync.Mutex {
 
 // EnsureCover ensures the persistent cover thumbnail exists and returns its path and short hash.
 func (m *Manager) EnsureCover(ctx context.Context, publicID, absCBZPath string, page int, force bool) (string, string, error) {
+	if !thumbPublicIDPattern.MatchString(publicID) {
+		return "", "", fmt.Errorf("invalid archive id: %q", publicID)
+	}
 	if page < 1 {
 		page = 1
 	}
@@ -140,20 +150,9 @@ func (m *Manager) EnsureCover(ctx context.Context, publicID, absCBZPath string, 
 	}
 	key := fmt.Sprintf("cover:%s:%d:%t", publicID, page, force)
 	hash, err := m.sf.Do(key, func() (string, error) {
-		mu := m.coverLockFor(publicID)
-		mu.Lock()
-		defer mu.Unlock()
-
-		if !force {
-			if st, err := os.Stat(dstPath); err == nil && st.Size() > 0 {
-				return "", nil
-			}
-		}
-		// Decouple shared singleflight work from any single caller's cancellation so one
-		// client disconnecting never poisons coalesced waiters, while Close() still cancels it.
 		genCtx, cancel := context.WithTimeout(m.bgCtx, sfGenTimeout)
 		defer cancel()
-		return m.generateAndWrite(genCtx, absCBZPath, page, dstPath, CoverMaxWidth, CoverQuality)
+		return m.generateAndWrite(genCtx, publicID, absCBZPath, page, dstPath, CoverMaxWidth, CoverQuality, true, force)
 	})
 	if err != nil {
 		return "", "", err
@@ -163,8 +162,11 @@ func (m *Manager) EnsureCover(ctx context.Context, publicID, absCBZPath string, 
 
 // EnsurePageThumb ensures a specific page thumbnail exists in the LRU page cache.
 func (m *Manager) EnsurePageThumb(ctx context.Context, publicID, absCBZPath string, page int, force bool) (string, error) {
+	if !thumbPublicIDPattern.MatchString(publicID) {
+		return "", fmt.Errorf("invalid archive id: %q", publicID)
+	}
 	if page < 1 {
-		page = 1
+		return "", archive.ErrPageNotFound
 	}
 	dstPath := m.PageThumbPath(publicID, page)
 	if !force {
@@ -182,16 +184,19 @@ func (m *Manager) EnsurePageThumb(ctx context.Context, publicID, absCBZPath stri
 	}
 	key := fmt.Sprintf("page:%s:%d:%t", publicID, page, force)
 	_, err := m.sf.Do(key, func() (string, error) {
-		if !force {
-			if st, err := os.Stat(dstPath); err == nil && st.Size() > 0 {
-				return "", nil
-			}
-		}
 		genCtx, cancel := context.WithTimeout(m.bgCtx, sfGenTimeout)
 		defer cancel()
-		_, err := m.generateAndWrite(genCtx, absCBZPath, page, dstPath, PageMaxWidth, PageQuality)
+		writtenBytes, err := m.generateAndWritePage(genCtx, publicID, absCBZPath, page, dstPath, PageMaxWidth, PageQuality, force)
 		if err == nil {
-			if m.pageWrites.Add(1)%128 == 0 {
+			writes := m.pageWrites.Add(1)
+			if writtenBytes > 0 {
+				if est := m.estimatedPageBytes.Load(); est >= 0 {
+					m.estimatedPageBytes.Add(writtenBytes)
+				}
+			}
+			est := m.estimatedPageBytes.Load()
+			shouldPrune := (est < 0 && writes%128 == 0) || (est > m.pageCacheLimit)
+			if shouldPrune && time.Now().Unix()-m.lastPruneUnix.Load() >= pruneMinIntervalSec {
 				m.schedulePrunePageCache()
 			}
 		}
@@ -203,12 +208,37 @@ func (m *Manager) EnsurePageThumb(ctx context.Context, publicID, absCBZPath stri
 	return dstPath, nil
 }
 
-func (m *Manager) generateAndWrite(ctx context.Context, absCBZPath string, page int, dstPath string, maxWidth int, quality float32) (string, error) {
+func (m *Manager) generateAndWrite(ctx context.Context, publicID, absCBZPath string, page int, dstPath string, maxWidth int, quality float32, clamp bool, force bool) (string, error) {
+	hash, _, err := m.generateAndWriteInternal(ctx, publicID, absCBZPath, page, dstPath, maxWidth, quality, clamp, force)
+	return hash, err
+}
+
+func (m *Manager) generateAndWritePage(ctx context.Context, publicID, absCBZPath string, page int, dstPath string, maxWidth int, quality float32, force bool) (int64, error) {
+	_, written, err := m.generateAndWriteInternal(ctx, publicID, absCBZPath, page, dstPath, maxWidth, quality, false, force)
+	return written, err
+}
+
+func (m *Manager) generateAndWriteInternal(ctx context.Context, publicID, absCBZPath string, page int, dstPath string, maxWidth int, quality float32, clamp bool, force bool) (string, int64, error) {
 	select {
 	case m.sem <- struct{}{}:
 		defer func() { <-m.sem }()
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return "", 0, ctx.Err()
+	}
+
+	m.memMu.Lock()
+	if m.closed {
+		m.memMu.Unlock()
+		return "", 0, context.Canceled
+	}
+	m.bgWG.Add(1)
+	m.memMu.Unlock()
+	defer m.bgWG.Done()
+
+	if !force {
+		if st, err := os.Stat(dstPath); err == nil && st.Size() > 0 {
+			return "", 0, nil
+		}
 	}
 
 	m.beginGen()
@@ -218,9 +248,18 @@ func (m *Manager) generateAndWrite(ctx context.Context, absCBZPath string, page 
 	wb := m.bufPool.Get().(*workerBuf)
 	defer m.putWorkerBuf(wb)
 
-	raw, meta, err := m.pool.ReadPageByIndex(absCBZPath, page, wb.src)
+	var (
+		raw  []byte
+		meta archive.PageMeta
+		err  error
+	)
+	if clamp {
+		raw, meta, err = m.pool.ReadPageByIndexClamped(absCBZPath, page, wb.src)
+	} else {
+		raw, meta, err = m.pool.ReadPageByIndex(absCBZPath, page, wb.src)
+	}
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	wb.src = raw
 
@@ -232,23 +271,33 @@ func (m *Manager) generateAndWrite(ctx context.Context, absCBZPath string, page 
 	raw = nil
 	if err != nil {
 		if meta.Path != "" {
-			return "", fmt.Errorf("page %d (%s): %w", page, meta.Path, err)
+			return "", 0, fmt.Errorf("page %d (%s): %w", page, meta.Path, err)
 		}
-		return "", fmt.Errorf("page %d: %w", page, err)
+		return "", 0, fmt.Errorf("page %d: %w", page, err)
 	}
 
 	wb.out.Reset()
 	if err := encodeWebP(ctx, &wb.out, resized, quality); err != nil {
-		return "", fmt.Errorf("encode webp: %w", err)
+		return "", 0, fmt.Errorf("encode webp: %w", err)
 	}
 
 	data := wb.out.Bytes()
-	if err := m.writeFileAtomic(dstPath, data); err != nil {
-		return "", err
+	// Hold per-cover lock only around the final atomic write so unrelated archives
+	// in the same stripe never stall waiting for semaphore/decode work.
+	if clamp {
+		mu := m.coverLockFor(publicID)
+		mu.Lock()
+		err = m.writeFileAtomic(dstPath, data)
+		mu.Unlock()
+	} else {
+		err = m.writeFileAtomic(dstPath, data)
+	}
+	if err != nil {
+		return "", 0, err
 	}
 
 	sum := sha1.Sum(data)
-	return hex.EncodeToString(sum[:8]), nil
+	return hex.EncodeToString(sum[:8]), int64(len(data)), nil
 }
 
 func encodeWebP(ctx context.Context, dst *bytes.Buffer, src image.Image, quality float32) error {
@@ -278,12 +327,18 @@ func targetDimensions(srcW, srcH, maxWidth int) (int, int) {
 	if srcW <= 0 || srcH <= 0 {
 		return maxWidth, maxWidth
 	}
-	if srcW <= maxWidth {
-		return srcW, srcH
+	maxH := min(maxWebPDimension, maxWidth*4)
+	dstW := int64(srcW)
+	dstH := int64(srcH)
+	if dstW > int64(maxWidth) {
+		dstH = max(1, (dstH*int64(maxWidth)+dstW/2)/dstW)
+		dstW = int64(maxWidth)
 	}
-	dstW := maxWidth
-	dstH := max(1, (srcH*dstW+srcW/2)/srcW)
-	return dstW, dstH
+	if dstH > int64(maxH) {
+		dstW = max(1, (dstW*int64(maxH)+dstH/2)/dstH)
+		dstH = int64(maxH)
+	}
+	return int(dstW), int(dstH)
 }
 
 func ensureNRGBABuf(wb *workerBuf, w, h int) *image.NRGBA {
@@ -311,20 +366,16 @@ func decodeStaticWebP(ctx context.Context, raw []byte, srcW, srcH, maxWidth int,
 
 	dec, err := decoder.NewDecoderBytes(raw, opts)
 	if err == nil {
-		img, decErr := dec.DecodeInto(dst)
+		img, decErr := dec.DecodeIntoContext(ctx, dst)
 		if decErr == nil {
 			return img, est, nil
 		}
-		err = decErr
 	}
 	img, decErr := webp.DecodeContext(ctx, bytes.NewReader(raw), opts)
 	if decErr == nil {
 		return img, est, nil
 	}
-	if decErr != nil {
-		return nil, 0, decErr
-	}
-	return nil, 0, err
+	return nil, 0, decErr
 }
 
 func (m *Manager) decodeAnimatedWebP(ctx context.Context, raw []byte, maxWidth int, wb *workerBuf) (image.Image, int64, error) {
@@ -364,7 +415,7 @@ func (m *Manager) decodeAnimatedWebP(ctx context.Context, raw []byte, maxWidth i
 	if err != nil {
 		return nil, 0, err
 	}
-	canvas := compositeFrameOnCanvas(frameImg, af.canvasW, af.canvasH, af.frameX, af.frameY, af.bg, af.hasBG)
+	canvas := compositeFrameOnCanvas(frameImg, af.canvasW, af.canvasH, af.frameX, af.frameY, af.bg, af.hasBG, af.doNotBlend)
 	est := int64(af.canvasW) * int64(af.canvasH) * 4
 
 	dstW, dstH := targetDimensions(af.canvasW, af.canvasH, maxWidth)
@@ -384,6 +435,9 @@ func (m *Manager) decodeAndResize(ctx context.Context, raw []byte, maxWidth int,
 		lastErr := featErr
 
 		if featErr == nil && !feats.HasAnimation && feats.Width > 0 && feats.Height > 0 {
+			if int64(feats.Width)*int64(feats.Height) > maxDecodedPixels {
+				return nil, 0, fmt.Errorf("%w: image dimensions %dx%d exceed limit", ErrUnsupportedFormat, feats.Width, feats.Height)
+			}
 			img, est, err := decodeStaticWebP(ctx, raw, feats.Width, feats.Height, maxWidth, wb)
 			if err == nil {
 				return img, est, nil
@@ -407,6 +461,9 @@ func (m *Manager) decodeAndResize(ctx context.Context, raw []byte, maxWidth int,
 	// Peek dimensions cheaply; serialize very large (>4MP) decodes so concurrent workers
 	// cannot multiply full-resolution pixel allocations.
 	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(raw))
+	if cfgErr == nil && int64(cfg.Width)*int64(cfg.Height) > maxDecodedPixels {
+		return nil, 0, fmt.Errorf("%w: image dimensions %dx%d exceed limit", ErrUnsupportedFormat, cfg.Width, cfg.Height)
+	}
 	isLarge := cfgErr == nil && int64(cfg.Width)*int64(cfg.Height) > largeImagePixels
 	if isLarge {
 		m.largeImgMu.Lock()

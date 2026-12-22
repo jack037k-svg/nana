@@ -69,20 +69,28 @@ type RulesConfig struct {
 	TestCases              []RuleTestCase    `json:"testCases,omitempty"`
 }
 
+type compiledPathSegmentRule struct {
+	index     int
+	namespace string
+	ignore    map[string]struct{}
+}
+
 type compiledRegexRule struct {
-	rule        RegexRule
-	target      string // normalized: "filename", "title", or "relpath"
-	re          *regexp.Regexp
-	keepTitleRE *regexp.Regexp
-	groups      map[int]string
-	groupOrder  []int
+	rule          RegexRule
+	target        string // normalized: "filename", "title", or "relpath"
+	onlyIfMissing []string
+	re            *regexp.Regexp
+	keepTitleRE   *regexp.Regexp
+	groups        map[int]string
+	groupOrder    []int
 }
 
 // Extractor evaluates compiled path metadata rules against archive relative paths.
 type Extractor struct {
-	cfg        RulesConfig
-	regexRules []compiledRegexRule
-	defaultTag []model.Tag
+	cfg          RulesConfig
+	pathSegments []compiledPathSegmentRule
+	regexRules   []compiledRegexRule
+	defaultTag   []model.Tag
 }
 
 // ExtractResult holds the extracted title and auto tags for a CBZ relative path.
@@ -164,6 +172,28 @@ func LoadFromFile(rulesPath string) (*Extractor, error) {
 
 // NewExtractor compiles and validates a RulesConfig into a reusable thread-safe Extractor.
 func NewExtractor(cfg RulesConfig) (*Extractor, error) {
+	compiledSegs := make([]compiledPathSegmentRule, 0, len(cfg.PathSegments))
+	for i, seg := range cfg.PathSegments {
+		ns := strings.ToLower(strings.TrimSpace(seg.Namespace))
+		if ns != "" && !model.IsValidTagNamespace(ns) {
+			return nil, fmt.Errorf("pathSegment rule #%d: invalid namespace %q", i, seg.Namespace)
+		}
+		var ignoreSet map[string]struct{}
+		if len(seg.Ignore) > 0 {
+			ignoreSet = make(map[string]struct{}, len(seg.Ignore))
+			for _, ig := range seg.Ignore {
+				if trimmed := strings.ToLower(strings.TrimSpace(ig)); trimmed != "" {
+					ignoreSet[trimmed] = struct{}{}
+				}
+			}
+		}
+		compiledSegs = append(compiledSegs, compiledPathSegmentRule{
+			index:     seg.Index,
+			namespace: ns,
+			ignore:    ignoreSet,
+		})
+	}
+
 	compiled := make([]compiledRegexRule, 0, len(cfg.RegexRules))
 	for i, r := range cfg.RegexRules {
 		label := fmt.Sprintf("regex rule #%d", i)
@@ -230,7 +260,11 @@ func NewExtractor(cfg RulesConfig) (*Extractor, error) {
 					if idx > numSubexp {
 						return nil, fmt.Errorf("%s: capture group %d out of range (pattern has %d groups)", label, idx, numSubexp)
 					}
-					groups[idx] = strings.ToLower(strings.TrimSpace(ns))
+					gns := strings.ToLower(strings.TrimSpace(ns))
+					if gns != "" && !model.IsValidTagNamespace(gns) {
+						return nil, fmt.Errorf("%s: invalid namespace %q for group %d", label, ns, idx)
+					}
+					groups[idx] = gns
 					groupOrder = append(groupOrder, idx)
 				}
 				sort.Ints(groupOrder)
@@ -238,18 +272,30 @@ func NewExtractor(cfg RulesConfig) (*Extractor, error) {
 				if numSubexp < 1 {
 					return nil, fmt.Errorf("%s: pattern must contain at least one capture group (or set noTag: true)", label)
 				}
-				groups[1] = strings.ToLower(strings.TrimSpace(r.Namespace))
+				ns := strings.ToLower(strings.TrimSpace(r.Namespace))
+				if ns != "" && !model.IsValidTagNamespace(ns) {
+					return nil, fmt.Errorf("%s: invalid namespace %q", label, r.Namespace)
+				}
+				groups[1] = ns
 				groupOrder = []int{1}
 			}
 		}
 
+		var onlyIfMissing []string
+		for _, ns := range r.OnlyIfMissing {
+			if n := strings.ToLower(strings.TrimSpace(ns)); n != "" {
+				onlyIfMissing = append(onlyIfMissing, n)
+			}
+		}
+
 		compiled = append(compiled, compiledRegexRule{
-			rule:        r,
-			target:      target,
-			re:          re,
-			keepTitleRE: keepTitleRE,
-			groups:      groups,
-			groupOrder:  groupOrder,
+			rule:          r,
+			target:        target,
+			onlyIfMissing: onlyIfMissing,
+			re:            re,
+			keepTitleRE:   keepTitleRE,
+			groups:        groups,
+			groupOrder:    groupOrder,
 		})
 	}
 
@@ -261,9 +307,10 @@ func NewExtractor(cfg RulesConfig) (*Extractor, error) {
 	}
 
 	return &Extractor{
-		cfg:        cfg,
-		regexRules: compiled,
-		defaultTag: defTags,
+		cfg:          cfg,
+		pathSegments: compiledSegs,
+		regexRules:   compiled,
+		defaultTag:   defTags,
 	}, nil
 }
 
@@ -273,14 +320,16 @@ var (
 	multiSpaceRE   = regexp.MustCompile(`\s{2,}`)
 )
 
-// Extract computes the title and auto tags from a normalized relative path
-// (e.g. "artist/book.cbz" or "artist/book-folder").
+// Extract computes the title and auto tags from a normalized relative path.
 func (e *Extractor) Extract(relPath string) ExtractResult {
-	slashPath := strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(relPath)), "/")
+	slashPath := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(filepath.ToSlash(relPath), `\`, "/")), "/")
 	base := path.Base(slashPath)
 	stem := base
 	if archive.IsSupportedArchiveExt(base) {
 		stem = base[:len(base)-len(path.Ext(base))]
+	}
+	if e == nil {
+		return ExtractResult{Title: stem, Tags: []model.Tag{}}
 	}
 
 	dirPart := path.Dir(slashPath)
@@ -294,7 +343,7 @@ func (e *Extractor) Extract(relPath string) ExtractResult {
 	seenNS := make(map[string]bool)
 	matched := false
 
-	addTag := func(ns, text string) {
+	addTag := func(ns, text string, countsAsMatch bool) {
 		ns = strings.ToLower(strings.TrimSpace(ns))
 		text = strings.TrimSpace(text)
 		if text == "" {
@@ -309,15 +358,17 @@ func (e *Extractor) Extract(relPath string) ExtractResult {
 			seenNS[ns] = true
 		}
 		tags = append(tags, model.Tag{Raw: model.FormatTag(ns, text), Namespace: ns, Text: text})
-		matched = true
+		if countsAsMatch {
+			matched = true
+		}
 	}
 
 	// 1. Directory segment rules.
-	for _, segRule := range e.cfg.PathSegments {
+	for _, segRule := range e.pathSegments {
 		if len(dirs) == 0 {
 			continue
 		}
-		idx := segRule.Index
+		idx := segRule.index
 		if idx < 0 {
 			idx = len(dirs) + idx
 		}
@@ -325,18 +376,23 @@ func (e *Extractor) Extract(relPath string) ExtractResult {
 			continue
 		}
 		seg := strings.TrimSpace(dirs[idx])
-		if seg == "" || isIgnored(seg, segRule.Ignore) {
+		if seg == "" {
 			continue
 		}
-		addTag(segRule.Namespace, seg)
+		if segRule.ignore != nil {
+			if _, skip := segRule.ignore[strings.ToLower(seg)]; skip {
+				continue
+			}
+		}
+		addTag(segRule.namespace, seg, true)
 	}
 
 	// 2. Regex rules on filename stem, working title, or full relpath.
 	workingTitle := stem
 	for _, cr := range e.regexRules {
 		skip := false
-		for _, ns := range cr.rule.OnlyIfMissing {
-			if seenNS[strings.ToLower(strings.TrimSpace(ns))] {
+		for _, ns := range cr.onlyIfMissing {
+			if seenNS[ns] {
 				skip = true
 				break
 			}
@@ -362,7 +418,7 @@ func (e *Extractor) Extract(relPath string) ExtractResult {
 			for _, gIdx := range cr.groupOrder {
 				startIdx := 2 * gIdx
 				if startIdx+1 < len(loc) && loc[startIdx] >= 0 && loc[startIdx+1] >= loc[startIdx] {
-					addTag(cr.groups[gIdx], target[loc[startIdx]:loc[startIdx+1]])
+					addTag(cr.groups[gIdx], target[loc[startIdx]:loc[startIdx+1]], true)
 				}
 			}
 		}
@@ -379,9 +435,9 @@ func (e *Extractor) Extract(relPath string) ExtractResult {
 		}
 	}
 
-	// 3. Default static tags.
+	// 3. Default static tags (do not mark Matched=true on their own).
 	for _, t := range e.defaultTag {
-		addTag(t.Namespace, t.Text)
+		addTag(t.Namespace, t.Text, false)
 	}
 
 	// 4. Optional legacy bracket stripping on remaining title.
@@ -404,6 +460,9 @@ func (e *Extractor) Extract(relPath string) ExtractResult {
 
 // RunTestCases evaluates declarative RuleTestCases against this Extractor.
 func (e *Extractor) RunTestCases(cases []RuleTestCase) []TestCaseResult {
+	if e == nil {
+		return nil
+	}
 	results := make([]TestCaseResult, 0, len(cases))
 	for i, tc := range cases {
 		extRes := e.Extract(tc.Path)
@@ -461,13 +520,4 @@ func (e *Extractor) RunTestCases(cases []RuleTestCase) []TestCaseResult {
 		})
 	}
 	return results
-}
-
-func isIgnored(val string, ignores []string) bool {
-	for _, ig := range ignores {
-		if strings.EqualFold(strings.TrimSpace(ig), val) {
-			return true
-		}
-	}
-	return false
 }

@@ -13,8 +13,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"nana/internal/httpgzip"
+	"nana/internal/httputil"
+	"nana/internal/singleflight"
 )
 
 //go:embed all:dist
@@ -32,13 +35,15 @@ var compressedContentTypes = map[string]string{
 }
 
 type handler struct {
-	root       fs.FS
-	fileServer http.Handler
-	embedded   bool
-	indexETag  string
+	root          fs.FS
+	fileServer    http.Handler
+	embedded      bool
+	indexETag     string
+	indexGzipETag string
 
 	mu         sync.Mutex
 	compressed map[string][]byte
+	sf         singleflight.Group[string, []byte]
 }
 
 // NewHandler serves the compiled SPA bundle with HTML5 history fallback to index.html.
@@ -58,48 +63,67 @@ func NewHandler(staticDir string) (http.Handler, error) {
 }
 
 func newHandler(root fs.FS, embedded bool) http.Handler {
-	var indexETag string
+	var indexETag, indexGzipETag string
 	if embedded {
 		if raw, err := fs.ReadFile(root, "index.html"); err == nil {
 			sum := sha256.Sum256(raw)
-			indexETag = `"` + hex.EncodeToString(sum[:8]) + `"`
+			h := hex.EncodeToString(sum[:8])
+			indexETag = `"` + h + `"`
+			indexGzipETag = `"` + h + `-gzip"`
 		}
 	}
 	return &handler{
-		root:       root,
-		fileServer: http.FileServer(http.FS(root)),
-		embedded:   embedded,
-		indexETag:  indexETag,
-		compressed: make(map[string][]byte),
+		root:          root,
+		fileServer:    http.FileServer(http.FS(root)),
+		embedded:      embedded,
+		indexETag:     indexETag,
+		indexGzipETag: indexGzipETag,
+		compressed:    make(map[string][]byte),
 	}
 }
 
-func (h *handler) checkIndexNotModified(w http.ResponseWriter, r *http.Request) bool {
-	if !h.embedded || h.indexETag == "" {
-		return false
-	}
-	w.Header().Set("ETag", h.indexETag)
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		return false
-	}
-	if matchesETag(r.Header.Get("If-None-Match"), h.indexETag) {
-		w.WriteHeader(http.StatusNotModified)
-		return true
-	}
-	return false
-}
+func (h *handler) serveIndex(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Add("Vary", "Accept-Encoding")
 
-func matchesETag(headerVal, target string) bool {
-	if headerVal == "" || target == "" {
-		return false
-	}
-	for _, part := range strings.Split(headerVal, ",") {
-		p := strings.TrimSpace(part)
-		if p == "*" || p == target || strings.TrimPrefix(p, "W/") == target {
-			return true
+	useGzip := h.embedded &&
+		r.Method == http.MethodGet &&
+		r.Header.Get("Range") == "" &&
+		httpgzip.AcceptsGzip(r.Header.Values("Accept-Encoding"))
+
+	var etag string
+	if h.embedded && h.indexETag != "" {
+		if useGzip {
+			etag = h.indexGzipETag
+		} else {
+			etag = h.indexETag
+		}
+		w.Header().Set("ETag", etag)
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+			httputil.MatchesETag(r.Header.Get("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
 		}
 	}
-	return false
+
+	if useGzip {
+		if gz, ok := h.compressedBytes("index.html"); ok {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Content-Length", strconv.Itoa(len(gz)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(gz)
+			return
+		}
+	}
+
+	indexBytes, err := fs.ReadFile(h.root, "index.html")
+	if err != nil {
+		http.Error(w, "SPA bundle not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(indexBytes))
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -109,21 +133,19 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cleanPath := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-	if cleanPath == "" || cleanPath == "." {
-		cleanPath = "index.html"
+	if cleanPath == "" || cleanPath == "." || cleanPath == "index.html" {
+		h.serveIndex(w, r)
+		return
 	}
 
 	if info, err := fs.Stat(h.root, cleanPath); err == nil && !info.IsDir() {
 		if strings.HasPrefix(cleanPath, "assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		} else if cleanPath == "index.html" || cleanPath == "manifest.webmanifest" {
+		} else if cleanPath == "manifest.webmanifest" {
 			w.Header().Set("Cache-Control", "no-cache")
 		}
 		if _, isTarget := compressedContentTypes[strings.ToLower(path.Ext(cleanPath))]; isTarget {
 			w.Header().Add("Vary", "Accept-Encoding")
-		}
-		if cleanPath == "index.html" && h.checkIndexNotModified(w, r) {
-			return
 		}
 		if h.serveCompressed(w, r, cleanPath) {
 			return
@@ -133,22 +155,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// SPA client-side route fallback
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Add("Vary", "Accept-Encoding")
-	if h.checkIndexNotModified(w, r) {
-		return
-	}
-	if h.serveCompressed(w, r, "index.html") {
-		return
-	}
-	indexBytes, err := fs.ReadFile(h.root, "index.html")
-	if err != nil {
-		http.Error(w, "SPA bundle not found", http.StatusNotFound)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(indexBytes)
+	h.serveIndex(w, r)
 }
 
 // serveCompressed serves the cached gzip representation of cleanPath when the
@@ -159,7 +166,7 @@ func (h *handler) serveCompressed(w http.ResponseWriter, r *http.Request, cleanP
 	if !h.embedded || r.Method != http.MethodGet {
 		return false
 	}
-	if r.Header.Get("Range") != "" || r.Header.Get("If-Modified-Since") != "" || r.Header.Get("If-None-Match") != "" {
+	if r.Header.Get("Range") != "" || r.Header.Get("If-Modified-Since") != "" {
 		return false
 	}
 	if !httpgzip.AcceptsGzip(r.Header.Values("Accept-Encoding")) {
@@ -192,28 +199,41 @@ func (h *handler) compressedBytes(cleanPath string) ([]byte, bool) {
 	}
 	h.mu.Unlock()
 
-	raw, err := fs.ReadFile(h.root, cleanPath)
-	if err != nil {
-		return nil, false
-	}
-	var buf bytes.Buffer
-	gw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
-	if err != nil {
-		return nil, false
-	}
-	if _, err := gw.Write(raw); err != nil {
-		return nil, false
-	}
-	if err := gw.Close(); err != nil {
-		return nil, false
-	}
-	gz := buf.Bytes()
+	gz, err := h.sf.Do(cleanPath, func() ([]byte, error) {
+		h.mu.Lock()
+		if existing, ok := h.compressed[cleanPath]; ok {
+			h.mu.Unlock()
+			return existing, nil
+		}
+		h.mu.Unlock()
 
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if existing, ok := h.compressed[cleanPath]; ok {
-		return existing, true
+		raw, err := fs.ReadFile(h.root, cleanPath)
+		if err != nil {
+			return nil, err
+		}
+		var buf bytes.Buffer
+		gw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := gw.Write(raw); err != nil {
+			return nil, err
+		}
+		if err := gw.Close(); err != nil {
+			return nil, err
+		}
+		data := buf.Bytes()
+
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if existing, ok := h.compressed[cleanPath]; ok {
+			return existing, nil
+		}
+		h.compressed[cleanPath] = data
+		return data, nil
+	})
+	if err != nil {
+		return nil, false
 	}
-	h.compressed[cleanPath] = gz
 	return gz, true
 }

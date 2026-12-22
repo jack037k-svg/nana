@@ -5,10 +5,10 @@ The React + Vite SPA is embedded into a Pure Go (`CGO_ENABLED=0`) server, delive
 
 ## Features
 
-- **Library Browsing**: Grid and detailed list views, virtual scrolling, search with tag autocomplete (AND / NOT / exact match `$` / SQLite FTS5 `trigram` with CJK support), filters, natural sorting, random picks carousel, and "Continue Reading" shelves
-- **Organization**: Favorites (`bookmark_link`), reading history, collections (static & dynamic search-based categories), series (Tankoubon), tag & artist directories, and table of contents (TOC)
+- **Library Browsing**: Grid and detailed list views, virtual scrolling, search with tag autocomplete (AND / NOT / exact match `$` / SQLite FTS5 `trigram` with CJK support), filters, natural sorting, customizable Home Shelves (continue reading, recently added, favorites, custom search shelves, random picks, and random artist shelves)
+- **Organization**: Favorites, reading history, tag & artist directories, global hidden tags (single & bulk visibility rules), tag merge & bulk conversion (with permanent alias mapping), and table of contents (TOC)
 - **Unified 3-Mode Reader**: Single page (RTL / LTR), 2-page spread (cover offset & automatic solo display for wide pages), continuous vertical scroll (with or without gaps), auto-scroll, and quick page thumbnail strip
-- **Operations & Automation**: Path-based auto-tagging via `rules.json` (preserving manual edits and suppressed auto-tags), hybrid differential library scanning with real-time `fsnotify` watching, archive upload & deletion, custom cover page selection, one-click SQLite online backup (`VACUUM INTO`), and LANraragi `backup.json` migration CLI (`nana import-lrr`)
+- **Operations & Automation**: CBZ / ZIP and image-folder archive support, path-based auto-tagging via `rules.json` (preserving manual edits, tagger tags, and suppressed tags), hybrid differential library scanning with real-time `fsnotify` watching, missing-archive grace period & cleanup, archive upload & deletion, custom cover page selection, one-click SQLite online backup (`VACUUM INTO`), and LANraragi `backup.json` migration CLI (`nana import-lrr`)
 - **Multilingual UI**: Full localization in 5 languages (English, Japanese, Simplified Chinese, Traditional Chinese, and Korean) with automatic browser language detection (`System` / `English` / `日本語` / `简体中文` / `繁體中文` / `한국어`)
 
 ## Quick Start (Docker Compose)
@@ -35,7 +35,7 @@ Then open `http://<host>:8080/` in your browser.
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `PORT` | `8080` | HTTP listening port for `nana` |
-| `NANA_CONTENT_DIR` | `/content` | Directory containing CBZ / ZIP comic archives |
+| `NANA_CONTENT_DIR` | `/content` | Directory containing CBZ / ZIP comic archives and image folders |
 | `NANA_DATA_DIR` | `/data` | Directory for SQLite DB (`nana.db`) and WebP thumbnails |
 | `NANA_DB_PATH` | `<NANA_DATA_DIR>/nana.db` | SQLite database file path |
 | `NANA_THUMB_DIR` | `<NANA_DATA_DIR>/thumbs` | Thumbnail cache directory |
@@ -44,7 +44,11 @@ Then open `http://<host>:8080/` in your browser.
 | `NANA_WATCH_FS` | `true` | Enable or disable real-time `fsnotify` directory watching |
 | `NANA_THUMB_WORKERS` | `min(GOMAXPROCS, 4)` | Concurrent worker count for scanning and thumbnail generation |
 | `NANA_PAGE_CACHE_MB` | `512` | Disk cache limit (MB) for on-demand page thumbnails |
-| `NANA_SQLITE_MAX_MEM_MB` | `32` | Per-connection SQLite memory cap (MB) |
+| `NANA_ZIP_CACHE_ENTRIES` | `48` | Max open ZIP archive handles kept in the LRU cache (`>= 4`) |
+| `NANA_SQLITE_MAX_MEM_MB` | `32` | Per-connection SQLite memory cap (MB, `>= 16`) |
+| `NANA_SQLITE_READERS` | `4` | SQLite reader pool connection count (`1`–`16`) |
+| `NANA_ARCHIVES_PER_PAGE` | `100` | Default archive page size (`10`–`1000`) |
+| `NANA_MAX_UPLOAD_MB` | `2048` | Maximum upload archive size (MB, `>= 1`) |
 | `NANA_STATIC_DIR` | (empty) | When set, serves static frontend files from this directory instead of the embedded bundle |
 | `NANA_LOG_LEVEL` | `info` | Log verbosity (`debug`/`info`/`warn`/`error`) sent to stdout |
 
@@ -62,7 +66,7 @@ The former unversioned `/api/*` endpoints have been removed; API clients must us
 
 ## Migrating from LANraragi
 
-Use a `backup.json` exported from the LANraragi admin panel to bulk-import titles, tags, summaries, categories, favorites, and Tankoubons (double-encoded UTF-8 strings from LANraragi are automatically repaired):
+Use a `backup.json` exported from the LANraragi admin panel to bulk-import titles, tags, summaries, reading progress, unread flags, table of contents (TOC), and favorites (from static favorite categories). Other categories and Tankoubons are skipped. Double-encoded UTF-8 strings from LANraragi are automatically repaired:
 
 ```bash
 nana import-lrr --backup /path/to/backup.json --content /content --data /data
@@ -79,15 +83,16 @@ nana import-lrr --backup /path/to/backup.json --content /content --data /data
 | Input | Action |
 | :--- | :--- |
 | `←` / `→` / `A` / `D` | Turn pages (automatically adapts to RTL / LTR direction) |
-| `Space` / `PageDown` / `PageUp` | Go to next / previous page |
+| `↑` / `↓` | Smooth scroll in continuous vertical mode |
+| `Space` / `PageDown` / `PageUp` | Go to next / previous page or vertical step (`Shift + Space` steps backward) |
 | Mouse wheel | Turn pages (when image fit is set to "Fit Screen") |
 | `O` | Toggle cover offset in 2-page spread mode |
 | `F` | Toggle fullscreen |
-| `Esc` | Close active panel / return to library |
+| `Esc` | Dismiss active panel / stop auto-scroll / return to library |
 
 ### Data & Settings Storage
-- Library metadata, reading progress, favorites, collections, series (Tankoubon), and TOCs are stored in **server-side SQLite (`nana.db`)** (downloadable as a `.db` backup from Settings).
-- Appearance and reader preferences (theme, language, grid columns, reading mode, auto-scroll, etc.) are stored **per device in browser `localStorage`** (can be exported and imported as JSON from Settings).
+- Library metadata, reading progress, favorites, tag visibility and merge aliases, TOCs, and server preferences (such as Home shelf layout) are stored in **server-side SQLite (`nana.db`)** (downloadable as a `.db` backup from Settings).
+- Appearance and reader preferences (theme, language, grid density, reading mode, auto-scroll, etc.) are stored **per device in browser `localStorage`** (can be exported and imported as JSON from Settings).
 
 ## Local Development (No Docker Required)
 
@@ -146,6 +151,7 @@ Note: On a fresh clone, run `pnpm --dir web build` first so `internal/web/dist/`
 go vet ./...
 go test ./...
 pnpm --dir web typecheck
+pnpm --dir web lint
 pnpm --dir web test
 ```
 

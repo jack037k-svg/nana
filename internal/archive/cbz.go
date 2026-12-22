@@ -116,11 +116,15 @@ func InspectCBZ(filePath string) (CBZInfo, error) {
 		return CBZInfo{}, fmt.Errorf("open cbz %q: %w", filePath, err)
 	}
 
+	pageCount := countImagePages(zr.File)
+	if pageCount == 0 {
+		return CBZInfo{}, ErrEmptyArchive
+	}
 	return CBZInfo{
 		Fingerprint: fp,
 		FileSize:    size,
 		FileMtimeNs: mtimeNs,
-		PageCount:   countImagePages(zr.File),
+		PageCount:   pageCount,
 	}, nil
 }
 
@@ -202,13 +206,20 @@ func iterZIPImages(files []*zip.File, fn func(cleanPath, contentType string, f *
 			}
 		}
 		clean := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(name, `\`, "/")), "/")
-		if clean == "" || strings.HasPrefix(clean, "__MACOSX/") {
+		if clean == "" {
+			continue
+		}
+		ignored := false
+		for _, seg := range strings.Split(clean, "/") {
+			if IsIgnoredEntryName(seg) {
+				ignored = true
+				break
+			}
+		}
+		if ignored {
 			continue
 		}
 		base := path.Base(clean)
-		if IsIgnoredEntryName(base) {
-			continue
-		}
 		ct, ok := ImageContentType(base)
 		if !ok {
 			continue
@@ -225,7 +236,7 @@ func countImagePages(files []*zip.File) int {
 	return count
 }
 
-func buildSortedPages(raw []PageMeta) ([]PageMeta, map[string]*PageMeta) {
+func buildSortedPages(raw []PageMeta) []PageMeta {
 	type sortable struct {
 		meta    PageMeta
 		sortKey string
@@ -245,16 +256,14 @@ func buildSortedPages(raw []PageMeta) ([]PageMeta, map[string]*PageMeta) {
 	})
 
 	pages := make([]PageMeta, len(list))
-	byKey := make(map[string]*PageMeta, len(list))
 	for i := range list {
 		list[i].meta.Index = i + 1
 		pages[i] = list[i].meta
-		byKey[pages[i].Path] = &pages[i]
 	}
-	return pages, byKey
+	return pages
 }
 
-func extractSortedPages(files []*zip.File) ([]PageMeta, map[string]*PageMeta) {
+func extractSortedPages(files []*zip.File) []PageMeta {
 	raw := make([]PageMeta, 0, len(files))
 	iterZIPImages(files, func(clean, ct string, f *zip.File) {
 		raw = append(raw, PageMeta{

@@ -69,8 +69,16 @@ func Handler(next http.Handler) http.Handler {
 			ResponseWriter: w,
 			eligible:       r.Method != http.MethodHead && r.Header.Get("Range") == "" && AcceptsGzip(r.Header.Values("Accept-Encoding")),
 		}
-		defer gw.Close()
+		completed := false
+		defer func() {
+			if completed {
+				_ = gw.Close()
+			} else {
+				gw.abort()
+			}
+		}()
 		next.ServeHTTP(gw, r)
+		completed = true
 	})
 }
 
@@ -136,9 +144,9 @@ func (w *responseWriter) startGzip() error {
 	return nil
 }
 
-func (w *responseWriter) flushIdentity() error {
+func (w *responseWriter) flushIdentity(setContentLength bool) error {
 	w.pending = false
-	if w.Header().Get("Content-Length") == "" {
+	if setContentLength && w.Header().Get("Content-Length") == "" {
 		w.Header().Set("Content-Length", strconv.Itoa(len(w.buf)))
 	}
 	w.ResponseWriter.WriteHeader(w.status)
@@ -191,7 +199,7 @@ func (w *responseWriter) ReadFrom(r io.Reader) (int64, error) {
 
 func (w *responseWriter) Flush() {
 	if w.pending {
-		_ = w.flushIdentity()
+		_ = w.flushIdentity(false)
 	}
 	if w.compress && w.gz != nil {
 		_ = w.gz.Flush()
@@ -206,13 +214,28 @@ func (w *responseWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
+func (w *responseWriter) abort() {
+	if w.closed {
+		return
+	}
+	w.closed = true
+	w.pending = false
+	w.buf = nil
+	if w.gz != nil {
+		// Do not call w.gz.Close() so panics do not emit a valid gzip trailer.
+		w.gz.Reset(io.Discard)
+		gzipWriterPool.Put(w.gz)
+		w.gz = nil
+	}
+}
+
 func (w *responseWriter) Close() error {
 	if w.closed {
 		return nil
 	}
 	w.closed = true
 	if w.pending {
-		return w.flushIdentity()
+		return w.flushIdentity(true)
 	}
 	if w.gz == nil {
 		return nil

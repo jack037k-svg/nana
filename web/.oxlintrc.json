@@ -1,0 +1,8 @@
+{
+  "plugins": ["react"],
+  "ignorePatterns": ["src/api/generated/**"],
+  "rules": {
+    "react-hooks/rules-of-hooks": "error",
+    "react-hooks/exhaustive-deps": "warn"
+  }
+}

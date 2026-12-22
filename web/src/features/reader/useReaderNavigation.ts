@@ -6,7 +6,7 @@ import { useI18n } from '@/i18n';
 import { queryKeys } from '@/queries/keys';
 import { useJobActions } from '@/stores/jobs';
 import { resolveAdjacentArchive } from '@/stores/readingQueue';
-import { updateSettings, useSettings, type ReadingMode } from '@/stores/settings';
+import { useSettings, type ReadingMode } from '@/stores/settings';
 import {
   buildSpreads,
   findSpreadIndexForPage,
@@ -17,6 +17,7 @@ import {
 } from './engine';
 import { fetchContinuationPage, fetchRandomArchives } from './adjacentArchiveFetchers';
 import { useReaderFullscreen } from './useReaderFullscreen';
+import { useReaderKeyboard } from './useReaderKeyboard';
 import { useReaderPreloader } from './useReaderPreloader';
 import { useReaderProgress } from './useReaderProgress';
 
@@ -31,6 +32,32 @@ interface UseReaderNavigationOptions {
   onCloseThumbs: () => void;
   onCloseQuickSettings: () => void;
   onArchiveChange: () => void;
+}
+
+export function resolveExitTarget(): 'back' | 'home' {
+  if (typeof window === 'undefined') return 'home';
+  const idx = (window.history.state as { idx?: number } | null)?.idx;
+  return typeof idx === 'number' && idx > 0 ? 'back' : 'home';
+}
+
+interface ArchiveScopedState {
+  forId: string;
+  currentPage: number;
+  jumpNonce: number;
+  dimensions: Record<number, PageDimensions>;
+  endPageEdge: 'start' | 'end' | null;
+  switchingEpisode: boolean;
+}
+
+function createInitialArchiveState(forId: string): ArchiveScopedState {
+  return {
+    forId,
+    currentPage: 1,
+    jumpNonce: 0,
+    dimensions: {},
+    endPageEdge: null,
+    switchingEpisode: false,
+  };
 }
 
 export function useReaderNavigation({
@@ -50,14 +77,60 @@ export function useReaderNavigation({
   const { t, translateError } = useI18n();
   const { notify } = useJobActions();
 
-  const [currentPage, setCurrentPage] = useState(1);
-  const [jumpNonce, setJumpNonce] = useState(0);
-  const [dimensions, setDimensions] = useState<Record<number, PageDimensions>>({});
-  const [endPageEdge, setEndPageEdge] = useState<'start' | 'end' | null>(null);
-  const [switchingEpisode, setSwitchingEpisode] = useState(false);
+  const [state, setState] = useState<ArchiveScopedState>(() => createInitialArchiveState(archiveId));
+  const currentState = state.forId === archiveId ? state : createInitialArchiveState(archiveId);
+  const { currentPage, jumpNonce, dimensions, endPageEdge, switchingEpisode } = currentState;
 
   const navigatingEpisodeRef = useRef(false);
-  const wheelLockRef = useRef(0);
+  const activeArchiveIdRef = useRef(archiveId);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeArchiveIdRef.current = archiveId;
+    navigatingEpisodeRef.current = false;
+    onArchiveChange();
+  }, [archiveId, onArchiveChange]);
+
+  const setCurrentPage = useCallback(
+    (updater: number | ((prev: number) => number)) => {
+      setState((prev) => {
+        const base = prev.forId === archiveId ? prev : createInitialArchiveState(archiveId);
+        const nextPage = typeof updater === 'function' ? updater(base.currentPage) : updater;
+        if (nextPage === base.currentPage && prev.forId === archiveId) return prev;
+        return { ...base, currentPage: nextPage };
+      });
+    },
+    [archiveId]
+  );
+
+  const setEndPageEdge = useCallback(
+    (edge: 'start' | 'end' | null) => {
+      setState((prev) => {
+        const base = prev.forId === archiveId ? prev : createInitialArchiveState(archiveId);
+        if (base.endPageEdge === edge && prev.forId === archiveId) return prev;
+        return { ...base, endPageEdge: edge };
+      });
+    },
+    [archiveId]
+  );
+
+  const setSwitchingEpisode = useCallback(
+    (busy: boolean) => {
+      setState((prev) => {
+        const base = prev.forId === archiveId ? prev : createInitialArchiveState(archiveId);
+        if (base.switchingEpisode === busy && prev.forId === archiveId) return prev;
+        return { ...base, switchingEpisode: busy };
+      });
+    },
+    [archiveId]
+  );
 
   const isVertical = isVerticalMode(effectiveMode);
   const isVerticalGapless = isVerticalGaplessMode(effectiveMode);
@@ -80,18 +153,8 @@ export function useReaderNavigation({
     staleTime: 10 * 60_000,
   });
 
-  const pages = files?.pages ?? [];
+  const pages = useMemo(() => files?.pages ?? [], [files?.pages]);
   const totalPages = pages.length;
-
-  // Reset per-archive page state on archive switch
-  useEffect(() => {
-    setDimensions({});
-    setCurrentPage(1);
-    setEndPageEdge(null);
-    navigatingEpisodeRef.current = false;
-    setSwitchingEpisode(false);
-    onArchiveChange();
-  }, [archiveId, onArchiveChange]);
 
   const spreads = useMemo(
     () =>
@@ -109,10 +172,29 @@ export function useReaderNavigation({
   const prevSpread = spreadIndex > 0 ? spreads[spreadIndex - 1] : null;
   const nextSpread = spreadIndex < spreads.length - 1 ? spreads[spreadIndex + 1] : null;
 
-  const handleHydratePage = useCallback((startPage: number) => {
-    setCurrentPage(startPage);
-    setJumpNonce((n) => n + 1);
-  }, []);
+  const handleHydratePage = useCallback(
+    (startPage: number) => {
+      setState((prev) => {
+        const base = prev.forId === archiveId ? prev : createInitialArchiveState(archiveId);
+        return { ...base, currentPage: startPage, jumpNonce: base.jumpNonce + 1 };
+      });
+    },
+    [archiveId]
+  );
+
+  const handlePageDimensions = useCallback(
+    (pageNum: number, dim: PageDimensions) => {
+      setState((prev) => {
+        const base = prev.forId === archiveId ? prev : createInitialArchiveState(archiveId);
+        const existing = base.dimensions[pageNum];
+        if (existing && existing.width === dim.width && existing.height === dim.height) {
+          return prev.forId === archiveId ? prev : base;
+        }
+        return { ...base, dimensions: { ...base.dimensions, [pageNum]: dim } };
+      });
+    },
+    [archiveId]
+  );
 
   const { initializedPage, markStartFromFirstIfCompleted } = useReaderProgress({
     archiveId,
@@ -124,30 +206,45 @@ export function useReaderNavigation({
   });
 
   useReaderPreloader({
+    enabled: !isVertical,
     pages,
     currentPage,
     preloadBehind: settings.preloadBehind,
     preloadAhead: settings.preloadAhead,
+    onPageDimensions: handlePageDimensions,
   });
 
   const { isFullscreen, toggleFullscreen } = useReaderFullscreen(settings.autoFullscreen);
 
+  const exitReader = useCallback(() => {
+    if (resolveExitTarget() === 'back') {
+      navigate(-1);
+    } else {
+      navigate('/', { replace: true });
+    }
+  }, [navigate]);
+
   const goEpisode = useCallback(
     async (dir: 'prev' | 'next', opts?: { fromAutoScroll?: boolean }) => {
       if (!archiveId || navigatingEpisodeRef.current) return;
+      const requestedFromId = archiveId;
       navigatingEpisodeRef.current = true;
       setSwitchingEpisode(true);
       setEndPageEdge(null);
 
       try {
         const res = await resolveAdjacentArchive(
-          archiveId,
+          requestedFromId,
           dir,
           fetchRandomArchives,
           fetchContinuationPage
         );
 
-        if (!res) {
+        if (!mountedRef.current || activeArchiveIdRef.current !== requestedFromId) {
+          return;
+        }
+
+        if (!res || res.id === requestedFromId) {
           navigatingEpisodeRef.current = false;
           setSwitchingEpisode(false);
           if (opts?.fromAutoScroll) {
@@ -164,6 +261,9 @@ export function useReaderNavigation({
         }
         navigate(`/read/${encodeURIComponent(res.id)}`, { replace: true });
       } catch (e) {
+        if (!mountedRef.current || activeArchiveIdRef.current !== requestedFromId) {
+          return;
+        }
         navigatingEpisodeRef.current = false;
         setSwitchingEpisode(false);
         if (opts?.fromAutoScroll) {
@@ -173,7 +273,17 @@ export function useReaderNavigation({
         }
       }
     },
-    [archiveId, markStartFromFirstIfCompleted, navigate, notify, stopAutoScroll, t, translateError]
+    [
+      archiveId,
+      markStartFromFirstIfCompleted,
+      navigate,
+      notify,
+      setEndPageEdge,
+      setSwitchingEpisode,
+      stopAutoScroll,
+      t,
+      translateError,
+    ]
   );
 
   const goNext = useCallback(() => {
@@ -188,8 +298,14 @@ export function useReaderNavigation({
     }
     if (isVertical) {
       if (currentPage < totalPages) {
-        setCurrentPage((p) => Math.min(totalPages, p + 1));
-        setJumpNonce((n) => n + 1);
+        setState((prev) => {
+          const base = prev.forId === archiveId ? prev : createInitialArchiveState(archiveId);
+          return {
+            ...base,
+            currentPage: Math.min(totalPages, base.currentPage + 1),
+            jumpNonce: base.jumpNonce + 1,
+          };
+        });
       } else if (autoScrollActive) {
         void goEpisode('next', { fromAutoScroll: true });
       } else {
@@ -204,7 +320,19 @@ export function useReaderNavigation({
     } else {
       setEndPageEdge('end');
     }
-  }, [totalPages, endPageEdge, isVertical, currentPage, spreadIndex, spreads, autoScrollActive, goEpisode]);
+  }, [
+    archiveId,
+    totalPages,
+    endPageEdge,
+    isVertical,
+    currentPage,
+    spreadIndex,
+    spreads,
+    autoScrollActive,
+    goEpisode,
+    setCurrentPage,
+    setEndPageEdge,
+  ]);
 
   const goPrev = useCallback(() => {
     if (totalPages === 0) return;
@@ -218,8 +346,14 @@ export function useReaderNavigation({
     }
     if (isVertical) {
       if (currentPage > 1) {
-        setCurrentPage((p) => Math.max(1, p - 1));
-        setJumpNonce((n) => n + 1);
+        setState((prev) => {
+          const base = prev.forId === archiveId ? prev : createInitialArchiveState(archiveId);
+          return {
+            ...base,
+            currentPage: Math.max(1, base.currentPage - 1),
+            jumpNonce: base.jumpNonce + 1,
+          };
+        });
       } else {
         setEndPageEdge('start');
       }
@@ -230,12 +364,23 @@ export function useReaderNavigation({
     } else {
       setEndPageEdge('start');
     }
-  }, [totalPages, endPageEdge, isVertical, currentPage, spreadIndex, spreads, goEpisode]);
+  }, [
+    archiveId,
+    totalPages,
+    endPageEdge,
+    isVertical,
+    currentPage,
+    spreadIndex,
+    spreads,
+    goEpisode,
+    setCurrentPage,
+    setEndPageEdge,
+  ]);
 
   const handleVerticalReachStart = useCallback(() => {
     if (autoScrollActive) return;
     setEndPageEdge('start');
-  }, [autoScrollActive]);
+  }, [autoScrollActive, setEndPageEdge]);
 
   const handleVerticalReachEnd = useCallback(() => {
     if (autoScrollActive) {
@@ -243,134 +388,43 @@ export function useReaderNavigation({
       return;
     }
     setEndPageEdge('end');
-  }, [autoScrollActive, goEpisode]);
+  }, [autoScrollActive, goEpisode, setEndPageEdge]);
 
   const jumpToPage = useCallback(
     (page: number) => {
       const clamped = Math.min(Math.max(1, page), Math.max(1, totalPages));
-      setEndPageEdge(null);
-      setCurrentPage(clamped);
-      setJumpNonce((n) => n + 1);
+      setState((prev) => {
+        const base = prev.forId === archiveId ? prev : createInitialArchiveState(archiveId);
+        return {
+          ...base,
+          endPageEdge: null,
+          currentPage: clamped,
+          jumpNonce: base.jumpNonce + 1,
+        };
+      });
     },
-    [totalPages]
+    [archiveId, totalPages]
   );
 
-  const handlePageDimensions = useCallback((pageNum: number, dim: PageDimensions) => {
-    setDimensions((prev) => {
-      const existing = prev[pageNum];
-      if (existing && existing.width === dim.width && existing.height === dim.height) return prev;
-      return { ...prev, [pageNum]: dim };
-    });
-  }, []);
-
-  // PC keyboard shortcuts & mouse wheel page turns
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.key === 'Escape' &&
-        !isDetailOpen &&
-        (endPageEdge || showThumbs || showQuickSettings || autoScrollActive)
-      ) {
-        if (endPageEdge) setEndPageEdge(null);
-        else if (showThumbs) onCloseThumbs();
-        else if (showQuickSettings) onCloseQuickSettings();
-        else stopAutoScroll();
-        return;
-      }
-      if (
-        isDetailOpen ||
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        (e.target instanceof HTMLElement && e.target.getAttribute('role') === 'slider')
-      ) {
-        return;
-      }
-      switch (e.key) {
-        case 'ArrowLeft':
-        case 'a':
-        case 'A':
-          e.preventDefault();
-          if (rtl) goNext();
-          else goPrev();
-          break;
-        case 'ArrowRight':
-        case 'd':
-        case 'D':
-          e.preventDefault();
-          if (rtl) goPrev();
-          else goNext();
-          break;
-        case ' ':
-        case 'PageDown':
-          if (!isVertical) {
-            e.preventDefault();
-            goNext();
-          }
-          break;
-        case 'PageUp':
-          if (!isVertical) {
-            e.preventDefault();
-            goPrev();
-          }
-          break;
-        case 'f':
-        case 'F':
-          e.preventDefault();
-          toggleFullscreen();
-          break;
-        case 'o':
-        case 'O':
-          e.preventDefault();
-          updateSettings({ spreadCoverOffset: !settings.spreadCoverOffset });
-          notify(
-            t('reader.coverOffsetToast', {
-              state: t(!settings.spreadCoverOffset ? 'common.on' : 'common.off'),
-            })
-          );
-          break;
-        case 'Escape':
-          navigate(-1);
-          break;
-      }
-    };
-
-    const onWheel = (e: WheelEvent) => {
-      if (isVertical || isDetailOpen || showThumbs || showQuickSettings || settings.fitMode !== 'contain') return;
-      const now = Date.now();
-      if (now - wheelLockRef.current < 160) return;
-      if (Math.abs(e.deltaY) > 25) {
-        wheelLockRef.current = now;
-        if (e.deltaY > 0) goNext();
-        else goPrev();
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('wheel', onWheel, { passive: true });
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('wheel', onWheel);
-    };
-  }, [
+  useReaderKeyboard({
     rtl,
     isVertical,
-    goNext,
-    goPrev,
-    toggleFullscreen,
-    settings.spreadCoverOffset,
-    settings.fitMode,
+    fitMode: settings.fitMode,
+    spreadCoverOffset: settings.spreadCoverOffset,
     isDetailOpen,
     showThumbs,
     showQuickSettings,
     endPageEdge,
     autoScrollActive,
+    goNext,
+    goPrev,
+    toggleFullscreen,
     stopAutoScroll,
+    onDismissEndPage: () => setEndPageEdge(null),
     onCloseThumbs,
     onCloseQuickSettings,
-    navigate,
-    notify,
-    t,
-  ]);
+    onExit: exitReader,
+  });
 
   return {
     archive,
@@ -395,6 +449,7 @@ export function useReaderNavigation({
     isVertical,
     isVerticalGapless,
     rtl,
+    exitReader,
     goEpisode,
     goNext,
     goPrev,

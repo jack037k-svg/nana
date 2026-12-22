@@ -37,54 +37,72 @@ export function PageScrubBar({
   onKeyUp,
   ariaLabel,
 }: PageScrubBarProps) {
-  const [internalDragging, setInternalDragging] = useState(false);
+  const [dragState, setDragState] = useState<{ archiveId: string; active: boolean }>({
+    archiveId,
+    active: false,
+  });
+  const internalDragging = dragState.archiveId === archiveId && dragState.active;
+
   const trackRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const activePointerIdRef = useRef<number | null>(null);
   const lastEmittedRef = useRef<number | null>(null);
+  const onScrubEndRef = useRef(onScrubEnd);
   const dragging = isScrubbing ?? internalDragging;
+
+  useEffect(() => {
+    onScrubEndRef.current = onScrubEnd;
+  }, [onScrubEnd]);
 
   const clampedValue = Math.min(Math.max(1, value), Math.max(1, totalPages));
   const pct = totalPages > 1 ? ((clampedValue - 1) / (totalPages - 1)) * 100 : 0;
   const minBarPct = Math.max(pct, 2.5);
   const bubbleLeftPct = Math.min(89, Math.max(11, rtl ? 100 - pct : pct));
 
-  const [debouncedPage, setDebouncedPage] = useState(clampedValue);
-  const [fallbackPages, setFallbackPages] = useState<Record<number, boolean>>({});
-  const [displayedSrc, setDisplayedSrc] = useState<string>('');
+  const [debouncedState, setDebouncedState] = useState<{ archiveId: string; page: number }>({
+    archiveId,
+    page: clampedValue,
+  });
+  const debouncedPage = debouncedState.archiveId === archiveId ? debouncedState.page : clampedValue;
+
+  const [fallbackState, setFallbackState] = useState<{ archiveId: string; map: Record<number, boolean> }>({
+    archiveId,
+    map: {},
+  });
+  const useFallbackForDebounced =
+    fallbackState.archiveId === archiveId && Boolean(fallbackState.map[debouncedPage]);
+
+  const [displayedState, setDisplayedState] = useState<{ archiveId: string; src: string }>({
+    archiveId,
+    src: '',
+  });
+  const displayedSrc = displayedState.archiveId === archiveId ? displayedState.src : '';
   const latestReqRef = useRef(0);
 
-  // Reset cached bubble image state when archive changes
+  // Release stuck scrub state if the archive switches or the bar unmounts mid-drag.
   useEffect(() => {
-    activePointerIdRef.current = null;
-    lastEmittedRef.current = null;
-    draggingRef.current = false;
-    setInternalDragging(false);
-    setFallbackPages({});
-    setDisplayedSrc('');
+    return () => {
+      activePointerIdRef.current = null;
+      lastEmittedRef.current = null;
+      if (draggingRef.current) {
+        draggingRef.current = false;
+        onScrubEndRef.current?.();
+      }
+    };
   }, [archiveId]);
 
   useEffect(() => {
     if (!showThumbBubble || !dragging) return;
     const timer = window.setTimeout(() => {
-      setDebouncedPage(clampedValue);
+      setDebouncedState({ archiveId, page: clampedValue });
     }, THUMB_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [clampedValue, dragging, showThumbBubble]);
-
-  // Seed debounced page immediately when drag starts so the initial bubble shows the current page
-  useEffect(() => {
-    if (showThumbBubble && dragging) {
-      setDebouncedPage(clampedValue);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dragging, showThumbBubble]);
+  }, [archiveId, clampedValue, dragging, showThumbBubble]);
 
   useEffect(() => {
     if (!showThumbBubble || !dragging) return;
     const pageObj = pages[debouncedPage - 1];
-    const useFallback = Boolean(fallbackPages[debouncedPage]);
-    const candidateSrc = useFallback
+    const candidateSrc = useFallbackForDebounced
       ? pageObj?.url ?? ''
       : api.thumbnailUrl(archiveId, { page: debouncedPage });
 
@@ -94,17 +112,27 @@ export function PageScrubBar({
     const img = new Image();
     img.onload = () => {
       if (latestReqRef.current === reqId) {
-        setDisplayedSrc(candidateSrc);
+        setDisplayedState({ archiveId, src: candidateSrc });
       }
     };
     img.onerror = () => {
       if (latestReqRef.current !== reqId) return;
-      if (!useFallback && pageObj?.url) {
-        setFallbackPages((prev) => (prev[debouncedPage] ? prev : { ...prev, [debouncedPage]: true }));
+      if (!useFallbackForDebounced && pageObj?.url) {
+        setFallbackState((prev) => {
+          const base = prev.archiveId === archiveId ? prev.map : {};
+          if (base[debouncedPage]) return prev;
+          return { archiveId, map: { ...base, [debouncedPage]: true } };
+        });
       }
     };
     img.src = candidateSrc;
-  }, [archiveId, debouncedPage, displayedSrc, dragging, fallbackPages, pages, showThumbBubble]);
+
+    return () => {
+      img.onload = null;
+      img.onerror = null;
+      img.src = '';
+    };
+  }, [archiveId, debouncedPage, displayedSrc, dragging, useFallbackForDebounced, pages, showThumbBubble]);
 
   const emitPageAtClientX = (clientX: number, force = false) => {
     const rect = trackRef.current?.getBoundingClientRect();
@@ -128,7 +156,8 @@ export function PageScrubBar({
       // Ignore synthetic pointer capture failures
     }
     draggingRef.current = true;
-    setInternalDragging(true);
+    setDragState({ archiveId, active: true });
+    setDebouncedState({ archiveId, page: clampedValue });
     onScrubStart?.();
     lastEmittedRef.current = null;
     emitPageAtClientX(e.clientX, true);
@@ -149,7 +178,7 @@ export function PageScrubBar({
     activePointerIdRef.current = null;
     lastEmittedRef.current = null;
     draggingRef.current = false;
-    setInternalDragging(false);
+    setDragState({ archiveId, active: false });
     onScrubEnd?.();
   };
 

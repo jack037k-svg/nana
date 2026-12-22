@@ -24,9 +24,29 @@ export function ArchiveThumbnailPicker({
   onUpdated,
   onClose,
 }: ArchiveThumbnailPickerProps) {
+  if (!open) return null;
+  return (
+    <ArchiveThumbnailPickerInner
+      key={`${archiveId}:${initialPage}`}
+      archiveId={archiveId}
+      initialPage={initialPage}
+      onPreviewPageChange={onPreviewPageChange}
+      onUpdated={onUpdated}
+      onClose={onClose}
+    />
+  );
+}
+
+function ArchiveThumbnailPickerInner({
+  archiveId,
+  initialPage,
+  onPreviewPageChange,
+  onUpdated,
+  onClose,
+}: Omit<ArchiveThumbnailPickerProps, 'open'>) {
   const { t } = useI18n();
   const updateThumb = useUpdateThumbnailPageMutation();
-  const [selectedPage, setSelectedPage] = useState(() => Math.max(1, initialPage));
+  const [rawSelectedPage, setSelectedPage] = useState(() => Math.max(1, initialPage));
 
   const {
     data: files,
@@ -35,30 +55,21 @@ export function ArchiveThumbnailPicker({
   } = useQuery({
     queryKey: queryKeys.archiveFiles(archiveId),
     queryFn: () => api.getArchiveFiles(archiveId),
-    enabled: open && Boolean(archiveId),
+    enabled: Boolean(archiveId),
     staleTime: 10 * 60_000,
   });
 
   const pages = files?.pages ?? [];
   const totalPages = pages.length;
+  const selectedPage =
+    totalPages > 0 ? Math.min(Math.max(1, rawSelectedPage), totalPages) : Math.max(1, rawSelectedPage);
 
   useEffect(() => {
-    if (!open) {
-      onPreviewPageChange(null);
-      return;
-    }
-    setSelectedPage(Math.max(1, initialPage));
-  }, [open, archiveId, initialPage, onPreviewPageChange]);
-
-  useEffect(() => {
-    if (!open || totalPages <= 0) return;
-    setSelectedPage((prev) => Math.min(Math.max(1, prev), totalPages));
-  }, [open, totalPages]);
-
-  useEffect(() => {
-    if (!open) return;
     onPreviewPageChange(selectedPage);
-  }, [open, selectedPage, onPreviewPageChange]);
+    return () => {
+      onPreviewPageChange(null);
+    };
+  }, [selectedPage, onPreviewPageChange]);
 
   const handleConfirm = () => {
     if (totalPages <= 0 || updateThumb.isPending) return;
@@ -79,7 +90,7 @@ export function ArchiveThumbnailPicker({
 
   return (
     <PageThumbStripFrame
-      open={open}
+      open
       archiveId={archiveId}
       pages={pages}
       currentPage={selectedPage}

@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import type { CacheClearTarget } from '@/api/types';
+import { ConfirmModal } from '@/components/ConfirmModal';
 import { JobProgressCard } from '@/components/JobProgressCard';
 import { useI18n } from '@/i18n';
 import { formatBytes } from '@/lib/format';
@@ -10,16 +12,26 @@ import {
   usePurgeMissingAllMutation,
   usePurgeMissingOneMutation,
 } from '@/queries/mutations';
-import { useJobs } from '@/stores/jobs';
+import { useJobActions, useJobsList } from '@/stores/jobs';
 import { JobHistoryList } from './JobHistoryList';
 import { MaintenanceActionsCard } from './MaintenanceActionsCard';
 import { MissingArchivesPanel } from './MissingArchivesPanel';
 import { StorageOverviewCard } from './StorageOverviewCard';
 
+interface PendingConfirm {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  tone?: 'danger' | 'primary';
+  onConfirm: () => void;
+}
+
 export function LibraryManagementSection() {
   const { t, formatCount } = useI18n();
-  const { jobs: activeJobs, recentJobs, cancellingIds, cancelJob, refreshJobs, isTaskRunning } = useJobs();
+  const { jobs: activeJobs, recentJobs, cancellingIds, isTaskRunning } = useJobsList();
+  const { cancelJob, refreshJobs } = useJobActions();
   const { rescan, rescanning } = useRescanLibrary();
+  const [confirmState, setConfirmState] = useState<PendingConfirm | null>(null);
 
   const { data: status, isFetching: statusFetching, refetch: refetchStatus } = useSystemStatus(true);
   const { data: missingData, refetch: refetchMissing } = useMissingArchives(true);
@@ -52,7 +64,19 @@ export function LibraryManagementSection() {
 
   const handleRegenThumbs = (force: boolean) => {
     if (isRegenThumbs) return;
-    if (force && !window.confirm(t('settings.regenAllThumbsConfirm'))) return;
+    if (force) {
+      setConfirmState({
+        title: t('settings.libraryMgmtHeading'),
+        message: t('settings.regenAllThumbsConfirm'),
+        confirmLabel: t('common.retry'),
+        tone: 'primary',
+        onConfirm: () => {
+          setConfirmState(null);
+          launchJob.mutate({ task: 'regenThumbs', force: true });
+        },
+      });
+      return;
+    }
     launchJob.mutate({
       task: 'regenThumbs',
       force,
@@ -63,23 +87,47 @@ export function LibraryManagementSection() {
     if (clearCache.isPending) return;
     if (target === 'pageThumbs') {
       const sizeLabel = formatBytes(status?.pageCacheBytes ?? 0);
-      if (!window.confirm(t('settings.clearPageCacheConfirm', { size: sizeLabel }))) return;
+      setConfirmState({
+        title: t('settings.libraryMgmtHeading'),
+        message: t('settings.clearPageCacheConfirm', { size: sizeLabel }),
+        confirmLabel: t('common.delete'),
+        tone: 'danger',
+        onConfirm: () => {
+          setConfirmState(null);
+          clearCache.mutate(target);
+        },
+      });
+      return;
     }
     clearCache.mutate(target);
   };
 
   const handlePurgeOne = (id: string, title: string) => {
     if (purgeOne.isPending || purgeAll.isPending) return;
-    if (!window.confirm(t('settings.missingPurgeOneConfirm', { title }))) return;
-    purgeOne.mutate(id);
+    setConfirmState({
+      title: t('common.delete'),
+      message: t('settings.missingPurgeOneConfirm', { title }),
+      confirmLabel: t('common.delete'),
+      tone: 'danger',
+      onConfirm: () => {
+        setConfirmState(null);
+        purgeOne.mutate(id);
+      },
+    });
   };
 
   const handlePurgeAll = () => {
     if (purgeOne.isPending || purgeAll.isPending || missingItems.length === 0) return;
-    if (!window.confirm(t('settings.missingPurgeAllConfirm', { count: formatCount('item', missingItems.length) }))) {
-      return;
-    }
-    purgeAll.mutate(missingItems.length);
+    setConfirmState({
+      title: t('common.delete'),
+      message: t('settings.missingPurgeAllConfirm', { count: formatCount('item', missingItems.length) }),
+      confirmLabel: t('common.delete'),
+      tone: 'danger',
+      onConfirm: () => {
+        setConfirmState(null);
+        purgeAll.mutate(missingItems.length);
+      },
+    });
   };
 
   return (
@@ -138,6 +186,16 @@ export function LibraryManagementSection() {
       />
 
       <JobHistoryList recentJobs={recentJobs} />
+
+      <ConfirmModal
+        open={confirmState !== null}
+        title={confirmState?.title ?? ''}
+        message={confirmState?.message ?? ''}
+        confirmLabel={confirmState?.confirmLabel ?? t('common.delete')}
+        tone={confirmState?.tone ?? 'danger'}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={() => confirmState?.onConfirm()}
+      />
     </section>
   );
 }

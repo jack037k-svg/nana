@@ -17,7 +17,7 @@ import {
 import { extractCategoryStats } from '@/lib/tags';
 import { useContinueReading, useHomePreferences, useTagStats } from '@/queries/library';
 import { useToggleFavoriteMutation, useUpdateHomePreferencesMutation } from '@/queries/mutations';
-import { useOverlays } from '@/stores/overlays';
+import { useOverlayActions } from '@/stores/overlays';
 import { clearLegacyHomeShelfFlags, readLegacyHomeShelfFlags } from '@/stores/settings';
 import { CategoryChipBar } from './CategoryChipBar';
 import { HomeShelves } from './HomeShelves';
@@ -34,7 +34,7 @@ export function LibraryView({ mode }: LibraryViewProps) {
   const { locale, t, formatNumber, formatCount, translateError } = useI18n();
   const navigate = useNavigate();
   const openArchive = useOpenArchive();
-  const { openDetails, openHomeEditor } = useOverlays();
+  const { openDetails, openHomeEditor } = useOverlayActions();
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const migratedRef = useRef(false);
 
@@ -118,10 +118,14 @@ export function LibraryView({ mode }: LibraryViewProps) {
     showHomeShelves && hasContinueShelf
   );
 
+  const { mutate: mutateFavorite } = toggleFavorite;
   const archivesRef = useRef(archives);
-  archivesRef.current = archives;
   const buildContinuationRef = useRef(buildContinuation);
-  buildContinuationRef.current = buildContinuation;
+
+  useEffect(() => {
+    archivesRef.current = archives;
+    buildContinuationRef.current = buildContinuation;
+  }, [archives, buildContinuation]);
 
   const handleShelfOpen = useCallback(
     (arc: Archive, sourceList?: Archive[]) => {
@@ -139,9 +143,9 @@ export function LibraryView({ mode }: LibraryViewProps) {
 
   const handleToggleFavorite = useCallback(
     (arc: Archive) => {
-      toggleFavorite.mutate({ archiveId: arc.id, favorite: !arc.isFavorite });
+      mutateFavorite({ archiveId: arc.id, favorite: !arc.isFavorite });
     },
-    [toggleFavorite]
+    [mutateFavorite]
   );
 
   const canPinAsShelf = isCategoryScope && (Boolean(effectiveCategory) || hasActiveSearchOrFilter);
@@ -268,6 +272,7 @@ export function LibraryView({ mode }: LibraryViewProps) {
             isRandomSort={isRandomSort}
             isRefetching={isFetching && !isFetchingNextPage}
             showFavoritedSort={mode === 'favorites' || filterState.favoriteonly}
+            hideSort={mode === 'history'}
             onChangeFilter={handleFilterChange}
             onRerollRandom={rerollRandom}
             onPinToHome={canPinAsShelf ? handlePinToHome : undefined}

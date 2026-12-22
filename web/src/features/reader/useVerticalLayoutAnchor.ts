@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FitMode } from '@/stores/settings';
 import { computeCenteredScrollTop, type VerticalSpan } from './engine';
 
@@ -12,6 +12,14 @@ interface UseVerticalLayoutAnchorOptions {
   fitMode: FitMode;
   dimensionsVersion: number;
   onJumpReset: () => void;
+}
+
+function readObservedHeight(entry: ResizeObserverEntry): number {
+  const borderBox = entry.borderBoxSize;
+  if (borderBox && borderBox.length > 0 && borderBox[0].blockSize > 0) {
+    return borderBox[0].blockSize;
+  }
+  return entry.contentRect.height;
 }
 
 export function useVerticalLayoutAnchor({
@@ -37,29 +45,40 @@ export function useVerticalLayoutAnchor({
   const anchorLockRef = useRef<number | null>(null);
   const programmaticTargetRef = useRef<{ top: number; expiresAt: number } | null>(null);
   const lastScrollHeightRef = useRef(0);
+  const isUserScrollingRef = useRef(false);
   const mountedLayoutModeRef = useRef(false);
 
   const latestRef = useRef({ currentPage, onJumpReset });
-  latestRef.current = { currentPage, onJumpReset };
+  useEffect(() => {
+    latestRef.current = { currentPage, onJumpReset };
+  });
 
   const releaseAnchorLock = useCallback(() => {
     anchorLockRef.current = null;
     programmaticTargetRef.current = null;
   }, []);
 
+  const setUserScrolling = useCallback((active: boolean) => {
+    isUserScrollingRef.current = active;
+  }, []);
+
+  const isAnchorLocked = useCallback(() => anchorLockRef.current !== null, []);
+
   const syncLayoutMetrics = useCallback(() => {
     const scroller = scrollerRef.current;
     const column = columnRef.current;
-    if (!scroller || !column) return false;
+    if (!scroller || !column) return { changed: false, columnWidthChanged: false };
     const nextViewH = scroller.clientHeight;
     const nextColW = column.clientWidth;
     const prev = layoutMetricsRef.current;
-    if (Math.abs(nextViewH - prev.viewportHeight) < 0.5 && Math.abs(nextColW - prev.columnWidth) < 0.5) {
-      return false;
+    const viewChanged = Math.abs(nextViewH - prev.viewportHeight) >= 0.5;
+    const colChanged = Math.abs(nextColW - prev.columnWidth) >= 0.5;
+    if (!viewChanged && !colChanged) {
+      return { changed: false, columnWidthChanged: false };
     }
     layoutMetricsRef.current = { viewportHeight: nextViewH, columnWidth: nextColW };
     setLayoutMetrics({ viewportHeight: nextViewH, columnWidth: nextColW });
-    return true;
+    return { changed: true, columnWidthChanged: colChanged };
   }, []);
 
   const writeScrollTop = useCallback((targetTop: number) => {
@@ -111,7 +130,40 @@ export function useVerticalLayoutAnchor({
     [alignToPage]
   );
 
-  // Track scroller viewport height and column width synchronously before paint; re-center on resize
+  /**
+   * Handles internal programmatic/anchor-lock scroll bookkeeping.
+   * Returns `true` when the scroll event was absorbed and callers should skip
+   * active-page tracking.
+   */
+  const processScrollEvent = useCallback((scroller: HTMLDivElement): boolean => {
+    const prog = programmaticTargetRef.current;
+    if (prog) {
+      if (performance.now() <= prog.expiresAt && Math.abs(scroller.scrollTop - prog.top) <= 2) {
+        lastScrollHeightRef.current = scroller.scrollHeight;
+        return true;
+      }
+      programmaticTargetRef.current = null;
+    }
+
+    if (anchorLockRef.current !== null) {
+      if (
+        lastScrollHeightRef.current > 0 &&
+        Math.abs(scroller.scrollHeight - lastScrollHeightRef.current) >= 0.5
+      ) {
+        lastScrollHeightRef.current = scroller.scrollHeight;
+        alignToPage(anchorLockRef.current);
+        return true;
+      }
+      anchorLockRef.current = null;
+    }
+
+    lastScrollHeightRef.current = scroller.scrollHeight;
+    return false;
+  }, [alignToPage]);
+
+  // Track scroller viewport height and column width synchronously before paint.
+  // Only re-lock/re-center on columnWidth changes (orientation/layout change) or
+  // when already anchor-locked, preserving reading offset on mobile URL-bar resize.
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     const column = columnRef.current;
@@ -120,10 +172,12 @@ export function useVerticalLayoutAnchor({
     syncLayoutMetrics();
 
     const observer = new ResizeObserver(() => {
-      const changed = syncLayoutMetrics();
+      const { changed, columnWidthChanged } = syncLayoutMetrics();
       if (!changed) return;
-      const targetPage = anchorLockRef.current ?? latestRef.current.currentPage;
-      anchorLockRef.current = targetPage;
+      if (columnWidthChanged || anchorLockRef.current !== null) {
+        const targetPage = anchorLockRef.current ?? latestRef.current.currentPage;
+        anchorLockRef.current = targetPage;
+      }
     });
 
     observer.observe(scroller);
@@ -131,28 +185,29 @@ export function useVerticalLayoutAnchor({
     return () => observer.disconnect();
   }, [syncLayoutMetrics]);
 
-  // Observe top spacer and page elements to maintain anchor lock or compensate above-viewport resizes
+  // Observe top spacer and page elements without forcing synchronous layout on mount.
   useEffect(() => {
     const observer = new ResizeObserver((entries) => {
       const scroller = scrollerRef.current;
       if (!scroller) return;
 
       let aboveDelta = 0;
-      const activePage = latestRef.current.currentPage;
       const atTopEdge = scroller.scrollTop <= 2;
 
       for (const entry of entries) {
         const el = entry.target as HTMLElement;
         const key = Number(el.dataset.resizeKey);
         if (Number.isNaN(key)) continue;
-        const nextH = el.getBoundingClientRect().height;
+        const nextH = readObservedHeight(entry);
         const prevH = observedHeightsRef.current.get(key);
         observedHeightsRef.current.set(key, nextH);
         if (prevH === undefined) continue;
         const delta = nextH - prevH;
         if (Math.abs(delta) < 0.5) continue;
 
-        if (key < activePage && !(key === 0 && atTopEdge)) {
+        if (key === 0) {
+          if (!atTopEdge) aboveDelta += delta;
+        } else if (el.offsetTop + prevH <= scroller.scrollTop + 2) {
           aboveDelta += delta;
         }
       }
@@ -162,7 +217,8 @@ export function useVerticalLayoutAnchor({
         return;
       }
 
-      if (Math.abs(aboveDelta) >= 0.5) {
+      // Avoid writing scrollTop during active touch/wheel interaction so mobile fling isn't killed.
+      if (!isUserScrollingRef.current && Math.abs(aboveDelta) >= 0.5) {
         writeScrollTop(scroller.scrollTop + aboveDelta);
       }
     });
@@ -170,11 +226,9 @@ export function useVerticalLayoutAnchor({
     itemResizeObserverRef.current = observer;
 
     if (topSpacerRef.current) {
-      observedHeightsRef.current.set(0, topSpacerRef.current.getBoundingClientRect().height);
       observer.observe(topSpacerRef.current);
     }
-    for (const [pageIdx, el] of pageRefs.current.entries()) {
-      observedHeightsRef.current.set(pageIdx, el.getBoundingClientRect().height);
+    for (const el of pageRefs.current.values()) {
       observer.observe(el);
     }
 
@@ -238,7 +292,6 @@ export function useVerticalLayoutAnchor({
         }
         if (node) {
           pageRefs.current.set(pageIndex, node);
-          observedHeightsRef.current.set(pageIndex, node.getBoundingClientRect().height);
           itemResizeObserverRef.current?.observe(node);
         } else {
           pageRefs.current.delete(pageIndex);
@@ -249,19 +302,33 @@ export function useVerticalLayoutAnchor({
     return cb;
   }, []);
 
-  return {
-    scrollerRef,
-    columnRef,
-    topSpacerRef,
-    layoutMetrics,
-    anchorLockRef,
-    programmaticTargetRef,
-    lastScrollHeightRef,
-    releaseAnchorLock,
-    getPageSpan,
-    alignToPage,
-    lockAnchorToPage,
-    registerPageRef,
-    handlePageImageLoaded,
-  };
+  return useMemo(
+    () => ({
+      scrollerRef,
+      columnRef,
+      topSpacerRef,
+      layoutMetrics,
+      releaseAnchorLock,
+      setUserScrolling,
+      isAnchorLocked,
+      processScrollEvent,
+      getPageSpan,
+      alignToPage,
+      lockAnchorToPage,
+      registerPageRef,
+      handlePageImageLoaded,
+    }),
+    [
+      layoutMetrics,
+      releaseAnchorLock,
+      setUserScrolling,
+      isAnchorLocked,
+      processScrollEvent,
+      getPageSpan,
+      alignToPage,
+      lockAnchorToPage,
+      registerPageRef,
+      handlePageImageLoaded,
+    ]
+  );
 }

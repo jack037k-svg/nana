@@ -25,7 +25,7 @@ type archiveListInput struct {
 
 type archiveListOutput struct {
 	Body struct {
-		Items  []archiveDTO `json:"items" doc:"Archives matching the criteria"`
+		Items  []archiveDTO `json:"items" nullable:"false" doc:"Archives matching the criteria"`
 		Total  int          `json:"total" doc:"Total number of archives matching the criteria"`
 		Offset int          `json:"offset" doc:"Offset that was applied"`
 		Limit  int          `json:"limit" doc:"Page size that was applied"`
@@ -94,7 +94,7 @@ type archiveRandomInput struct {
 
 type archiveRandomOutput struct {
 	Body struct {
-		Items []archiveDTO `json:"items" doc:"Randomly selected archives"`
+		Items []archiveDTO `json:"items" nullable:"false" doc:"Randomly selected archives"`
 		Total int          `json:"total" doc:"Total number of archives matching the criteria"`
 	}
 }

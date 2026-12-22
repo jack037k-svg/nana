@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import type React from 'react';
 import { Play, SkipBack, SkipForward, Square } from 'lucide-react';
 import type { PageItem } from '@/api/types';
 import { useI18n } from '@/i18n';
@@ -25,7 +26,7 @@ interface ReaderBottomBarProps {
   switchingEpisode: boolean;
   isVerticalContinuous: boolean;
   autoScrollActive: boolean;
-  autoScrollProgress: number;
+  progressRingRef: React.RefObject<HTMLButtonElement | null>;
   autoScrollIntervalSec: number;
   autoScrollVerticalSpeed: number;
   onScrubStart: () => void;
@@ -52,7 +53,7 @@ export function ReaderBottomBar({
   switchingEpisode,
   isVerticalContinuous,
   autoScrollActive,
-  autoScrollProgress,
+  progressRingRef,
   autoScrollIntervalSec,
   autoScrollVerticalSpeed,
   onScrubStart,
@@ -66,17 +67,14 @@ export function ReaderBottomBar({
   onSelectVerticalSpeed,
 }: ReaderBottomBarProps) {
   const { t } = useI18n();
-  const autoScrollDeg = Math.round((autoScrollProgress * 360) % 360);
-
-  const [scrubPage, setScrubPage] = useState<number | null>(null);
+  const scrubScope = `${archiveId}:${showThumbs}`;
+  const [scrubState, setScrubState] = useState<{ scope: string; page: number | null }>({
+    scope: scrubScope,
+    page: null,
+  });
+  const scrubPage = scrubState.scope === scrubScope ? scrubState.page : null;
   const pointerScrubbingRef = useRef(false);
   const scrubPageRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    pointerScrubbingRef.current = false;
-    scrubPageRef.current = null;
-    setScrubPage(null);
-  }, [archiveId, showThumbs]);
 
   const handleScrubStart = () => {
     pointerScrubbingRef.current = true;
@@ -86,11 +84,11 @@ export function ReaderBottomBar({
   const handleScrubChange = (page: number) => {
     if (pointerScrubbingRef.current) {
       scrubPageRef.current = page;
-      setScrubPage(page);
+      setScrubState({ scope: scrubScope, page });
       return;
     }
     scrubPageRef.current = null;
-    setScrubPage(null);
+    setScrubState({ scope: scrubScope, page: null });
     if (page !== currentPage) onJumpToPage(page);
   };
 
@@ -98,7 +96,7 @@ export function ReaderBottomBar({
     pointerScrubbingRef.current = false;
     const committed = scrubPageRef.current;
     scrubPageRef.current = null;
-    setScrubPage(null);
+    setScrubState({ scope: scrubScope, page: null });
     if (committed !== null && committed !== currentPage) {
       onJumpToPage(committed);
     }
@@ -211,6 +209,7 @@ export function ReaderBottomBar({
             )}
 
             <button
+              ref={progressRingRef}
               type="button"
               onClick={onToggleAutoScroll}
               style={
@@ -218,7 +217,7 @@ export function ReaderBottomBar({
                   ? {
                       background: isVerticalContinuous
                         ? 'var(--accent)'
-                        : `conic-gradient(var(--accent) ${autoScrollDeg}deg, var(--surface-3) ${autoScrollDeg}deg)`,
+                        : 'conic-gradient(var(--accent) var(--auto-scroll-deg, 0deg), var(--surface-3) var(--auto-scroll-deg, 0deg))',
                     }
                   : undefined
               }

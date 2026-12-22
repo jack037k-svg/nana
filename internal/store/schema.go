@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS archives (
 	title TEXT NOT NULL,
 	title_sort_key TEXT NOT NULL,
 	title_source TEXT NOT NULL DEFAULT 'auto',
+	artist_sort_key TEXT NOT NULL DEFAULT '',
 	summary TEXT NOT NULL DEFAULT '',
 	extension TEXT NOT NULL DEFAULT 'cbz',
 	page_count INTEGER NOT NULL DEFAULT 0,
@@ -46,7 +47,7 @@ CREATE TABLE IF NOT EXISTS tags (
 	UNIQUE(namespace, name_lower)
 );
 
-CREATE INDEX IF NOT EXISTS idx_tags_ns_lower ON tags(namespace, name_lower);
+DROP INDEX IF EXISTS idx_tags_ns_lower;
 CREATE INDEX IF NOT EXISTS idx_tags_lower ON tags(name_lower);
 
 -- source: 'auto' (path rules), 'manual' (user or imported), 'tagger' (external tagger reconcile),
@@ -72,6 +73,7 @@ CREATE TABLE IF NOT EXISTS tag_aliases (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tag_aliases_canonical ON tag_aliases(canonical_tag_id);
+CREATE INDEX IF NOT EXISTS idx_tag_aliases_lower ON tag_aliases(alias_name_lower);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS archives_fts USING fts5(
 	title,

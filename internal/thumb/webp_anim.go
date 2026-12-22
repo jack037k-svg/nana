@@ -8,7 +8,7 @@ import (
 	"golang.org/x/image/draw"
 )
 
-const webpAnimMaxCanvasPixels = 256_000_000
+const webpAnimMaxCanvasPixels = 64_000_000
 
 type webpFirstFrame struct {
 	staticWebP []byte
@@ -20,6 +20,7 @@ type webpFirstFrame struct {
 	frameH     int
 	hasBG      bool
 	bg         color.NRGBA
+	doNotBlend bool
 }
 
 func isAnimatedWebPHeader(raw []byte) bool {
@@ -98,6 +99,7 @@ func extractWebPFirstFrame(raw []byte) (webpFirstFrame, bool) {
 			frameY := readU24LE(payload[3:6]) * 2
 			frameW := readU24LE(payload[6:9]) + 1
 			frameH := readU24LE(payload[9:12]) + 1
+			doNotBlend := (payload[15] & 0x02) != 0
 
 			var alphChunk, imgChunk []byte
 			sub := payload[16:]
@@ -133,6 +135,7 @@ func extractWebPFirstFrame(raw []byte) (webpFirstFrame, bool) {
 					frameH:     frameH,
 					hasBG:      hasBG,
 					bg:         bg,
+					doNotBlend: doNotBlend,
 				}, true
 			}
 		case "ALPH":
@@ -211,13 +214,17 @@ func buildStaticWebP(alphChunk, imgChunk []byte, frameW, frameH int) []byte {
 	return out
 }
 
-func compositeFrameOnCanvas(frame image.Image, canvasW, canvasH, frameX, frameY int, bg color.NRGBA, hasBG bool) *image.NRGBA {
+func compositeFrameOnCanvas(frame image.Image, canvasW, canvasH, frameX, frameY int, bg color.NRGBA, hasBG bool, doNotBlend bool) *image.NRGBA {
 	canvas := image.NewNRGBA(image.Rect(0, 0, canvasW, canvasH))
 	if hasBG && bg.A > 0 {
 		draw.Draw(canvas, canvas.Bounds(), image.NewUniform(bg), image.Point{}, draw.Src)
 	}
 	fb := frame.Bounds()
 	dstRect := image.Rect(frameX, frameY, frameX+fb.Dx(), frameY+fb.Dy())
-	draw.Draw(canvas, dstRect, frame, fb.Min, draw.Over)
+	op := draw.Over
+	if doNotBlend {
+		op = draw.Src
+	}
+	draw.Draw(canvas, dstRect, frame, fb.Min, op)
 	return canvas
 }

@@ -368,4 +368,40 @@ func TestIndexHTMLAndSPAFallbackETag(t *testing.T) {
 	if recFallback304.Code != http.StatusNotModified {
 		t.Fatalf("fallback status = %d, want 304", recFallback304.Code)
 	}
+
+	// Stale If-None-Match on /index.html with gzip must return 200 gzip (never 301).
+	recStale := doGet(t, h, http.MethodGet, "/index.html", map[string]string{
+		"Accept-Encoding": "gzip",
+		"If-None-Match":   `"stale"`,
+	})
+	if recStale.Code != http.StatusOK {
+		t.Fatalf("stale ETag /index.html status = %d, want 200", recStale.Code)
+	}
+	if got := recStale.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("stale ETag Content-Encoding = %q, want gzip", got)
+	}
+	if out := decodeGzip(t, recStale.Body.Bytes()); !bytes.Equal(out, htmlContent) {
+		t.Fatal("stale ETag decoded body mismatch")
+	}
+
+	// Gzip ETag differs from identity ETag.
+	recIdentity := doGet(t, h, http.MethodGet, "/index.html", nil)
+	if recIdentity.Code != http.StatusOK {
+		t.Fatalf("identity /index.html status = %d, want 200", recIdentity.Code)
+	}
+	idETag := recIdentity.Header().Get("ETag")
+	if idETag == "" || idETag == etag {
+		t.Fatalf("identity ETag=%q must differ from gzip ETag=%q", idETag, etag)
+	}
+
+	// HEAD on /index.html and SPA fallback must return 200 with empty body.
+	for _, p := range []string{"/index.html", "/settings"} {
+		recHead := doGet(t, h, http.MethodHead, p, gzipHeader)
+		if recHead.Code != http.StatusOK {
+			t.Fatalf("HEAD %s status = %d, want 200", p, recHead.Code)
+		}
+		if recHead.Body.Len() != 0 {
+			t.Fatalf("HEAD %s body len = %d, want 0", p, recHead.Body.Len())
+		}
+	}
 }

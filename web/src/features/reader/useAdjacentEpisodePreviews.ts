@@ -53,11 +53,15 @@ export function useAdjacentEpisodePreviews(
     let cancelled = false;
     const initial = peekAdjacentIdsFromQueue(currentId);
     const ensuring = !initial.prevId || !initial.nextId;
-    setState({
-      forId: currentId,
-      prevId: initial.prevId,
-      nextId: initial.nextId,
-      ensuring,
+    queueMicrotask(() => {
+      if (!cancelled) {
+        setState({
+          forId: currentId,
+          prevId: initial.prevId,
+          nextId: initial.nextId,
+          ensuring,
+        });
+      }
     });
 
     if (ensuring) {

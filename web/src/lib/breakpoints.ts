@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 export const BREAKPOINT_SM = 640;
 export const BREAKPOINT_LG = 1024;
@@ -14,21 +14,22 @@ export function resolveGridColumns(
 }
 
 export function useMediaQuery(query: string, fallback = false): boolean {
-  const [matches, setMatches] = useState<boolean>(() => {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (typeof window === 'undefined' || !window.matchMedia) return () => {};
+      const mql = window.matchMedia(query);
+      mql.addEventListener('change', onStoreChange);
+      return () => mql.removeEventListener('change', onStoreChange);
+    },
+    [query]
+  );
+
+  const getSnapshot = useCallback(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return fallback;
     return window.matchMedia(query).matches;
-  });
+  }, [query, fallback]);
 
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-    const mql = window.matchMedia(query);
-    setMatches(mql.matches);
-    const handler = (e: MediaQueryListEvent) => setMatches(e.matches);
-    mql.addEventListener('change', handler);
-    return () => mql.removeEventListener('change', handler);
-  }, [query]);
-
-  return matches;
+  return useSyncExternalStore(subscribe, getSnapshot, () => fallback);
 }
 
 export function useIsDesktop(): boolean {

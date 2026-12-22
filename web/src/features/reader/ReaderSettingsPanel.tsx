@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useI18n } from '@/i18n';
 import { updateSettings, useSettings } from '@/stores/settings';
 import {
@@ -21,29 +21,33 @@ export function ReaderSettingsPanel({ previewUrls, className = '' }: ReaderSetti
   const settings = useSettings();
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<SettingsTab>('display');
-  const lastDirectionRef = useRef<ReadingDirection>(
+  const [lastDirection, setLastDirection] = useState<ReadingDirection>(() =>
     settings.readingMode === 'single-rtl' || settings.readingMode === 'spread-rtl' ? 'rtl' : 'ltr'
   );
 
-  useEffect(() => {
-    if (settings.readingMode === 'single-rtl' || settings.readingMode === 'spread-rtl') {
-      lastDirectionRef.current = 'rtl';
-    } else if (settings.readingMode === 'single-ltr' || settings.readingMode === 'spread-ltr') {
-      lastDirectionRef.current = 'ltr';
-    }
-  }, [settings.readingMode]);
+  const effectiveDirection: ReadingDirection =
+    settings.readingMode === 'single-rtl' || settings.readingMode === 'spread-rtl'
+      ? 'rtl'
+      : settings.readingMode === 'single-ltr' || settings.readingMode === 'spread-ltr'
+        ? 'ltr'
+        : lastDirection;
 
-  const parts = decomposeReadingMode(settings.readingMode, lastDirectionRef.current);
+  const parts = decomposeReadingMode(settings.readingMode, effectiveDirection);
 
   const handlePrimaryChange = (nextPrimary: PrimaryReadingMode) => {
     if (parts.primary === nextPrimary) return;
+    if (settings.readingMode === 'single-rtl' || settings.readingMode === 'spread-rtl') {
+      setLastDirection('rtl');
+    } else if (settings.readingMode === 'single-ltr' || settings.readingMode === 'spread-ltr') {
+      setLastDirection('ltr');
+    }
     updateSettings({
       readingMode: composeReadingMode({ ...parts, primary: nextPrimary }),
     });
   };
 
   const handleDirectionChange = (nextDir: ReadingDirection) => {
-    lastDirectionRef.current = nextDir;
+    setLastDirection(nextDir);
     updateSettings({
       readingMode: composeReadingMode({ ...parts, direction: nextDir }),
     });

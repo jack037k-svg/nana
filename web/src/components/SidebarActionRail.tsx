@@ -3,7 +3,7 @@ import { Monitor, Moon, RefreshCw, Settings, Sun, Upload } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { useRescanLibrary } from '@/queries/library';
 import { useJobActions } from '@/stores/jobs';
-import { useOverlays } from '@/stores/overlays';
+import { useOverlayActions } from '@/stores/overlays';
 import { updateSettings, useSettings } from '@/stores/settings';
 
 interface SidebarActionRailProps {
@@ -15,7 +15,7 @@ export function SidebarActionRail({ onCloseDrawer }: SidebarActionRailProps) {
   const settings = useSettings();
   const { t } = useI18n();
   const { notify } = useJobActions();
-  const { openUpload } = useOverlays();
+  const { openUpload } = useOverlayActions();
   const { rescan, rescanning } = useRescanLibrary();
 
   const labelForTheme = (mode: typeof settings.theme) =>

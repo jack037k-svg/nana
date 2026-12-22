@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -152,7 +151,7 @@ func escapeFTSPhrase(s string) string {
 	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 }
 
-func buildSearchWhere(_ context.Context, _ queryer, params SearchParams) (whereSQL string, args []any, empty bool, err error) {
+func buildSearchWhere(params SearchParams) (whereSQL string, args []any) {
 	clauses := []string{"a.missing_since = 0"}
 
 	filterStr := strings.TrimSpace(params.Filter)
@@ -162,13 +161,16 @@ func buildSearchWhere(_ context.Context, _ queryer, params SearchParams) (whereS
 		aliasHiddenPred := ""
 		if !params.IncludeHiddenTags {
 			hiddenPred = ` AND t.is_hidden = 0`
-			aliasHiddenPred = ` AND EXISTS (SELECT 1 FROM tags ct WHERE ct.id = al.canonical_tag_id AND ct.is_hidden = 0)`
+			aliasHiddenPred = ` AND ct.is_hidden = 0`
 		}
 		clauses = append(clauses, `a.id IN (
 			SELECT at.archive_id FROM archive_tags at
 			WHERE at.source != 'suppressed'
-			  AND at.tag_id IN (SELECT t.id FROM tags t WHERE (t.namespace = 'category' AND t.name_lower = ?`+hiddenPred+`)
-				OR t.id IN (SELECT al.canonical_tag_id FROM tag_aliases al WHERE al.alias_namespace = 'category' AND al.alias_name_lower = ?`+aliasHiddenPred+`))
+			  AND at.tag_id IN (
+				SELECT t.id FROM tags t WHERE t.namespace = 'category' AND t.name_lower = ?`+hiddenPred+`
+				UNION
+				SELECT al.canonical_tag_id FROM tag_aliases al JOIN tags ct ON ct.id = al.canonical_tag_id WHERE al.alias_namespace = 'category' AND al.alias_name_lower = ?`+aliasHiddenPred+`
+			  )
 		)`)
 		args = append(args, cat, cat)
 	}
@@ -180,8 +182,6 @@ func buildSearchWhere(_ context.Context, _ queryer, params SearchParams) (whereS
 		clauses = append(clauses, `a.favorited_at > 0`)
 	}
 	if params.UntaggedOnly {
-		// Untagged means no visible tags outside basic metadata namespaces;
-		// this state filter always uses visible tags regardless of IncludeHiddenTags.
 		clauses = append(clauses, `NOT EXISTS (
 			SELECT 1 FROM archive_tags at
 			JOIN tags t ON t.id = at.tag_id
@@ -206,17 +206,20 @@ func buildSearchWhere(_ context.Context, _ queryer, params SearchParams) (whereS
 		args = append(args, tokArgs...)
 	}
 
-	return strings.Join(clauses, " AND "), args, false, nil
+	return strings.Join(clauses, " AND "), args
 }
+
+const (
+	tagDisplayLowerExpr   = `(CASE WHEN t.namespace <> '' THEN t.namespace || ':' || t.name_lower ELSE t.name_lower END)`
+	aliasDisplayLowerExpr = `(CASE WHEN al.alias_namespace <> '' THEN al.alias_namespace || ':' || al.alias_name_lower ELSE al.alias_name_lower END)`
+)
 
 func buildTokenCondition(tok SearchToken, includeHiddenTags bool) (string, []any) {
 	hiddenPred := ""
-	// Alias expansion must respect the same visibility filter: a merged
-	// alias only matches when its canonical tag would be visible here.
 	aliasHiddenPred := ""
 	if !includeHiddenTags {
 		hiddenPred = ` AND t.is_hidden = 0`
-		aliasHiddenPred = ` AND EXISTS (SELECT 1 FROM tags ct WHERE ct.id = al.canonical_tag_id AND ct.is_hidden = 0)`
+		aliasHiddenPred = ` AND ct.is_hidden = 0`
 	}
 
 	if tok.Namespace == "is" && (tok.Text == "favorite" || tok.Text == "favorites" || tok.Text == "fav") {
@@ -228,8 +231,11 @@ func buildTokenCondition(tok SearchToken, includeHiddenTags bool) (string, []any
 			return `a.id IN (
 				SELECT at.archive_id FROM archive_tags at
 				WHERE at.source != 'suppressed'
-				  AND at.tag_id IN (SELECT t.id FROM tags t WHERE (t.namespace = ? AND t.name_lower = ?` + hiddenPred + `)
-					OR t.id IN (SELECT al.canonical_tag_id FROM tag_aliases al WHERE al.alias_namespace = ? AND al.alias_name_lower = ?` + aliasHiddenPred + `))
+				  AND at.tag_id IN (
+					SELECT t.id FROM tags t WHERE t.namespace = ? AND t.name_lower = ?` + hiddenPred + `
+					UNION
+					SELECT al.canonical_tag_id FROM tag_aliases al JOIN tags ct ON ct.id = al.canonical_tag_id WHERE al.alias_namespace = ? AND al.alias_name_lower = ?` + aliasHiddenPred + `
+				  )
 			)`, []any{tok.Namespace, tok.Text, tok.Namespace, tok.Text}
 		}
 		likePat := "%" + wildcardToLike(tok.Text) + "%"
@@ -239,18 +245,23 @@ func buildTokenCondition(tok SearchToken, includeHiddenTags bool) (string, []any
 		return `a.id IN (
 			SELECT at.archive_id FROM archive_tags at
 			WHERE at.source != 'suppressed'
-			  AND at.tag_id IN (SELECT t.id FROM tags t WHERE (t.namespace = ? AND t.name_lower LIKE ? ESCAPE '\'` + hiddenPred + `)
-				OR t.id IN (SELECT al.canonical_tag_id FROM tag_aliases al WHERE al.alias_namespace = ? AND al.alias_name_lower LIKE ? ESCAPE '\'` + aliasHiddenPred + `))
+			  AND at.tag_id IN (
+				SELECT t.id FROM tags t WHERE t.namespace = ? AND t.name_lower LIKE ? ESCAPE '\'` + hiddenPred + `
+				UNION
+				SELECT al.canonical_tag_id FROM tag_aliases al JOIN tags ct ON ct.id = al.canonical_tag_id WHERE al.alias_namespace = ? AND al.alias_name_lower LIKE ? ESCAPE '\'` + aliasHiddenPred + `
+			  )
 		)`, []any{tok.Namespace, likePat, tok.Namespace, likePat}
 	}
 
-	// Unnamespaced token.
 	if tok.Exact && !tok.HasWild {
 		return `a.id IN (
 			SELECT at.archive_id FROM archive_tags at
 			WHERE at.source != 'suppressed'
-			  AND at.tag_id IN (SELECT t.id FROM tags t WHERE (t.name_lower = ?` + hiddenPred + `)
-				OR t.id IN (SELECT al.canonical_tag_id FROM tag_aliases al WHERE al.alias_name_lower = ?` + aliasHiddenPred + `))
+			  AND at.tag_id IN (
+				SELECT t.id FROM tags t WHERE t.name_lower = ?` + hiddenPred + `
+				UNION
+				SELECT al.canonical_tag_id FROM tag_aliases al JOIN tags ct ON ct.id = al.canonical_tag_id WHERE al.alias_name_lower = ?` + aliasHiddenPred + `
+			  )
 		) OR lower(a.title) = ?`, []any{tok.Text, tok.Text, tok.Text}
 	}
 
@@ -259,24 +270,32 @@ func buildTokenCondition(tok SearchToken, includeHiddenTags bool) (string, []any
 		return `lower(a.title) LIKE ? ESCAPE '\' OR lower(a.summary) LIKE ? ESCAPE '\' OR a.id IN (
 			SELECT at.archive_id FROM archive_tags at
 			WHERE at.source != 'suppressed'
-			  AND at.tag_id IN (SELECT t.id FROM tags t WHERE (t.name_lower LIKE ? ESCAPE '\' OR (t.namespace || ':' || t.name_lower) LIKE ? ESCAPE '\'` + hiddenPred + `)
-				OR t.id IN (SELECT al.canonical_tag_id FROM tag_aliases al WHERE al.alias_name_lower LIKE ? ESCAPE '\' OR (al.alias_namespace || ':' || al.alias_name_lower) LIKE ? ESCAPE '\'` + aliasHiddenPred + `))
+			  AND at.tag_id IN (
+				SELECT t.id FROM tags t WHERE (t.name_lower LIKE ? ESCAPE '\' OR ` + tagDisplayLowerExpr + ` LIKE ? ESCAPE '\')` + hiddenPred + `
+				UNION
+				SELECT al.canonical_tag_id FROM tag_aliases al JOIN tags ct ON ct.id = al.canonical_tag_id WHERE (al.alias_name_lower LIKE ? ESCAPE '\' OR ` + aliasDisplayLowerExpr + ` LIKE ? ESCAPE '\')` + aliasHiddenPred + `
+			  )
 		)`, []any{likePat, likePat, likePat, likePat, likePat, likePat}
 	}
 
-	// Use FTS5 trigram index for 3+ character substrings (fast for both CJK and Latin).
-	// FTS holds visible tags only, so including hidden tags adds a tag-table condition.
+	// FTS5 trigram index holds visible tags only; including hidden tags only needs to scan hidden tags.
 	if utf8.RuneCountInString(tok.Text) >= 3 {
 		if includeHiddenTags {
 			return `(a.id IN (SELECT rowid FROM archives_fts WHERE archives_fts MATCH ?) OR a.id IN (
 				SELECT at.archive_id FROM archive_tags at
 				JOIN tags t ON t.id = at.tag_id
 				WHERE at.source != 'suppressed'
-				  AND (instr(t.name_lower, ?) > 0 OR instr(t.namespace || ':' || t.name_lower, ?) > 0)
+				  AND t.is_hidden = 1
+				  AND (instr(t.name_lower, ?) > 0 OR instr(` + tagDisplayLowerExpr + `, ?) > 0)
 			) OR a.id IN (
 				SELECT at.archive_id FROM archive_tags at
 				WHERE at.source != 'suppressed'
-				  AND at.tag_id IN (SELECT al.canonical_tag_id FROM tag_aliases al WHERE instr(al.alias_name_lower, ?) > 0 OR instr((al.alias_namespace || ':' || al.alias_name_lower), ?) > 0)
+				  AND at.tag_id IN (
+					SELECT al.canonical_tag_id FROM tag_aliases al
+					JOIN tags ct ON ct.id = al.canonical_tag_id
+					WHERE ct.is_hidden = 1
+					  AND (instr(al.alias_name_lower, ?) > 0 OR instr(` + aliasDisplayLowerExpr + `, ?) > 0)
+				  )
 			))`, []any{escapeFTSPhrase(tok.Text), tok.Text, tok.Text, tok.Text, tok.Text}
 		}
 		return `a.id IN (SELECT rowid FROM archives_fts WHERE archives_fts MATCH ?)`, []any{escapeFTSPhrase(tok.Text)}
@@ -286,35 +305,38 @@ func buildTokenCondition(tok SearchToken, includeHiddenTags bool) (string, []any
 	return `instr(lower(a.title), ?) > 0 OR instr(lower(a.summary), ?) > 0 OR a.id IN (
 		SELECT at.archive_id FROM archive_tags at
 		WHERE at.source != 'suppressed'
-		  AND at.tag_id IN (SELECT t.id FROM tags t WHERE (instr(t.name_lower, ?) > 0 OR instr(t.namespace || ':' || t.name_lower, ?) > 0)` + hiddenPred + `
-			OR t.id IN (SELECT al.canonical_tag_id FROM tag_aliases al WHERE (instr(al.alias_name_lower, ?) > 0 OR instr((al.alias_namespace || ':' || al.alias_name_lower), ?) > 0)` + aliasHiddenPred + `))
+		  AND at.tag_id IN (
+			SELECT t.id FROM tags t WHERE (instr(t.name_lower, ?) > 0 OR instr(` + tagDisplayLowerExpr + `, ?) > 0)` + hiddenPred + `
+			UNION
+			SELECT al.canonical_tag_id FROM tag_aliases al JOIN tags ct ON ct.id = al.canonical_tag_id WHERE (instr(al.alias_name_lower, ?) > 0 OR instr(` + aliasDisplayLowerExpr + `, ?) > 0)` + aliasHiddenPred + `
+		  )
 	)`, []any{tok.Text, tok.Text, tok.Text, tok.Text, tok.Text, tok.Text}
 }
 
-func sortOrderSQL(sortBy, order string, includeHiddenTags bool) (string, string) {
+func sortOrderSQL(sortBy, order string, includeHiddenTags bool) string {
 	dir := "ASC"
+	tieDir := "DESC"
 	if strings.EqualFold(strings.TrimSpace(order), "desc") {
 		dir = "DESC"
+		tieDir = "ASC"
 	}
 	switch strings.ToLower(strings.TrimSpace(sortBy)) {
 	case "date_added", "added_at":
-		return "a.added_at " + dir + ", a.title_sort_key ASC, a.id ASC", "date_added"
+		return "a.added_at " + dir + ", a.title_sort_key " + tieDir + ", a.id " + tieDir
 	case "lastread", "last_read", "lastreadtime":
-		return "a.last_read_at " + dir + ", a.title_sort_key ASC, a.id ASC", "lastread"
+		return "a.last_read_at " + dir + ", a.title_sort_key " + tieDir + ", a.id " + tieDir
 	case "pages", "pagecount":
-		return "a.page_count " + dir + ", a.title_sort_key ASC, a.id ASC", "pages"
+		return "a.page_count " + dir + ", a.title_sort_key " + tieDir + ", a.id " + tieDir
 	case "size":
-		return "a.file_size " + dir + ", a.title_sort_key ASC, a.id ASC", "size"
+		return "a.file_size " + dir + ", a.title_sort_key " + tieDir + ", a.id " + tieDir
 	case "favorited", "favorited_at":
-		return "a.favorited_at " + dir + ", a.title_sort_key ASC, a.id ASC", "favorited"
+		return "a.favorited_at " + dir + ", a.title_sort_key " + tieDir + ", a.id " + tieDir
 	case "artist":
-		// First searchable artist tag (by name_lower); archives without one sort as empty.
-		hiddenPred := ""
 		if !includeHiddenTags {
-			hiddenPred = " AND t.is_hidden = 0"
+			return "a.artist_sort_key " + dir + ", a.title_sort_key " + dir + ", a.id " + dir
 		}
-		return "(SELECT t.name_lower FROM archive_tags at JOIN tags t ON t.id = at.tag_id WHERE at.archive_id = a.id AND at.source <> 'suppressed' AND t.namespace = 'artist'" + hiddenPred + " ORDER BY t.name_lower ASC LIMIT 1) " + dir + ", a.title_sort_key ASC, a.id ASC", "artist"
+		return "COALESCE((SELECT t.name_lower FROM archive_tags at JOIN tags t ON t.id = at.tag_id WHERE at.archive_id = a.id AND at.source <> 'suppressed' AND t.namespace = 'artist' ORDER BY t.name_lower ASC LIMIT 1), '') " + dir + ", a.title_sort_key " + tieDir + ", a.id " + tieDir
 	default:
-		return "a.title_sort_key " + dir + ", a.id " + dir, "title"
+		return "a.title_sort_key " + dir + ", a.id " + dir
 	}
 }

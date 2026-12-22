@@ -205,7 +205,7 @@ export interface paths {
         };
         /**
          * Get cover or page thumbnail (WebP)
-         * @description Get a WebP thumbnail: the cover by default, or a specific page with the page query parameter. Unsupported page formats fall back to the raw page image. Thumbnails must be revalidated (Cache-Control: private, no-cache) and carry content-derived ETags.
+         * @description Get a WebP thumbnail: the cover by default, or a specific page with the page query parameter. Unsupported page formats fall back to the raw page image unless noFallback is true. Thumbnails must be revalidated (Cache-Control: private, no-cache) and carry content-derived ETags.
          */
         get: operations["getArchiveThumbnail"];
         /**
@@ -663,7 +663,7 @@ export interface components {
             /** @description Path relative to the content root */
             filename: string;
             /** @description Globally hidden tags with their source; populated only on single-archive responses, empty in list responses */
-            hiddenTags: components["schemas"]["Tag"][] | null;
+            hiddenTags: components["schemas"]["Tag"][];
             /** @description Public archive identifier */
             id: string;
             /** @description Whether the archive is favorited */
@@ -693,17 +693,17 @@ export interface components {
             /** @description Archive summary */
             summary: string;
             /** @description Visible (non-suppressed, not hidden) tags with their source (auto, manual, or tagger) */
-            tags: components["schemas"]["Tag"][] | null;
+            tags: components["schemas"]["Tag"][];
             /** @description Derived comma-separated visible tag list (namespace:text entries) */
             tagsRaw: string;
             /** @description Archive title */
             title: string;
             /** @description Table-of-contents entries */
-            toc: components["schemas"]["TocEntry"][] | null;
+            toc: components["schemas"]["TocEntry"][];
         };
         ArchiveListOutputBody: {
             /** @description Archives matching the criteria */
-            items: components["schemas"]["ArchiveDTO"][] | null;
+            items: components["schemas"]["ArchiveDTO"][];
             /**
              * Format: int64
              * @description Page size that was applied
@@ -722,7 +722,7 @@ export interface components {
         };
         ArchiveRandomOutputBody: {
             /** @description Randomly selected archives */
-            items: components["schemas"]["ArchiveDTO"][] | null;
+            items: components["schemas"]["ArchiveDTO"][];
             /**
              * Format: int64
              * @description Total number of archives matching the criteria
@@ -797,7 +797,7 @@ export interface components {
             /** @description True once preferences have been explicitly saved */
             customized: boolean;
             /** @description Ordered list of home shelves */
-            shelves: components["schemas"]["HomeShelfDTO"][] | null;
+            shelves: components["schemas"]["HomeShelfDTO"][];
             /** @description Whether the full archive grid is rendered below shelves on the home screen */
             showAllBooks: boolean;
             /**
@@ -824,15 +824,21 @@ export interface components {
             limit?: number;
             /** @description Restrict to archives marked new (query shelves only) */
             newOnly?: boolean;
-            /** @description Sort direction (query shelves only): asc or desc */
-            order?: string;
+            /**
+             * @description Sort direction (query shelves only)
+             * @enum {string}
+             */
+            order?: "asc" | "desc";
             /**
              * Format: int64
              * @description Number of random artist rows (random_artists shelves only, 1-5)
              */
             rowCount?: number;
-            /** @description Sort field (query shelves only): random, dateAdded, lastRead, favoritedAt, title, pageCount, artist */
-            sort?: string;
+            /**
+             * @description Sort field (query shelves only)
+             * @enum {string}
+             */
+            sort?: "random" | "dateAdded" | "lastRead" | "favoritedAt" | "title" | "pageCount" | "artist";
             /** @description Optional custom shelf title; auto-generated when empty */
             title?: string;
             /**
@@ -854,7 +860,7 @@ export interface components {
             /** @description Error detail when the job failed */
             error?: string;
             /** @description Per-item failure details (may be truncated) */
-            failures: components["schemas"]["JobFailureDTO"][] | null;
+            failures: components["schemas"]["JobFailureDTO"][];
             /** @description Whether a thumbnail regeneration job forces rebuilding all covers */
             force?: boolean;
             /**
@@ -939,7 +945,7 @@ export interface components {
         };
         JobsListOutputBody: {
             /** @description Jobs, newest first */
-            items: components["schemas"]["JobDTO"][] | null;
+            items: components["schemas"]["JobDTO"][];
             /**
              * Format: int64
              * @description Page size that was applied
@@ -964,7 +970,7 @@ export interface components {
             /** @description Path relative to the content root */
             relPath: string;
             /** @description Tags after path-rule evaluation */
-            tags: components["schemas"]["Tag"][] | null;
+            tags: components["schemas"]["Tag"][];
             /** @description Derived comma-separated tag list */
             tagsRaw: string;
             /** @description Title after path-rule evaluation */
@@ -1000,7 +1006,7 @@ export interface components {
         };
         MissingListOutputBody: {
             /** @description Archives whose files are missing */
-            items: components["schemas"]["MissingArchiveDTO"][] | null;
+            items: components["schemas"]["MissingArchiveDTO"][];
             /**
              * Format: int64
              * @description Number of missing archives
@@ -1020,7 +1026,7 @@ export interface components {
         };
         PagesOutputBody: {
             /** @description Pages in reading order */
-            pages: components["schemas"]["PageItemDTO"][] | null;
+            pages: components["schemas"]["PageItemDTO"][];
         };
         PatchArchiveBody: {
             /** @description Set the favorite flag */
@@ -1029,7 +1035,7 @@ export interface components {
             isNew?: boolean;
             /**
              * Format: int64
-             * @description Reading progress page (0-based page number last read)
+             * @description Reading progress page (1-based page number last read; 0 for unread)
              */
             progress?: number;
             /** @description New summary (empty string clears it) */
@@ -1115,7 +1121,7 @@ export interface components {
             totalPagesRead: number;
             /**
              * @description Server version
-             * @example 1.0.0
+             * @example 2.0.0
              */
             version: string;
         };
@@ -1221,7 +1227,7 @@ export interface components {
         };
         TagPreviewEntryDTO: {
             /** @description Newest archives carrying the tag */
-            archives: components["schemas"]["ArchiveDTO"][] | null;
+            archives: components["schemas"]["ArchiveDTO"][];
             /**
              * Format: int64
              * @description Total archives carrying the tag
@@ -1287,13 +1293,13 @@ export interface components {
             /** @description Archive public ID */
             archiveId: string;
             /** @description Previously tagger-owned tags removed because they were absent from the desired set */
-            deleted: string[] | null;
+            deleted: string[];
             /** @description Tags newly inserted with source 'tagger' */
-            inserted: string[] | null;
+            inserted: string[];
             /** @description Desired tags already present under another source (manual or auto) and left unchanged */
-            skippedExisting: string[] | null;
+            skippedExisting: string[];
             /** @description Desired tags blocked by a suppressed row (previously removed by the user) */
-            suppressed: string[] | null;
+            suppressed: string[];
         };
         TaggerTagsInputBody: {
             /** @description Full desired tagger-owned tag set as namespace:text strings; an empty list removes all tagger tags */
@@ -1639,12 +1645,14 @@ export interface operations {
                     "application/vnd.comicbook+zip": string;
                 };
             };
-            /** @description Not Modified (ETag matched) */
-            304: {
+            /** @description Error */
+            default: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
         };
     };
@@ -1752,6 +1760,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     reconcileArchiveTaggerTags: {
@@ -1795,7 +1812,7 @@ export interface operations {
             query?: {
                 /** @description 1-based page used as thumbnail; omit or 0 for the cover */
                 page?: number;
-                /** @description Do not fall back to the raw page image (reserved; currently informational) */
+                /** @description Return 404 instead of falling back to the raw page image when the page format cannot be thumbnailed */
                 noFallback?: boolean;
             };
             header?: {
@@ -1825,6 +1842,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
         };
     };
@@ -2377,12 +2403,14 @@ export interface operations {
                     "application/vnd.sqlite3": string;
                 };
             };
-            /** @description Not Modified (ETag matched) */
-            304: {
+            /** @description Error */
+            default: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
         };
     };

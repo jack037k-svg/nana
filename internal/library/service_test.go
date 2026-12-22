@@ -139,8 +139,23 @@ func TestCommitUploadedFileRejectsEmptyArchiveAndDeletesCleanly(t *testing.T) {
 		t.Fatalf("CommitUploadedFile valid: id=%q committed=%v err=%v", pubID, committed, err)
 	}
 	arc, err := st.GetArchive(ctx, pubID)
-	if err != nil || arc.Title != "Custom Title" {
-		t.Fatalf("GetArchive after upload: err=%v arc=%+v", err, arc)
+	if err != nil {
+		t.Fatalf("GetArchive after upload: %v", err)
+	}
+	var hasGenre, hasDateAdded bool
+	for _, tg := range arc.Tags {
+		if tg.Namespace == "genre" && tg.Text == "sci-fi" {
+			hasGenre = true
+		}
+		if tg.Namespace == "date_added" {
+			hasDateAdded = true
+		}
+	}
+	if !hasGenre || !hasDateAdded {
+		t.Fatalf("expected uploaded archive to retain both genre:sci-fi and date_added, got %+v", arc.Tags)
+	}
+	if arc.Title != "Custom Title" {
+		t.Fatalf("GetArchive after upload: got title=%q want %q", arc.Title, "Custom Title")
 	}
 	abs, err := svc.Root().AbsPath(arc.Filename)
 	if err != nil {

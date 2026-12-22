@@ -22,9 +22,39 @@ export interface ReadingQueueState {
 }
 
 const STORAGE_KEY = 'nana.reading-queue.v2';
+const INDEX_STORAGE_KEY = 'nana.reading-queue.index.v2';
 const MAX_QUEUE_LEN = 5000;
 
 let cachedQueue: ReadingQueueState | null | undefined = undefined;
+let queueOpChain: Promise<unknown> = Promise.resolve();
+
+function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+  const result = queueOpChain.then(fn, fn);
+  queueOpChain = result.then(
+    () => undefined,
+    () => undefined
+  );
+  return result;
+}
+
+function loadIndexFromStorage(fallback: number): number {
+  try {
+    const raw = sessionStorage.getItem(INDEX_STORAGE_KEY);
+    if (raw === null) return fallback;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed >= -1 ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveIndexOnly(index: number) {
+  try {
+    sessionStorage.setItem(INDEX_STORAGE_KEY, String(index));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function loadQueue(): ReadingQueueState | null {
   if (cachedQueue !== undefined) return cachedQueue;
@@ -40,7 +70,8 @@ function loadQueue(): ReadingQueueState | null {
       return null;
     }
     const ids = parsed.ids.filter((x): x is string => typeof x === 'string' && x.length > 0);
-    const index = typeof parsed.index === 'number' ? parsed.index : -1;
+    const legacyIndex = typeof parsed.index === 'number' ? parsed.index : -1;
+    const index = loadIndexFromStorage(legacyIndex);
     const continuation =
       parsed.continuation &&
       typeof parsed.continuation === 'object' &&
@@ -62,8 +93,13 @@ function saveQueue(next: ReadingQueueState | null) {
   try {
     if (!next) {
       sessionStorage.removeItem(STORAGE_KEY);
+      sessionStorage.removeItem(INDEX_STORAGE_KEY);
     } else {
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      sessionStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ ids: next.ids, continuation: next.continuation })
+      );
+      saveIndexOnly(next.index);
     }
   } catch {
     // Ignore storage errors
@@ -148,10 +184,17 @@ export function peekAdjacentFromQueue(
 function commitQueueIndex(nextIndex: number) {
   const queue = loadQueue();
   if (!queue) return;
-  saveQueue({ ...queue, index: nextIndex });
+  if (queue.index === nextIndex) return;
+  cachedQueue = { ...queue, index: nextIndex };
+  saveIndexOnly(nextIndex);
 }
 
-function appendRandomToQueue(currentId: string, randomId: string, dir: 'prev' | 'next') {
+function appendRandomToQueue(
+  currentId: string,
+  randomId: string,
+  dir: 'prev' | 'next',
+  commitIndex: boolean
+) {
   const existing = loadQueue();
   let ids: string[];
   let currentIdx: number;
@@ -173,19 +216,21 @@ function appendRandomToQueue(currentId: string, randomId: string, dir: 'prev' | 
 
   if (dir === 'next') {
     ids.push(randomId);
-    let nextIndex = ids.length - 1;
+    let nextIndex = commitIndex ? ids.length - 1 : currentIdx;
     if (ids.length > MAX_QUEUE_LEN) {
       const drop = ids.length - MAX_QUEUE_LEN;
       ids = ids.slice(drop);
-      nextIndex -= drop;
+      nextIndex = Math.max(0, nextIndex - drop);
     }
     saveQueue({ ids, index: nextIndex, continuation: existing?.continuation });
   } else {
     ids.unshift(randomId);
+    let nextIndex = commitIndex ? 0 : currentIdx + 1;
     if (ids.length > MAX_QUEUE_LEN) {
       ids = ids.slice(0, MAX_QUEUE_LEN);
+      nextIndex = Math.min(nextIndex, ids.length - 1);
     }
-    saveQueue({ ids, index: 0, continuation: existing?.continuation });
+    saveQueue({ ids, index: nextIndex, continuation: existing?.continuation });
   }
 }
 
@@ -194,22 +239,22 @@ export interface AdjacentArchiveResult {
   isRandom: boolean;
 }
 
-/**
- * Resolves the prev/next archive according to:
- * 1) Current library list ordering (if currentId is present and has a neighbor in dir)
- * 2) When moving next at the end of loaded pages and continuation metadata indicates more pages,
- *    lazily fetch the next page from the server and extend the queue seamlessly
- * 3) Random archive fallback whenever at the true list boundary, queue is absent, or currentId is missing
- */
-export async function resolveAdjacentArchive(
+export interface ResolveAdjacentOptions {
+  commitIndex?: boolean;
+}
+
+async function resolveAdjacentArchiveUnlocked(
   currentId: string,
   dir: 'prev' | 'next',
   fetchRandom: () => Promise<Archive[]>,
-  fetchNextPage?: (continuation: ReadingQueueContinuation) => Promise<SearchResponse>
+  fetchNextPage?: (continuation: ReadingQueueContinuation) => Promise<SearchResponse>,
+  opts?: ResolveAdjacentOptions
 ): Promise<AdjacentArchiveResult | null> {
+  const commitIndex = opts?.commitIndex !== false;
+
   const queued = peekAdjacentFromQueue(currentId, dir);
-  if (queued) {
-    commitQueueIndex(queued.nextIndex);
+  if (queued && queued.id !== currentId) {
+    if (commitIndex) commitQueueIndex(queued.nextIndex);
     return { id: queued.id, isRandom: false };
   }
 
@@ -217,6 +262,7 @@ export async function resolveAdjacentArchive(
   if (dir === 'next' && fetchNextPage) {
     const queue = loadQueue();
     if (queue && queue.continuation && queue.ids.includes(currentId)) {
+      const currentIdx = resolveQueueIndex(queue, currentId);
       let cont: ReadingQueueContinuation | undefined = { ...queue.continuation };
       let ids = [...queue.ids];
       const existingSet = new Set(ids);
@@ -250,7 +296,7 @@ export async function resolveAdjacentArchive(
             : { ...activeCont, nextStart, total: totalFiltered };
 
         if (added.length > 0) {
-          const nextIndex = ids.length;
+          const nextIndex = commitIndex ? ids.length : currentIdx;
           ids = [...ids, ...added];
           let adjustedIndex = nextIndex;
           if (ids.length > MAX_QUEUE_LEN) {
@@ -268,12 +314,31 @@ export async function resolveAdjacentArchive(
   }
 
   const candidates = await fetchRandom();
-  const valid = candidates.filter((a) => a.id !== currentId);
+  const valid = candidates.filter((a) => a.id && a.id !== currentId);
   if (valid.length === 0) return null;
 
   const picked = valid[0];
-  appendRandomToQueue(currentId, picked.id, dir);
+  appendRandomToQueue(currentId, picked.id, dir, commitIndex);
   return { id: picked.id, isRandom: true };
+}
+
+/**
+ * Resolves the prev/next archive according to:
+ * 1) Current library list ordering (if currentId is present and has a neighbor in dir)
+ * 2) When moving next at the end of loaded pages and continuation metadata indicates more pages,
+ *    lazily fetch the next page from the server and extend the queue seamlessly
+ * 3) Random archive fallback whenever at the true list boundary, queue is absent, or currentId is missing
+ */
+export function resolveAdjacentArchive(
+  currentId: string,
+  dir: 'prev' | 'next',
+  fetchRandom: () => Promise<Archive[]>,
+  fetchNextPage?: (continuation: ReadingQueueContinuation) => Promise<SearchResponse>,
+  opts?: ResolveAdjacentOptions
+): Promise<AdjacentArchiveResult | null> {
+  return runSerialized(() =>
+    resolveAdjacentArchiveUnlocked(currentId, dir, fetchRandom, fetchNextPage, opts)
+  );
 }
 
 export interface EnsureAdjacentCommittedOptions {
@@ -289,13 +354,9 @@ const ensureAdjacentInFlight = new Map<
 >();
 
 /**
- * Commits any missing neighbours of `currentId` into the queue, resolving
- * each missing side through the same queued → continuation → random order
- * as click-time navigation. Used when the end-page overlay opens so the
- * previewed thumbnails are the actual destinations. Once committed, the
- * neighbours stay stable across dismiss/reopen (no re-roll). Concurrent
- * calls for the same archive share one in-flight promise; a failure on one
- * side does not stop the other side from being attempted.
+ * Commits any missing neighbours of `currentId` into the queue without moving
+ * `queue.index`, resolving each missing side through the same queued →
+ * continuation → random order as click-time navigation.
  */
 export function ensureAdjacentCommitted(
   currentId: string,
@@ -304,7 +365,7 @@ export function ensureAdjacentCommitted(
   const existing = ensureAdjacentInFlight.get(currentId);
   if (existing) return existing;
 
-  const promise = (async () => {
+  const promise = runSerialized(async () => {
     const first: 'prev' | 'next' = opts.priorityDir === 'next' ? 'next' : 'prev';
     const order: Array<'prev' | 'next'> = [first, first === 'prev' ? 'next' : 'prev'];
 
@@ -313,12 +374,10 @@ export function ensureAdjacentCommitted(
       if (dir === 'prev' ? before.prevId : before.nextId) continue;
 
       try {
-        await resolveAdjacentArchive(
+        await resolveAdjacentArchiveUnlocked(
           currentId,
           dir,
           async () => {
-            // Exclude the current archive and its known neighbours so the
-            // second side does not commit the same random pick as the first.
             const neighbours = peekAdjacentIdsFromQueue(currentId);
             const excluded = new Set(
               [currentId, neighbours.prevId, neighbours.nextId].filter(
@@ -328,7 +387,8 @@ export function ensureAdjacentCommitted(
             const candidates = await opts.fetchRandom();
             return candidates.filter((a) => !excluded.has(a.id));
           },
-          opts.fetchNextPage
+          opts.fetchNextPage,
+          { commitIndex: false }
         );
       } catch {
         // Leave this side unresolved; the other side is still attempted and
@@ -337,7 +397,7 @@ export function ensureAdjacentCommitted(
     }
 
     return peekAdjacentIdsFromQueue(currentId);
-  })();
+  });
 
   ensureAdjacentInFlight.set(currentId, promise);
   const clearInFlight = () => {

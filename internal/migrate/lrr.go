@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"runtime"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"nana/internal/archive"
@@ -31,6 +33,47 @@ type LRRBackupArchive struct {
 	Progress int64            `json:"progress,omitempty"`
 	IsNew    *bool            `json:"isnew,omitempty"`
 	Toc      []model.TocEntry `json:"toc,omitempty"`
+}
+
+func (a *LRRBackupArchive) UnmarshalJSON(data []byte) error {
+	type rawArchive struct {
+		ArcID    string           `json:"arcid"`
+		Title    string           `json:"title"`
+		Filename string           `json:"filename"`
+		Summary  string           `json:"summary"`
+		Tags     string           `json:"tags"`
+		Progress int64            `json:"progress,omitempty"`
+		IsNew    json.RawMessage  `json:"isnew,omitempty"`
+		Toc      []model.TocEntry `json:"toc,omitempty"`
+	}
+	var ra rawArchive
+	if err := json.Unmarshal(data, &ra); err != nil {
+		return err
+	}
+	a.ArcID = ra.ArcID
+	a.Title = ra.Title
+	a.Filename = ra.Filename
+	a.Summary = ra.Summary
+	a.Tags = ra.Tags
+	a.Progress = ra.Progress
+	a.Toc = ra.Toc
+	a.IsNew = nil
+	if len(ra.IsNew) > 0 {
+		s := strings.TrimSpace(string(ra.IsNew))
+		if s != "" && s != "null" {
+			switch strings.ToLower(strings.Trim(s, `"`)) {
+			case "true", "1":
+				v := true
+				a.IsNew = &v
+			case "false", "0":
+				v := false
+				a.IsNew = &v
+			default:
+				return fmt.Errorf("invalid isnew value: %s", s)
+			}
+		}
+	}
+	return nil
 }
 
 type LRRBackupCategory struct {
@@ -96,13 +139,15 @@ func FixDoubleEncodedUTF8(s string) string {
 func ImportLRRBackup(ctx context.Context, backupPath string, st *store.Store, sc *scanner.Scanner) (ImportReport, error) {
 	var report ImportReport
 
-	rawJSON, err := os.ReadFile(backupPath)
+	f, err := os.Open(backupPath)
 	if err != nil {
 		return report, fmt.Errorf("read backup %q: %w", backupPath, err)
 	}
 	var backup LRRBackup
-	if err := json.Unmarshal(rawJSON, &backup); err != nil {
-		return report, fmt.Errorf("parse backup json: %w", err)
+	decErr := json.NewDecoder(f).Decode(&backup)
+	_ = f.Close()
+	if decErr != nil {
+		return report, fmt.Errorf("parse backup json: %w", decErr)
 	}
 
 	// 1. Ensure all local CBZ files are indexed in SQLite with their new IDs.
@@ -126,18 +171,65 @@ func ImportLRRBackup(ctx context.Context, backupPath string, st *store.Store, sc
 	}
 	legacyToRecs := make(map[string][]store.ArchiveRecord, len(recs))
 	stemToRecs := make(map[string][]store.ArchiveRecord, len(recs))
+	var hashTargets []store.ArchiveRecord
 	for _, rec := range recs {
-		abs, err := sc.Root().AbsPath(rec.RelPath)
-		if err != nil {
-			continue
-		}
-		if rec.Extension != archive.DirExtension {
-			if legacyID, err := archive.ComputeLegacyLRRArcID(abs); err == nil {
-				legacyToRecs[legacyID] = append(legacyToRecs[legacyID], rec)
-			}
-		}
 		stem := recordStem(rec)
 		stemToRecs[strings.ToLower(stem)] = append(stemToRecs[strings.ToLower(stem)], rec)
+		if rec.Extension != archive.DirExtension {
+			hashTargets = append(hashTargets, rec)
+		}
+	}
+	if len(hashTargets) > 0 {
+		type hashResult struct {
+			legacyID string
+			rec      store.ArchiveRecord
+		}
+		workers := min(max(runtime.GOMAXPROCS(0), 2), 4)
+		jobsCh := make(chan store.ArchiveRecord, workers*4)
+		resCh := make(chan hashResult, workers*4)
+		var wg sync.WaitGroup
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for rec := range jobsCh {
+					if ctx.Err() != nil {
+						return
+					}
+					abs, err := sc.Root().AbsPath(rec.RelPath)
+					if err != nil {
+						continue
+					}
+					if legacyID, err := archive.ComputeLegacyLRRArcID(abs); err == nil {
+						select {
+						case resCh <- hashResult{legacyID: legacyID, rec: rec}:
+						case <-ctx.Done():
+							return
+						}
+					}
+				}
+			}()
+		}
+		go func() {
+			defer close(jobsCh)
+			for _, rec := range hashTargets {
+				select {
+				case jobsCh <- rec:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+		go func() {
+			wg.Wait()
+			close(resCh)
+		}()
+		for hr := range resCh {
+			legacyToRecs[hr.legacyID] = append(legacyToRecs[hr.legacyID], hr.rec)
+		}
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
 	}
 
 	// 3. Match backup archives to new immutable public IDs and apply metadata.
@@ -147,7 +239,6 @@ func ImportLRRBackup(ctx context.Context, backupPath string, st *store.Store, sc
 	resolveRecord := func(ba LRRBackupArchive) (store.ArchiveRecord, bool) {
 		fixedName := strings.ToLower(strings.TrimSpace(FixDoubleEncodedUTF8(ba.Filename)))
 		if cands := legacyToRecs[ba.ArcID]; len(cands) > 0 {
-			// If duplicate files share the same 512KB SHA-1, disambiguate by filename stem first.
 			for _, c := range cands {
 				stem := strings.ToLower(recordStem(c))
 				if !usedNewID[c.PublicID] && fixedName != "" && stem == fixedName {
@@ -159,9 +250,8 @@ func ImportLRRBackup(ctx context.Context, backupPath string, st *store.Store, sc
 					return c, true
 				}
 			}
-			return cands[0], true
+			return store.ArchiveRecord{}, false
 		}
-		// Fallback: exact stem match if only one candidate exists.
 		if fixedName != "" {
 			if cands := stemToRecs[fixedName]; len(cands) == 1 && !usedNewID[cands[0].PublicID] {
 				return cands[0], true
@@ -171,6 +261,9 @@ func ImportLRRBackup(ctx context.Context, backupPath string, st *store.Store, sc
 	}
 
 	for _, ba := range backup.Archives {
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
 		rec, ok := resolveRecord(ba)
 		if !ok {
 			report.ArchivesUnmatched++
@@ -183,7 +276,11 @@ func ImportLRRBackup(ctx context.Context, backupPath string, st *store.Store, sc
 		title := FixDoubleEncodedUTF8(ba.Title)
 		summary := FixDoubleEncodedUTF8(ba.Summary)
 		tags := FixDoubleEncodedUTF8(ba.Tags)
-		if err := st.UpdateArchiveMetadata(ctx, rec.PublicID, &title, &tags, &summary); err != nil {
+		var tagsPtr *string
+		if strings.TrimSpace(tags) != "" {
+			tagsPtr = &tags
+		}
+		if err := st.UpdateArchiveMetadata(ctx, rec.PublicID, &title, tagsPtr, &summary); err != nil {
 			return report, fmt.Errorf("update archive %s: %w", rec.PublicID, err)
 		}
 		if ba.Progress > 0 {
@@ -192,16 +289,23 @@ func ImportLRRBackup(ctx context.Context, backupPath string, st *store.Store, sc
 			}
 		}
 		if ba.IsNew != nil {
-			_ = st.SetIsNew(ctx, rec.PublicID, *ba.IsNew)
+			if err := st.SetIsNew(ctx, rec.PublicID, *ba.IsNew); err != nil {
+				return report, fmt.Errorf("set isnew %s: %w", rec.PublicID, err)
+			}
 		}
 		for _, toc := range ba.Toc {
-			_ = st.UpsertToc(ctx, rec.PublicID, toc.Page, FixDoubleEncodedUTF8(toc.Name))
+			if err := st.UpsertToc(ctx, rec.PublicID, toc.Page, FixDoubleEncodedUTF8(toc.Name)); err != nil {
+				return report, fmt.Errorf("upsert toc %s page %d: %w", rec.PublicID, toc.Page, err)
+			}
 		}
 	}
 
 	// 4. Import favorites from static favorite categories only; skip other categories and tankoubons.
 	favoritedIDs := make(map[string]struct{})
 	for _, bc := range backup.Categories {
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
 		name := FixDoubleEncodedUTF8(bc.Name)
 		search := strings.TrimSpace(FixDoubleEncodedUTF8(bc.Search))
 		if search != "" || !strings.Contains(strings.ToLower(name), "favorite") {

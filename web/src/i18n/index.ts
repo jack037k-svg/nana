@@ -5,6 +5,18 @@ import type { CountUnit, LanguageSetting, Locale, MessageParams } from './types'
 
 export type { CountUnit, LanguageSetting, Locale, MessageKey, MessageParams };
 
+type ExtractPlaceholders<S extends string> =
+  S extends `${string}{${infer Param}}${infer Rest}`
+    ? Param | ExtractPlaceholders<Rest>
+    : never;
+
+export type TranslateArgs<K extends MessageKey> =
+  [MessageKey] extends [K]
+    ? [params?: MessageParams]
+    : [ExtractPlaceholders<(typeof en)[K]>] extends [never]
+      ? [params?: MessageParams]
+      : [params: Record<ExtractPlaceholders<(typeof en)[K]>, string | number>];
+
 const DICTIONARIES: Partial<Record<Locale, Record<MessageKey, string>>> = {
   en,
 };
@@ -17,8 +29,13 @@ const LOCALE_LOADERS: Partial<Record<Locale, () => Promise<Record<MessageKey, st
 };
 
 const inflightLoads = new Map<Locale, Promise<void>>();
+let lastLoadedLocale: Locale = 'en';
 let localeVersion = 0;
 const localeListeners = new Set<() => void>();
+
+function resolveEffectiveLocale(requested: Locale): Locale {
+  return DICTIONARIES[requested] ? requested : lastLoadedLocale;
+}
 
 function subscribeLocaleVersion(cb: () => void): () => void {
   localeListeners.add(cb);
@@ -32,7 +49,10 @@ function getLocaleVersion(): number {
 }
 
 export function ensureLocaleLoaded(locale: Locale): Promise<void> {
-  if (DICTIONARIES[locale]) return Promise.resolve();
+  if (DICTIONARIES[locale]) {
+    if (getCurrentLocale() === locale) lastLoadedLocale = locale;
+    return Promise.resolve();
+  }
   const loader = LOCALE_LOADERS[locale];
   if (!loader) return Promise.resolve();
 
@@ -42,6 +62,7 @@ export function ensureLocaleLoaded(locale: Locale): Promise<void> {
   const promise = loader()
     .then((dict) => {
       DICTIONARIES[locale] = dict;
+      if (getCurrentLocale() === locale) lastLoadedLocale = locale;
       localeVersion += 1;
       localeListeners.forEach((cb) => cb());
     })
@@ -59,7 +80,14 @@ export async function loadAllLocales(): Promise<void> {
 
 if (typeof window !== 'undefined') {
   subscribeSettings(() => {
-    void ensureLocaleLoaded(getCurrentLocale());
+    const next = getCurrentLocale();
+    if (DICTIONARIES[next]) {
+      lastLoadedLocale = next;
+      return;
+    }
+    void ensureLocaleLoaded(next).catch(() => {
+      // Keep lastLoadedLocale active; next switch or reload can retry.
+    });
   });
 }
 
@@ -86,7 +114,7 @@ function getNumberFormatter(locale: Locale): Intl.NumberFormat {
 function getCollator(locale: Locale): Intl.Collator {
   let col = collators.get(locale);
   if (!col) {
-    col = new Intl.Collator(locale);
+    col = new Intl.Collator(BCP47_LOCALE[locale]);
     collators.set(locale, col);
   }
   return col;
@@ -102,13 +130,17 @@ export function interpolate(template: string, params?: MessageParams): string {
   });
 }
 
-export function translate(locale: Locale, key: MessageKey, params?: MessageParams): string {
+export function translate<K extends MessageKey>(
+  locale: Locale,
+  key: K,
+  ...args: TranslateArgs<K>
+): string {
   const template = DICTIONARIES[locale]?.[key] ?? en[key];
-  return interpolate(template, params);
+  return interpolate(template, args[0]);
 }
 
-export function t(key: MessageKey, params?: MessageParams): string {
-  return translate(getCurrentLocale(), key, params);
+export function t<K extends MessageKey>(key: K, ...args: TranslateArgs<K>): string {
+  return translate(resolveEffectiveLocale(getCurrentLocale()), key, ...args);
 }
 
 export function formatNumber(value: number, locale: Locale = getCurrentLocale()): string {
@@ -207,7 +239,7 @@ export function formatCount(unit: CountUnit, count: number, locale: Locale = get
         case 'page':
           return singular ? `${num} page` : `${num} pages`;
         case 'column':
-          return `${count} cols`;
+          return singular ? `${num} col` : `${num} cols`;
         case 'second':
           return `${count} s`;
       }
@@ -217,13 +249,10 @@ export function formatCount(unit: CountUnit, count: number, locale: Locale = get
 
 const EXACT_API_ERROR_KEYS: Record<string, MessageKey> = {
   'not found': 'api.err.notFound',
-  'invalid json body': 'api.err.invalidJson',
-  'invalid job id': 'api.err.invalidJobId',
-  'invalid page': 'api.err.invalidPage',
   'page must be >= 1': 'api.err.pageMinOne',
-  'missing page path': 'api.err.missingPagePath',
   'missing file field': 'api.err.missingFile',
   'unsupported file type (only .cbz and .zip are supported)': 'api.err.unsupportedFileType',
+  'archive contains no supported image pages': 'api.err.emptyArchive',
   'job is not running': 'api.err.jobNotRunning',
   'invalid cache target': 'api.err.invalidCacheTarget',
   'interrupted by server restart': 'api.err.serverRestartInterrupted',
@@ -231,9 +260,6 @@ const EXACT_API_ERROR_KEYS: Record<string, MessageKey> = {
 
 const PREFIX_API_ERROR_KEYS: readonly [string, MessageKey][] = [
   ['invalid CBZ/ZIP archive:', 'api.err.invalidArchive'],
-  ['failed to read archive pages:', 'api.err.readPagesFailed'],
-  ['failed to generate thumbnail:', 'api.err.thumbFailed'],
-  ['backup failed:', 'api.err.backupFailed'],
 ];
 
 const CODE_API_ERROR_KEYS: Record<string, MessageKey> = {
@@ -243,6 +269,7 @@ const CODE_API_ERROR_KEYS: Record<string, MessageKey> = {
   archive_not_found: 'api.err.notFound',
   job_not_found: 'api.err.notFound',
   job_not_running: 'api.err.jobNotRunning',
+  conflict: 'api.err.conflict',
   payload_too_large: 'api.err.payloadTooLarge',
   unsupported_media_type: 'api.err.unsupportedFileType',
 };
@@ -263,13 +290,14 @@ export function translateErrorMessage(
   if (!raw) {
     return translate(locale, fallbackKey);
   }
-  const exactKey = EXACT_API_ERROR_KEYS[raw];
+  const normalized = raw.startsWith('invalid input: ') ? raw.slice('invalid input: '.length).trim() : raw;
+  const exactKey = EXACT_API_ERROR_KEYS[normalized];
   if (exactKey) {
     return translate(locale, exactKey);
   }
   for (const [prefix, key] of PREFIX_API_ERROR_KEYS) {
-    if (raw.startsWith(prefix)) {
-      const detail = raw.slice(prefix.length).trim();
+    if (normalized.startsWith(prefix)) {
+      const detail = normalized.slice(prefix.length).trim();
       const base = translate(locale, key);
       return detail ? `${base}: ${detail}` : base;
     }
@@ -287,27 +315,40 @@ export function useLocale(): Locale {
 export function useI18n() {
   const locale = useLocale();
   const version = useSyncExternalStore(subscribeLocaleVersion, getLocaleVersion);
+  const effectiveLocale = resolveEffectiveLocale(locale);
   const tr = useCallback(
-    (key: MessageKey, params?: MessageParams) => translate(locale, key, params),
-    [locale, version]
+    <K extends MessageKey>(key: K, ...args: TranslateArgs<K>) => {
+      void version;
+      return translate(effectiveLocale, key, ...args);
+    },
+    [effectiveLocale, version]
   );
-  const fmtNum = useCallback((value: number) => formatNumber(value, locale), [locale]);
-  const cmpStr = useCallback((a: string, b: string) => compareStrings(a, b, locale), [locale]);
-  const fmtCount = useCallback((unit: CountUnit, count: number) => formatCount(unit, count, locale), [locale]);
+  const fmtNum = useCallback((value: number) => formatNumber(value, effectiveLocale), [effectiveLocale]);
+  const cmpStr = useCallback(
+    (a: string, b: string) => compareStrings(a, b, effectiveLocale),
+    [effectiveLocale]
+  );
+  const fmtCount = useCallback(
+    (unit: CountUnit, count: number) => formatCount(unit, count, effectiveLocale),
+    [effectiveLocale]
+  );
   const trErr = useCallback(
-    (err: unknown, fallbackKey: MessageKey) => translateErrorMessage(err, fallbackKey, locale),
-    [locale, version]
+    (err: unknown, fallbackKey: MessageKey) => {
+      void version;
+      return translateErrorMessage(err, fallbackKey, effectiveLocale);
+    },
+    [effectiveLocale, version]
   );
 
   return useMemo(
     () => ({
-      locale,
+      locale: effectiveLocale,
       t: tr,
       formatNumber: fmtNum,
       compareStrings: cmpStr,
       formatCount: fmtCount,
       translateError: trErr,
     }),
-    [locale, tr, fmtNum, cmpStr, fmtCount, trErr]
+    [effectiveLocale, tr, fmtNum, cmpStr, fmtCount, trErr]
   );
 }

@@ -51,14 +51,18 @@ export function useVerticalScrollController({
     onPageChange,
     onReachStart,
     onReachEnd,
+    onInteractionChange,
   });
-  latestRef.current = {
-    pageCount,
-    currentPage,
-    onPageChange,
-    onReachStart,
-    onReachEnd,
-  };
+  useEffect(() => {
+    latestRef.current = {
+      pageCount,
+      currentPage,
+      onPageChange,
+      onReachStart,
+      onReachEnd,
+      onInteractionChange,
+    };
+  });
 
   const resetEndTriggered = useCallback(() => {
     endTriggeredRef.current = false;
@@ -81,7 +85,7 @@ export function useVerticalScrollController({
       latestRef.current.onPageChange(clamped);
       anchor.lockAnchorToPage(clamped);
     },
-    [anchor.lockAnchorToPage]
+    [anchor]
   );
 
   const triggerVerticalStep = useCallback(
@@ -111,7 +115,7 @@ export function useVerticalScrollController({
       }
       jumpToTargetPage(step.page);
     },
-    [anchor.getPageSpan, anchor.releaseAnchorLock, anchor.scrollerRef, jumpToTargetPage]
+    [anchor, jumpToTargetPage]
   );
 
   useEffect(() => {
@@ -128,34 +132,15 @@ export function useVerticalScrollController({
     const scroller = anchor.scrollerRef.current;
     if (!scroller) return;
 
-    const prog = anchor.programmaticTargetRef.current;
-    if (prog) {
-      if (performance.now() <= prog.expiresAt && Math.abs(scroller.scrollTop - prog.top) <= 2) {
-        anchor.lastScrollHeightRef.current = scroller.scrollHeight;
-        return;
-      }
-      anchor.programmaticTargetRef.current = null;
+    if (anchor.processScrollEvent(scroller)) {
+      return;
     }
-
-    if (anchor.anchorLockRef.current !== null) {
-      if (
-        anchor.lastScrollHeightRef.current > 0 &&
-        Math.abs(scroller.scrollHeight - anchor.lastScrollHeightRef.current) >= 0.5
-      ) {
-        anchor.lastScrollHeightRef.current = scroller.scrollHeight;
-        anchor.alignToPage(anchor.anchorLockRef.current);
-        return;
-      }
-      anchor.anchorLockRef.current = null;
-    }
-
-    anchor.lastScrollHeightRef.current = scroller.scrollHeight;
 
     if (scrollRafRef.current !== null) return;
     scrollRafRef.current = requestAnimationFrame(() => {
       scrollRafRef.current = null;
       const el = anchor.scrollerRef.current;
-      if (!el || anchor.anchorLockRef.current !== null) return;
+      if (!el || anchor.isAnchorLocked()) return;
       const count = latestRef.current.pageCount;
       if (count <= 0) return;
       const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
@@ -165,14 +150,15 @@ export function useVerticalScrollController({
         latestRef.current.onPageChange(nextPage);
       }
     });
-  }, [
-    anchor.alignToPage,
-    anchor.anchorLockRef,
-    anchor.getPageSpan,
-    anchor.lastScrollHeightRef,
-    anchor.programmaticTargetRef,
-    anchor.scrollerRef,
-  ]);
+  }, [anchor]);
+
+  const handleInteractionChange = useCallback(
+    (active: boolean) => {
+      anchor.setUserScrolling(active);
+      latestRef.current.onInteractionChange?.(active);
+    },
+    [anchor]
+  );
 
   useVerticalAutoScroll({
     scrollerRef: anchor.scrollerRef,
@@ -194,7 +180,7 @@ export function useVerticalScrollController({
     onToggleHud,
     onReachStart,
     onReachEnd,
-    onInteractionChange,
+    onInteractionChange: handleInteractionChange,
   });
 
   return {

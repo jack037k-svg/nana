@@ -145,7 +145,7 @@ func TestTitleSourceAutoAndManualProtection(t *testing.T) {
 	}
 
 	// Reapplying rules updates auto title and syncs FTS.
-	if err := st.ApplyAutoTagsBatch(ctx, []AutoRuleUpdate{{
+	if _, err := st.ApplyAutoTagsBatch(ctx, []AutoRuleUpdate{{
 		InternalID: rec.InternalID,
 		Title:      "Morning Light",
 		AutoTags:   model.ParseTags("artist:Author One, date:2025-06"),
@@ -169,7 +169,7 @@ func TestTitleSourceAutoAndManualProtection(t *testing.T) {
 	if err := st.UpdateArchiveMetadata(ctx, pubID, &manualTitle, nil, nil); err != nil {
 		t.Fatalf("UpdateArchiveMetadata manual title: %v", err)
 	}
-	if err := st.ApplyAutoTagsBatch(ctx, []AutoRuleUpdate{{
+	if _, err := st.ApplyAutoTagsBatch(ctx, []AutoRuleUpdate{{
 		InternalID: rec.InternalID,
 		Title:      "Should Not Replace Manual",
 		AutoTags:   model.ParseTags("artist:Author One, date:2025-06"),

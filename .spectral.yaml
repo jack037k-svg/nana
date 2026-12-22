@@ -3,4 +3,5 @@ rules:
   info-contact: off
   info-description: error
   operation-description: error
-  tag-description: off
+  operation-operationId: error
+  tag-description: error

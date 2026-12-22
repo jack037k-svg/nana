@@ -159,7 +159,8 @@ When a path relative to `NANA_CONTENT_DIR` is passed in, `nana` preprocesses it 
 - Example: with `NANA_CONTENT_DIR=/content` and file `/content/doujinshi/minazuki/(C108) [Atelier (Minazuki)] Artwork.cbz`:
   - `slashPath` (input for `target: "relpath"`): `doujinshi/minazuki/(C108) [Atelier (Minazuki)] Artwork.cbz`
   - `dirs` (input array for `pathSegments`): `["doujinshi", "minazuki"]`
-  - `stem` (input for `target: "filename"`, extension removed): `(C108) [Atelier (Minazuki)] Artwork`
+  - `stem` (input for `target: "filename"`, extension removed only for supported archive extensions `.cbz` / `.zip`): `(C108) [Atelier (Minazuki)] Artwork`
+  - **Image folders**: Directory-based archives preserve their full folder name as `stem` (e.g., `Vol. 1.5` is not truncated at `.5`).
 - For a file directly in the content root (e.g., `Artwork.cbz`), `dirs` is an empty array `[]`.
 
 ### Evaluation Order (Strictly Top-to-Bottom)
@@ -275,6 +276,7 @@ You can use any custom namespace, but the following standard namespaces unlock d
 
 | Namespace | UI Label | Special Behavior |
 | :--- | :--- | :--- |
+| `category` | Category | Dedicated display label for top-level categories |
 | `artist` | Artist | Powers the home "Random Artists" shelves and the Artists page; prioritized first in tag lists |
 | `group` | Group / Circle | Prioritized near the top of tag lists |
 | `parody` | Parody | Prioritized near the top of tag lists |
@@ -287,13 +289,18 @@ You can use any custom namespace, but the following standard namespaces unlock d
 
 > **Note (`untaggedonly` filter)**: Archives that have no tags other than `date_added`, `source`, `artist`, and `language` are treated as "Untagged".
 
-### Manual Edit Protection (`auto` / `manual` / `suppressed`)
-- Tags extracted by `rules.json` are stored with `source = 'auto'`.
-- Tags manually added in the UI are stored as `manual`; auto-tags explicitly deleted by the user are recorded as `suppressed`.
+### Tag Provenance, Hidden Tags & Aliases (`auto` / `manual` / `tagger` / `suppressed`)
+- Every link in `archive_tags` records a `source` value with precedence **`manual` > `suppressed` > `tagger` > `auto`**:
+  - `auto`: Tags extracted by `rules.json`.
+  - `manual`: Tags added by the user in the UI or imported from metadata backups.
+  - `tagger`: Tags reconciled from external taggers. Newly created `tagger`-only tags default to **globally hidden** (`is_hidden = 1`) until explicitly shown in the Tags UI.
+  - `suppressed`: Auto or tagger tags explicitly removed by the user.
 - When you modify rules and run `reapply-rules`:
   - Old `auto` tags no longer produced by the new rules are removed.
   - Newly matched tags are added as `auto`.
-  - **`manual` and `suppressed` tags are never overwritten or restored.**
+  - **`manual`, `tagger`, `suppressed`, and reserved `date_added` tags are never overwritten or restored.**
+- **Global Hidden Tags (`is_hidden`)**: Hidden tags are excluded from default display and replacement edits until toggled back to visible individually or via bulk visibility rules (reserved `date_added` tags cannot be hidden).
+- **Tag Merge Aliases (`tag_aliases`)**: Merging or bulk-converting tags rewrites existing assignments (resolving collisions by `manual > suppressed > tagger > auto`) and records permanent aliases so future scans, rule applications, and taggers map the old name to the target tag.
 
 ---
 
@@ -498,6 +505,19 @@ Handles names like `(C108) [Circle (Artist)] Title (Parody) [English].cbz` or `�
 ### Pattern E: Mixed Depth + Leading Dates + Trailing Page Count Stripping + `keepTitleIf` + `testCases` (Recommended)
 
 Combines `comics/<artist>/...` (folder = artist) and `artbooks/[artist] ...` (filename prefix = artist), extracts and strips leading `YYYY-MM(-DD)` dates (preserving date-only or `Part 10`-only titles via `keepTitleIf`), and strips trailing `[120P]` without tagging. See [rules.example.json](../rules.example.json) for the complete ready-to-use example.
+
+---
+
+### Pattern F: Photo Collections Coexisting with Pattern E
+
+For real-photo archives stored as `photo/<Studio>/<Person> - <Title>.cbz` alongside an existing Pattern E library, add only three `relpath`-scoped rules (see `photo-person-first`, `photo-person-second`, and `photo-date-after-person` in [rules.example.json](../rules.example.json)):
+
+- The studio folder needs no new rule: the existing `folder-artist-fallback` already tags the second path segment as `artist`, so photo studios and comic authors share the creator-side `artist` namespace.
+- `person` is a new custom namespace for the photographed subject, kept separate from `artist` (creator). Only the first one or two names before the ` - ` separator are extracted automatically; a third person or a person in a separator-less filename (treated wholly as the title) is added manually in the UI.
+- Titles are intentionally not stripped: `photo-person-*` rules tag without `stripFromTitle`, so the display title remains `Person - Title`. A generic title-stripping rule would also cut subtitles in other categories (e.g. `Title - Part 2`), which the coexisting test cases in `rules.example.json` guard against.
+- The category folder name is matched literally as `photo`; change the prefix in the three rules if your top-level folder differs. The depth is fixed at `photo/<Studio>/<file>` — deeper paths simply fall back to title-only extraction.
+
+Spelling variants of person/studio names are unified with the tag merge UI (Settings/Tags → convert & merge) rather than by renaming files; merges are permanent, so only merge names that are certainly the same person.
 
 ---
 

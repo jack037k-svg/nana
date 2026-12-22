@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -38,6 +39,17 @@ func (m *Manager) PageThumbPath(publicID string, page int) string {
 func (m *Manager) CoverExists(publicID string) bool {
 	st, err := os.Stat(m.CoverPath(publicID))
 	return err == nil && st.Size() > 0
+}
+
+// RemoveCover deletes only the persistent cover thumbnail for an archive.
+func (m *Manager) RemoveCover(publicID string) {
+	if !thumbPublicIDPattern.MatchString(publicID) {
+		return
+	}
+	mu := m.coverLockFor(publicID)
+	mu.Lock()
+	_ = os.Remove(m.CoverPath(publicID))
+	mu.Unlock()
 }
 
 // RemoveArchiveThumbs deletes cover and cached page thumbnails for a removed archive.
@@ -175,6 +187,7 @@ func (m *Manager) ClearPageCache() (int, int64, error) {
 		}
 		return nil
 	})
+	m.estimatedPageBytes.Store(0)
 	m.ReleaseMemory()
 	return removed, freed, err
 }
@@ -210,6 +223,7 @@ func (m *Manager) PruneOrphanThumbs(knownIDs map[string]struct{}) (int, int64, e
 
 	err1 := pruneDir(m.coversDir, coverPublicIDFromName)
 	err2 := pruneDir(m.pagesDir, pageThumbPublicIDFromName)
+	m.estimatedPageBytes.Store(0)
 	m.ReleaseMemory()
 	return removed, freed, errors.Join(err1, err2)
 }
@@ -251,11 +265,22 @@ func (m *Manager) writeFileAtomic(dstPath string, data []byte) error {
 		_ = os.Remove(tmpName)
 		return err
 	}
-	if err := os.Rename(tmpName, dstPath); err != nil {
-		_ = os.Remove(tmpName)
-		return err
+	var renameErr error
+	attempts := 1
+	if runtime.GOOS == "windows" {
+		attempts = 5
 	}
-	return nil
+	for i := 0; i < attempts; i++ {
+		renameErr = os.Rename(tmpName, dstPath)
+		if renameErr == nil {
+			return nil
+		}
+		if i+1 < attempts {
+			time.Sleep(time.Duration(i+1) * 15 * time.Millisecond)
+		}
+	}
+	_ = os.Remove(tmpName)
+	return renameErr
 }
 
 func (m *Manager) schedulePrunePageCache() {
@@ -285,12 +310,21 @@ func (m *Manager) prunePageCache() {
 	}
 	var entries []fileEntry
 	var total int64
+	staleCutoff := time.Now().Add(-1 * time.Hour)
 
 	_ = filepath.WalkDir(m.pagesDir, func(p string, d fs.DirEntry, err error) error {
 		if m.bgCtx.Err() != nil {
 			return filepath.SkipAll
 		}
 		if err != nil || d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if strings.HasPrefix(name, ".thumb-") && strings.HasSuffix(name, ".tmp") {
+			// Skip active in-flight temp files; sweep only orphaned stale temps.
+			if info, infoErr := d.Info(); infoErr == nil && info.ModTime().Before(staleCutoff) {
+				_ = os.Remove(p)
+			}
 			return nil
 		}
 		info, err := d.Info()
@@ -303,11 +337,15 @@ func (m *Manager) prunePageCache() {
 		return nil
 	})
 
-	if m.bgCtx.Err() != nil || total <= m.pageCacheLimit {
+	if m.bgCtx.Err() != nil {
+		return
+	}
+	m.lastPruneUnix.Store(time.Now().Unix())
+	if total <= m.pageCacheLimit {
+		m.estimatedPageBytes.Store(total)
 		return
 	}
 
-	// Evict oldest files down to 80% of limit.
 	target := (m.pageCacheLimit * 8) / 10
 	slices.SortFunc(entries, func(a, b fileEntry) int {
 		return cmp.Compare(a.mtime.UnixNano(), b.mtime.UnixNano())
@@ -320,4 +358,5 @@ func (m *Manager) prunePageCache() {
 			total -= e.size
 		}
 	}
+	m.estimatedPageBytes.Store(total)
 }

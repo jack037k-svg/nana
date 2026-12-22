@@ -12,22 +12,33 @@ import (
 	"nana/internal/thumb"
 )
 
+const defaultMaxUploadBytes int64 = 2048 << 20
+
 // Server wires HTTP routes for nana's standalone Go + SQLite backend.
 type Server struct {
-	store  *store.Store
-	pool   *archive.Pool
-	thumbs *thumb.Manager
-	lib    *library.Service
-	api    huma.API
+	store          *store.Store
+	pool           *archive.Pool
+	thumbs         *thumb.Manager
+	lib            *library.Service
+	api            huma.API
+	maxUploadBytes int64
 }
 
 // NewServer creates a new standalone API server.
 func NewServer(st *store.Store, pool *archive.Pool, thumbs *thumb.Manager, lib *library.Service) *Server {
 	return &Server{
-		store:  st,
-		pool:   pool,
-		thumbs: thumbs,
-		lib:    lib,
+		store:          st,
+		pool:           pool,
+		thumbs:         thumbs,
+		lib:            lib,
+		maxUploadBytes: defaultMaxUploadBytes,
+	}
+}
+
+// SetMaxUploadBytes overrides the maximum accepted uploaded file size in bytes.
+func (s *Server) SetMaxUploadBytes(n int64) {
+	if n > 0 {
+		s.maxUploadBytes = n
 	}
 }
 
@@ -41,7 +52,7 @@ Conventions: all timestamps are Unix seconds (int64). Arrays are always present 
 func (s *Server) Register(mux *http.ServeMux) {
 	installProblemFactory()
 
-	config := huma.DefaultConfig("nana API", "1.0.0")
+	config := huma.DefaultConfig("nana API", library.AppVersion)
 	config.Info.Description = apiDescription
 	config.Tags = []*huma.Tag{
 		{Name: "Archives", Description: "Library archives, pages, thumbnails, downloads and metadata"},

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Folder, Play, RefreshCw, Shuffle, Sparkles, Star, Tag, UserRound } from 'lucide-react';
+import { AlertTriangle, RefreshCw, UserRound } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import type { HomeShelf, HomeShelfSort } from '@/api/types';
 import { HorizontalArchiveShelf } from '@/components/HorizontalArchiveShelf';
 import { SearchQueryChipInput } from '@/components/SearchQueryChipInput';
 import { isImeComposingEvent, useImeSyncedSearchQuery } from '@/hooks/useImeSyncedInput';
+import { useOutsideClick } from '@/hooks/useOutsideClick';
 import { useTagSuggestions } from '@/hooks/useTagSuggestions';
 import { useI18n } from '@/i18n';
 import {
@@ -32,6 +33,7 @@ import {
 import { extractCategoryStats } from '@/lib/tags';
 import { queryKeys } from '@/queries/keys';
 import { useContinueReading, useTagStats } from '@/queries/library';
+import { HomeShelfIcon } from './HomeShelfIcon';
 
 const NOOP = () => {};
 const PREVIEW_WIDTH_CLASS = 'w-[74px] sm:w-[86px]';
@@ -42,13 +44,7 @@ interface HomeShelfDetailEditorProps {
 }
 
 function previewIcon(shelf: HomeShelf) {
-  if (shelf.type === 'continue') return <Play className="h-3.5 w-3.5 fill-current" />;
-  if (shelf.type === 'random_artists') return <UserRound className="h-3.5 w-3.5" />;
-  if (shelf.favoriteOnly) return <Star className="h-3.5 w-3.5 fill-current" />;
-  if ((shelf.sort ?? 'dateAdded') === 'random') return <Shuffle className="h-3.5 w-3.5" />;
-  if (shelf.sort === 'dateAdded' || shelf.newOnly) return <Sparkles className="h-3.5 w-3.5" />;
-  if (shelf.category?.trim()) return <Folder className="h-3.5 w-3.5" />;
-  return <Tag className="h-3.5 w-3.5" />;
+  return <HomeShelfIcon shelf={shelf} className="h-3.5 w-3.5" />;
 }
 
 export function HomeShelfDetailEditor({ draft, onChange }: HomeShelfDetailEditorProps) {
@@ -56,9 +52,14 @@ export function HomeShelfDetailEditor({ draft, onChange }: HomeShelfDetailEditor
   const [previewSeed, setPreviewSeed] = useState(1);
   const [excludeNext, setExcludeNext] = useState(false);
   const [filterFocused, setFilterFocused] = useState(false);
+  const filterContainerRef = useRef<HTMLDivElement>(null);
   const filterInputRef = useRef<HTMLInputElement>(null);
   const draftRef = useRef(draft);
-  draftRef.current = draft;
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
+  useOutsideClick(filterContainerRef, () => setFilterFocused(false), filterFocused);
 
   const {
     chips: filterChips,
@@ -173,7 +174,7 @@ export function HomeShelfDetailEditor({ draft, onChange }: HomeShelfDetailEditor
   );
 
   const { data: artistPreviewsRes, isLoading: isLoadingArtistPreview } = useQuery({
-    queryKey: queryKeys.homeArtistPreviews(artistPreviewQueries),
+    queryKey: queryKeys.homeArtistPreviews(limit, artistPreviewQueries),
     queryFn: () => api.getTagPreviews(artistPreviewQueries, limit),
     staleTime: 60_000,
     enabled: isArtists && artistPreviewQueries.length > 0,
@@ -356,7 +357,7 @@ export function HomeShelfDetailEditor({ draft, onChange }: HomeShelfDetailEditor
           </label>
 
           {/* Tag / Search query */}
-          <div className="space-y-2">
+          <div ref={filterContainerRef} className="space-y-2">
             <div className="space-y-1">
               <span className="block text-xs font-bold text-[var(--fg)]">{t('homeEditor.filterLabel')}</span>
               <SearchQueryChipInput
@@ -374,6 +375,12 @@ export function HomeShelfDetailEditor({ draft, onChange }: HomeShelfDetailEditor
                 onFocus={() => setFilterFocused(true)}
                 onKeyDown={(e) => {
                   if (isImeComposingEvent(e, filterComposingRef)) return;
+                  if (e.key === 'Escape' && filterFocused) {
+                    e.stopPropagation();
+                    setFilterFocused(false);
+                    filterInputRef.current?.blur();
+                    return;
+                  }
                   if (e.key === 'Backspace' && filterFreeText === '' && filterChips.length > 0) {
                     e.preventDefault();
                     applyFilterState(filterChips.slice(0, -1), '', true);

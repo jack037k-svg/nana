@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { BookOpen } from 'lucide-react';
 import type { Archive } from '@/api/types';
 import { HorizontalArchiveShelf, SHELF_THUMB_WIDTH_CLASS } from '@/components/HorizontalArchiveShelf';
@@ -5,7 +6,7 @@ import { useI18n } from '@/i18n';
 import { useSettings } from '@/stores/settings';
 import { MAX_WORKS_PER_ROW, type DisplayTagItem } from './useTagBrowser';
 
-export function TagRowShelf({
+export const TagRowShelf = memo(function TagRowShelf({
   item,
   works,
   totalCount,
@@ -52,4 +53,4 @@ export function TagRowShelf({
       }
     />
   );
-}
+});

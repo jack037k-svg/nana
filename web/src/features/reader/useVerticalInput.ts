@@ -47,14 +47,16 @@ export function useVerticalInput({
     onReachEnd,
     onInteractionChange,
   });
-  latestRef.current = {
-    tapTurnEnabled,
-    verticalTapDirection,
-    onToggleHud,
-    onReachStart,
-    onReachEnd,
-    onInteractionChange,
-  };
+  useEffect(() => {
+    latestRef.current = {
+      tapTurnEnabled,
+      verticalTapDirection,
+      onToggleHud,
+      onReachStart,
+      onReachEnd,
+      onInteractionChange,
+    };
+  });
 
   const setInteracting = useCallback((active: boolean) => {
     if (active !== interactingRef.current) {

@@ -51,7 +51,7 @@ export function TagConversionSection() {
   const [submitting, setSubmitting] = useState(false);
   const [results, setResults] = useState<GroupResult[]>([]);
 
-  const { data: stats, isError: statsError } = useTagStats(true, true);
+  const { data: stats, isError: statsError } = useTagStats(text.trim().length > 0 || confirmOpen, true);
   const statByKey = useMemo(() => {
     const map = new Map<string, TagStat>();
     for (const stat of stats ?? []) {

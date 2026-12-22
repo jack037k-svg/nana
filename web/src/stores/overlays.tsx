@@ -10,11 +10,14 @@ export interface HomeEditorState {
   initialDraft?: HomeShelf;
 }
 
-export interface OverlayContextValue {
+export interface OverlayStateValue {
   detailArchive: Archive | null;
   isDetailOpen: boolean;
   uploadOpen: boolean;
   homeEditorState: HomeEditorState;
+}
+
+export interface OverlayActionsValue {
   openDetails: (archive: Archive, opts?: OpenDetailsOptions) => void;
   closeDetails: () => void;
   openUpload: () => void;
@@ -23,7 +26,10 @@ export interface OverlayContextValue {
   closeHomeEditor: () => void;
 }
 
-const OverlayContext = createContext<OverlayContextValue | null>(null);
+export type OverlayContextValue = OverlayStateValue & OverlayActionsValue;
+
+const OverlayStateContext = createContext<OverlayStateValue | null>(null);
+const OverlayActionsContext = createContext<OverlayActionsValue | null>(null);
 
 export function OverlayProvider({ children }: { children: React.ReactNode }) {
   const [detailArchive, setDetailArchive] = useState<Archive | null>(null);
@@ -52,12 +58,8 @@ export function OverlayProvider({ children }: { children: React.ReactNode }) {
     setHomeEditorState({ open: false });
   }, []);
 
-  const value = useMemo<OverlayContextValue>(
+  const actionsValue = useMemo<OverlayActionsValue>(
     () => ({
-      detailArchive,
-      isDetailOpen: detailArchive !== null,
-      uploadOpen,
-      homeEditorState,
       openDetails,
       closeDetails,
       openUpload,
@@ -65,24 +67,42 @@ export function OverlayProvider({ children }: { children: React.ReactNode }) {
       openHomeEditor,
       closeHomeEditor,
     }),
-    [
-      detailArchive,
-      uploadOpen,
-      homeEditorState,
-      openDetails,
-      closeDetails,
-      openUpload,
-      closeUpload,
-      openHomeEditor,
-      closeHomeEditor,
-    ]
+    [openDetails, closeDetails, openUpload, closeUpload, openHomeEditor, closeHomeEditor]
   );
 
-  return <OverlayContext.Provider value={value}>{children}</OverlayContext.Provider>;
+  const stateValue = useMemo<OverlayStateValue>(
+    () => ({
+      detailArchive,
+      isDetailOpen: detailArchive !== null,
+      uploadOpen,
+      homeEditorState,
+    }),
+    [detailArchive, uploadOpen, homeEditorState]
+  );
+
+  return (
+    <OverlayActionsContext.Provider value={actionsValue}>
+      <OverlayStateContext.Provider value={stateValue}>{children}</OverlayStateContext.Provider>
+    </OverlayActionsContext.Provider>
+  );
+}
+
+/** Stable overlay action dispatchers (does not re-render when overlays open/close). */
+export function useOverlayActions(): OverlayActionsValue {
+  const ctx = useContext(OverlayActionsContext);
+  if (!ctx) throw new Error('useOverlayActions must be used inside OverlayProvider');
+  return ctx;
+}
+
+/** Live overlay visibility/target state. */
+export function useOverlayState(): OverlayStateValue {
+  const ctx = useContext(OverlayStateContext);
+  if (!ctx) throw new Error('useOverlayState must be used inside OverlayProvider');
+  return ctx;
 }
 
 export function useOverlays(): OverlayContextValue {
-  const ctx = useContext(OverlayContext);
-  if (!ctx) throw new Error('useOverlays must be used inside OverlayProvider');
-  return ctx;
+  const state = useOverlayState();
+  const actions = useOverlayActions();
+  return useMemo(() => ({ ...state, ...actions }), [state, actions]);
 }

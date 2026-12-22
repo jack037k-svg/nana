@@ -18,21 +18,7 @@ func (s *Store) Search(ctx context.Context, params SearchParams) (model.SearchRe
 			}
 		}
 
-		whereSQL, args, empty, err := buildSearchWhere(ctx, tx, params)
-		if err != nil {
-			return err
-		}
-		if empty {
-			if totalRecords < 0 {
-				totalRecords = 0
-			}
-			resp = model.SearchResponse{
-				Data:            []model.Archive{},
-				RecordsFiltered: 0,
-				RecordsTotal:    totalRecords,
-			}
-			return nil
-		}
+		whereSQL, args := buildSearchWhere(params)
 
 		pageSize := params.Limit
 		if pageSize == 0 {
@@ -43,6 +29,7 @@ func (s *Store) Search(ctx context.Context, params SearchParams) (model.SearchRe
 		}
 		start := max(params.Start, 0)
 
+		var err error
 		resp, err = searchFlat(ctx, tx, whereSQL, args, totalRecords, params.SortBy, params.Order, params.IncludeHiddenTags, start, pageSize)
 		return err
 	})
@@ -65,7 +52,7 @@ func searchFlat(ctx context.Context, q queryer, whereSQL string, args []any, tot
 		}, nil
 	}
 
-	orderSQL, _ := sortOrderSQL(sortBy, order, includeHiddenTags)
+	orderSQL := sortOrderSQL(sortBy, order, includeHiddenTags)
 	query := `
 		SELECT ` + archiveSelectColsAliased + `
 		FROM archives a
@@ -110,15 +97,8 @@ func (s *Store) SearchRandom(ctx context.Context, params SearchParams, count int
 
 	var resp model.RandomResponse
 	err := s.withReadTx(ctx, func(tx *sql.Tx) error {
-		whereSQL, args, empty, err := buildSearchWhere(ctx, tx, params)
-		if err != nil {
-			return err
-		}
-		if empty {
-			resp = model.RandomResponse{Data: []model.Archive{}, RecordsTotal: 0}
-			return nil
-		}
-
+		whereSQL, args := buildSearchWhere(params)
+		var err error
 		resp, err = searchRandomFlat(ctx, tx, whereSQL, args, count)
 		return err
 	})

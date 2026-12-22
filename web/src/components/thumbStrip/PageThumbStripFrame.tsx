@@ -63,6 +63,7 @@ export function PageThumbStripFrame({
     archiveId,
     totalPages,
     currentPage,
+    rtl,
     onSelectPage,
     onScrubCommit,
     onClose,
@@ -71,6 +72,7 @@ export function PageThumbStripFrame({
   if (!open) return null;
 
   const displayedPage = previewPage ?? currentPage;
+  const displayPages = rtl ? [...pages].reverse() : pages;
 
   return (
     <>
@@ -108,7 +110,7 @@ export function PageThumbStripFrame({
               {...scrollerHandlers}
               aria-label={t('reader.pageThumbnails')}
             >
-              {pages.map((p) => {
+              {displayPages.map((p) => {
                 const inWindow = p.index >= thumbWin.start && p.index <= thumbWin.end;
                 const active = isPageActive(p.index, previewPage);
                 const src = fallbackPages[p.index]

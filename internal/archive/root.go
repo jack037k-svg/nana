@@ -33,10 +33,17 @@ func (r ContentRoot) AbsDir() string {
 
 // AbsPath safely resolves a stored slash-separated relPath inside ContentRoot.
 func (r ContentRoot) AbsPath(relPath string) (string, error) {
-	cleaned := filepath.Clean(filepath.FromSlash(relPath))
+	trimmed := strings.TrimSpace(relPath)
+	if trimmed == "" || strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, `\`) || filepath.IsAbs(trimmed) || filepath.VolumeName(trimmed) != "" {
+		return "", fmt.Errorf("invalid archive path: %q", relPath)
+	}
+	cleaned := filepath.Clean(filepath.FromSlash(trimmed))
+	if cleaned == "." || cleaned == ".." {
+		return "", fmt.Errorf("invalid archive path: %q", relPath)
+	}
 	full := filepath.Join(r.abs, cleaned)
 	rel, err := filepath.Rel(r.abs, full)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("invalid archive path: %q", relPath)
 	}
 	return full, nil
@@ -49,7 +56,7 @@ func (r ContentRoot) RelPath(targetPath string) (string, error) {
 		return "", err
 	}
 	rel, err := filepath.Rel(r.abs, resolved)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("path outside content dir: %q", targetPath)
 	}
 	return filepath.ToSlash(rel), nil

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useI18n } from '@/i18n';
 import type { FitMode } from '@/stores/settings';
 import type { PrimaryReadingMode, ReadingDirection } from '../readerModeParts';
@@ -61,24 +61,35 @@ export function ModePreview({
   previewUrls: readonly string[];
 }) {
   const { t } = useI18n();
-  const prevRef = useRef({ primary, direction, spreadCoverOffset });
-  const [animState, setAnimState] = useState<{ kind: PreviewAnimKind; key: number }>({ kind: '', key: 0 });
+  const [animState, setAnimState] = useState<{
+    primary: PrimaryReadingMode;
+    direction: ReadingDirection;
+    spreadCoverOffset: boolean;
+    kind: PreviewAnimKind;
+    key: number;
+  }>({ primary, direction, spreadCoverOffset, kind: '', key: 0 });
 
-  useEffect(() => {
-    const prev = prevRef.current;
+  if (
+    animState.primary !== primary ||
+    animState.direction !== direction ||
+    animState.spreadCoverOffset !== spreadCoverOffset
+  ) {
     let nextKind: PreviewAnimKind = '';
-    if (prev.primary !== primary) {
+    if (animState.primary !== primary) {
       nextKind = primary === 'vertical' ? 'v' : 's';
-    } else if (prev.direction !== direction && primary !== 'vertical') {
+    } else if (animState.direction !== direction && primary !== 'vertical') {
       nextKind = direction === 'rtl' ? 'r' : 'l';
-    } else if (prev.spreadCoverOffset !== spreadCoverOffset && primary === 'spread') {
+    } else if (animState.spreadCoverOffset !== spreadCoverOffset && primary === 'spread') {
       nextKind = 's';
     }
-    prevRef.current = { primary, direction, spreadCoverOffset };
-    if (nextKind) {
-      setAnimState((s) => ({ kind: nextKind, key: s.key + 1 }));
-    }
-  }, [primary, direction, spreadCoverOffset]);
+    setAnimState({
+      primary,
+      direction,
+      spreadCoverOffset,
+      kind: nextKind,
+      key: nextKind ? animState.key + 1 : animState.key,
+    });
+  }
 
   const rtl = direction === 'rtl';
   const p1 = resolvePageUrl(previewUrls, 0);

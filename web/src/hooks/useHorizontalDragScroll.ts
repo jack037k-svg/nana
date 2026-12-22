@@ -130,15 +130,17 @@ export function createHorizontalDragController(
  */
 export function useHorizontalDragScroll(scrollerRef: React.RefObject<HTMLDivElement | null>) {
   const controllerRef = useRef<HorizontalDragController | null>(null);
-  if (!controllerRef.current) {
-    controllerRef.current = createHorizontalDragController(() => scrollerRef.current);
-  }
 
   useEffect(() => {
+    const controller = createHorizontalDragController(() => scrollerRef.current);
+    controllerRef.current = controller;
     return () => {
-      controllerRef.current?.cleanup();
+      controller.cleanup();
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+      }
     };
-  }, []);
+  }, [scrollerRef]);
 
   return {
     handlers: {

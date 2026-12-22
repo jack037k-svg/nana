@@ -14,6 +14,7 @@ interface UseThumbStripControllerOptions {
   archiveId: string;
   totalPages: number;
   currentPage: number;
+  rtl?: boolean;
   onSelectPage: (page: number) => void;
   onScrubCommit: (page: number) => void;
   onClose: () => void;
@@ -24,6 +25,7 @@ export function useThumbStripController({
   archiveId,
   totalPages,
   currentPage,
+  rtl = false,
   onSelectPage,
   onScrubCommit,
   onClose,
@@ -38,13 +40,38 @@ export function useThumbStripController({
   const mouseDragMovedRef = useRef(false);
   const mouseDragCleanupRef = useRef<(() => void) | null>(null);
   const headerDragRef = useRef<{ y: number; t: number } | null>(null);
+  const previewPageRef = useRef<number | null>(null);
 
-  const [fallbackPages, setFallbackPages] = useState<Record<number, boolean>>({});
-  const [previewPage, setPreviewPage] = useState<number | null>(null);
-  const [thumbWin, setThumbWin] = useState<ThumbWindow>(() => getThumbWindow(currentPage, totalPages));
+  const scopeKey = `${archiveId}:${open}`;
+  const [fallbackState, setFallbackState] = useState<{ scope: string; map: Record<number, boolean> }>({
+    scope: scopeKey,
+    map: {},
+  });
+  const fallbackPages = fallbackState.scope === scopeKey ? fallbackState.map : {};
 
-  const latestRef = useRef({ currentPage, totalPages, previewPage, thumbWin });
-  latestRef.current = { currentPage, totalPages, previewPage, thumbWin };
+  const [previewState, setPreviewState] = useState<{ scope: string; page: number | null }>({
+    scope: scopeKey,
+    page: null,
+  });
+  const previewPage = open && previewState.scope === scopeKey ? previewState.page : null;
+
+  const [winState, setWinState] = useState<{ scope: string; win: ThumbWindow }>(() => ({
+    scope: scopeKey,
+    win: getThumbWindow(currentPage, totalPages),
+  }));
+  const thumbWin =
+    winState.scope === scopeKey && winState.win.end > 0
+      ? winState.win
+      : getThumbWindow(currentPage, totalPages);
+
+  const latestRef = useRef({ currentPage, totalPages, rtl, thumbWin });
+  useEffect(() => {
+    latestRef.current = { currentPage, totalPages, rtl, thumbWin };
+  });
+
+  useEffect(() => {
+    previewPageRef.current = previewPage;
+  }, [previewPage]);
 
   const centerStrip = useCallback((page: number, mode: 'instant' | 'smooth') => {
     suppressWinRef.current = true;
@@ -68,11 +95,6 @@ export function useThumbStripController({
     });
   }, []);
 
-  // Retry failed thumbnails when the strip (re)opens or the archive changes.
-  useEffect(() => {
-    setFallbackPages({});
-  }, [archiveId, open]);
-
   useEffect(() => {
     return () => {
       if (suppressTimerRef.current) clearTimeout(suppressTimerRef.current);
@@ -86,25 +108,12 @@ export function useThumbStripController({
   }, []);
 
   useEffect(() => {
-    if (!open) {
-      setPreviewPage(null);
-      return;
-    }
-    const { currentPage: page, totalPages: total } = latestRef.current;
-    setThumbWin(getThumbWindow(page, total));
-    setPreviewPage(null);
-    centerStrip(page, 'instant');
-  }, [open, archiveId, centerStrip]);
-
-  useEffect(() => {
     if (!open) return;
-    setThumbWin((prev) =>
-      prev.end === 0 ? getThumbWindow(latestRef.current.currentPage, totalPages) : prev
-    );
-  }, [open, totalPages]);
+    centerStrip(latestRef.current.currentPage, 'instant');
+  }, [open, archiveId, rtl, centerStrip]);
 
   useEffect(() => {
-    if (!open || latestRef.current.previewPage != null) return;
+    if (!open || previewPageRef.current != null) return;
     if (Date.now() - lastManualScrollAtRef.current < 1200) return;
     const sc = scrollerRef.current;
     if (!sc) return;
@@ -113,7 +122,6 @@ export function useThumbStripController({
     const scRect = sc.getBoundingClientRect();
     const bRect = btn.getBoundingClientRect();
     if (bRect.left < scRect.left || bRect.right > scRect.right) {
-      setThumbWin(getThumbWindow(currentPage, totalPages));
       centerStrip(currentPage, 'smooth');
     }
   }, [currentPage, open, totalPages, centerStrip]);
@@ -129,10 +137,10 @@ export function useThumbStripController({
       if (!first) return;
       const gap = parseFloat(getComputedStyle(sc).columnGap) || 9;
       const pitch = first.offsetWidth + gap;
-      const { totalPages: total, thumbWin: currentWin } = latestRef.current;
-      const centerPage = thumbCenterPage(sc.scrollLeft, sc.clientWidth, pitch, total);
+      const { totalPages: total, thumbWin: currentWin, rtl: isRtl } = latestRef.current;
+      const centerPage = thumbCenterPage(sc.scrollLeft, sc.clientWidth, pitch, total, 14, isRtl);
       if (shouldShiftThumbWindow(centerPage, currentWin)) {
-        setThumbWin(getThumbWindow(centerPage, total));
+        setWinState({ scope: scopeKey, win: getThumbWindow(centerPage, total) });
       }
     });
   };
@@ -207,22 +215,26 @@ export function useThumbStripController({
   };
 
   const handleSelectThumb = (page: number) => {
-    setPreviewPage(null);
-    setThumbWin(getThumbWindow(page, totalPages));
+    previewPageRef.current = null;
+    setPreviewState({ scope: scopeKey, page: null });
+    setWinState({ scope: scopeKey, win: getThumbWindow(page, totalPages) });
     onSelectPage(page);
   };
 
   const commitPreview = () => {
-    if (previewPage == null) return;
-    const clamped = Math.min(Math.max(1, previewPage), Math.max(1, totalPages));
-    setPreviewPage(null);
+    const pending = previewPageRef.current;
+    if (pending == null) return;
+    const clamped = Math.min(Math.max(1, pending), Math.max(1, totalPages));
+    previewPageRef.current = null;
+    setPreviewState({ scope: scopeKey, page: null });
     onScrubCommit(clamped);
   };
 
   const handleScrubInput = (e: React.FormEvent<HTMLInputElement>) => {
     const v = Number(e.currentTarget.value);
-    setPreviewPage(v);
-    setThumbWin(getThumbWindow(v, totalPages));
+    previewPageRef.current = v;
+    setPreviewState({ scope: scopeKey, page: v });
+    setWinState({ scope: scopeKey, win: getThumbWindow(v, totalPages) });
     centerStrip(v, 'instant');
   };
 
@@ -242,7 +254,11 @@ export function useThumbStripController({
   };
 
   const markFallback = (pageIndex: number) => {
-    setFallbackPages((prev) => (prev[pageIndex] ? prev : { ...prev, [pageIndex]: true }));
+    setFallbackState((prev) => {
+      const base = prev.scope === scopeKey ? prev.map : {};
+      if (base[pageIndex]) return prev;
+      return { scope: scopeKey, map: { ...base, [pageIndex]: true } };
+    });
   };
 
   return {

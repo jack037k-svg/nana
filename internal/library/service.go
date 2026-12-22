@@ -21,8 +21,9 @@ import (
 )
 
 const (
-	appName    = "nana"
-	appVersion = "2.0.0"
+	appName = "nana"
+	// AppVersion is the canonical application/API version string.
+	AppVersion = "2.0.0"
 )
 
 // Options configures a library Service.
@@ -95,7 +96,7 @@ func (s *Service) ServerInfo(ctx context.Context) (model.ServerInfo, error) {
 	}
 	return model.ServerInfo{
 		Name:                 appName,
-		Version:              appVersion,
+		Version:              AppVersion,
 		TotalArchives:        sum.ActiveArchives,
 		TotalPagesRead:       sum.TotalPagesRead,
 		ServerTracksProgress: true,
@@ -109,23 +110,29 @@ func (s *Service) SystemStatus(ctx context.Context) (model.SystemStatus, error) 
 		qCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 
-		summary, err := s.store.GetLibrarySummary(qCtx)
+		snap, err := s.store.GetSystemDBSnapshot(qCtx)
 		if err != nil {
 			return model.SystemStatus{}, err
 		}
-		activeIDs, allIDs, err := s.store.ListPublicIDSets(qCtx)
-		if err != nil {
-			return model.SystemStatus{}, err
+		var thumbStats thumb.StorageStats
+		if s.thumbs != nil {
+			thumbStats = s.thumbs.StorageStats(snap.ActiveIDs, snap.AllIDs)
 		}
-		thumbStats := s.thumbs.StorageStats(activeIDs, allIDs)
+		var scannerRunning, watchFS bool
+		var scanIntervalSec int64
+		if s.scanner != nil {
+			scannerRunning = s.scanner.IsRunning()
+			watchFS = s.scanner.WatchFS()
+			scanIntervalSec = int64(s.scanner.ScanInterval().Seconds())
+		}
 		rulesCount := 0
 		if s.extractor != nil {
 			rulesCount = s.extractor.RuleCount()
 		}
 		return model.SystemStatus{
-			TotalArchives:       summary.ActiveArchives,
-			MissingArchives:     summary.MissingArchives,
-			TotalPagesRead:      summary.TotalPagesRead,
+			TotalArchives:       snap.Summary.ActiveArchives,
+			MissingArchives:     snap.Summary.MissingArchives,
+			TotalPagesRead:      snap.Summary.TotalPagesRead,
 			DBBytes:             s.store.DBSizeBytes(),
 			CoversCount:         thumbStats.CoversCount,
 			CoversBytes:         thumbStats.CoversBytes,
@@ -135,32 +142,47 @@ func (s *Service) SystemStatus(ctx context.Context) (model.SystemStatus, error) 
 			PageCacheLimitBytes: thumbStats.PageCacheLimitBytes,
 			OrphanThumbsCount:   thumbStats.OrphanCount,
 			OrphanThumbsBytes:   thumbStats.OrphanBytes,
-			ScannerRunning:      s.scanner.IsRunning(),
-			WatchFS:             s.scanner.WatchFS(),
-			ScanIntervalSec:     int64(s.scanner.ScanInterval().Seconds()),
+			ScannerRunning:      scannerRunning,
+			WatchFS:             watchFS,
+			ScanIntervalSec:     scanIntervalSec,
 			RulesCount:          rulesCount,
 		}, nil
 	})
 }
 
-// DeleteArchive removes an archive from SQLite, deletes its file or folder images on disk,
-// invalidates pool cache, and cleans up its thumbnails.
+// DeleteArchive removes an active archive's file or folder images on disk first,
+// then removes its SQLite row and thumbnails. Real disk I/O errors fail before DB removal
+// so files cannot silently resurrect on the next scan.
 func (s *Service) DeleteArchive(ctx context.Context, publicID string) error {
-	relPath, err := s.store.DeleteArchive(ctx, publicID)
+	rec, err := s.store.GetArchiveRecord(ctx, publicID)
 	if err != nil {
 		return err
 	}
-	if abs, err := s.root.AbsPath(relPath); err == nil {
+	abs, err := s.root.AbsPath(rec.RelPath)
+	if err != nil {
+		return fmt.Errorf("resolve archive path: %w", err)
+	}
+	if s.pool != nil {
 		s.pool.Invalidate(abs)
-		if st, statErr := os.Stat(abs); statErr == nil && st.IsDir() {
+	}
+	if st, statErr := os.Stat(abs); statErr == nil {
+		if st.IsDir() {
 			if rmErr := archive.DeleteFolderImages(abs); rmErr != nil {
-				s.logger.Warn("failed to delete folder images", "path", abs, "error", rmErr)
+				return fmt.Errorf("delete folder images: %w", rmErr)
 			}
 		} else if rmErr := os.Remove(abs); rmErr != nil && !os.IsNotExist(rmErr) {
-			s.logger.Warn("failed to delete archive file", "path", abs, "error", rmErr)
+			return fmt.Errorf("delete archive file: %w", rmErr)
 		}
+	} else if !os.IsNotExist(statErr) {
+		return fmt.Errorf("stat archive path: %w", statErr)
 	}
-	s.thumbs.RemoveArchiveThumbs(publicID)
+
+	if _, err := s.store.DeleteArchive(ctx, publicID); err != nil {
+		return err
+	}
+	if s.thumbs != nil {
+		s.thumbs.RemoveArchiveThumbs(publicID)
+	}
 	return nil
 }
 
@@ -174,7 +196,7 @@ func (s *Service) ExtractArchiveMetadata(ctx context.Context, publicID string, a
 	rawTags := model.FormatTagsRaw(extRes.Tags)
 
 	if apply {
-		if err := s.store.ApplyAutoTagsBatch(ctx, []store.AutoRuleUpdate{{
+		if _, err := s.store.ApplyAutoTagsBatch(ctx, []store.AutoRuleUpdate{{
 			InternalID: rec.InternalID,
 			Title:      extRes.Title,
 			AutoTags:   extRes.Tags,
@@ -273,10 +295,19 @@ func (s *Service) ClearCache(ctx context.Context, target string) (model.CacheCle
 	}
 }
 
-// CreateBackupTemp creates a consistent online SQLite backup in a temporary directory.
+func (s *Service) backupParentDir() string {
+	dbPath := s.store.DBPath()
+	if dbPath != "" && dbPath != ":memory:" && !strings.HasPrefix(dbPath, "file::memory:") {
+		return filepath.Dir(dbPath)
+	}
+	return os.TempDir()
+}
+
+// CreateBackupTemp creates a consistent online SQLite backup in a temporary directory
+// alongside the database file (avoiding RAM-backed /tmp tmpfs on low-memory containers).
 // The caller must remove tmpDir when finished streaming the file.
 func (s *Service) CreateBackupTemp(ctx context.Context) (tmpDir, dbPath string, err error) {
-	tmpDir, err = os.MkdirTemp("", "nana-backup-*")
+	tmpDir, err = os.MkdirTemp(s.backupParentDir(), "nana-backup-*")
 	if err != nil {
 		return "", "", fmt.Errorf("create backup temp dir: %w", err)
 	}

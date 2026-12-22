@@ -4,6 +4,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
+	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -63,12 +65,16 @@ func newProblem(status int, code, msg string, errs ...error) *Problem {
 	return p
 }
 
+var problemFactoryOnce sync.Once
+
 // installProblemFactory points Huma's framework errors (validation, etc.) at Problem.
-// Called once during API construction in Register.
+// Safe to call multiple times across server instances and tests.
 func installProblemFactory() {
-	huma.NewError = func(status int, msg string, errs ...error) huma.StatusError {
-		return newProblem(status, defaultCodeForStatus(status), msg, errs...)
-	}
+	problemFactoryOnce.Do(func() {
+		huma.NewError = func(status int, msg string, errs ...error) huma.StatusError {
+			return newProblem(status, defaultCodeForStatus(status), msg, errs...)
+		}
+	})
 }
 
 func problemErr(status int, code, msg string) error {
@@ -79,6 +85,17 @@ func validationProblem(msg string) error {
 	return newProblem(http.StatusBadRequest, "invalid_request", msg)
 }
 
+func notFoundDetail(code string) string {
+	switch code {
+	case "archive_not_found":
+		return "archive not found"
+	case "job_not_found":
+		return "job not found"
+	default:
+		return "not found"
+	}
+}
+
 // storeProblem maps store errors to problems. notFoundCode lets handlers use
 // a resource-specific code (e.g. archive_not_found) for 404s.
 func storeProblem(err error, notFoundCode string) error {
@@ -86,10 +103,14 @@ func storeProblem(err error, notFoundCode string) error {
 		if notFoundCode == "" {
 			notFoundCode = "not_found"
 		}
-		return newProblem(http.StatusNotFound, notFoundCode, notFoundCode)
+		return newProblem(http.StatusNotFound, notFoundCode, notFoundDetail(notFoundCode))
 	}
 	if errors.Is(err, store.ErrInvalidInput) {
-		return newProblem(http.StatusBadRequest, "invalid_request", err.Error())
+		detail := strings.TrimSpace(strings.TrimPrefix(err.Error(), store.ErrInvalidInput.Error()+": "))
+		if detail == "" {
+			detail = err.Error()
+		}
+		return newProblem(http.StatusBadRequest, "invalid_request", detail)
 	}
 	slog.Error("api internal error", "error", err)
 	return newProblem(http.StatusInternalServerError, "internal_error", "internal server error")

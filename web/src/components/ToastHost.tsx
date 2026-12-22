@@ -2,10 +2,12 @@ import { useLocation } from 'react-router';
 import { CircleAlert, CircleCheck, Info, X } from 'lucide-react';
 import { JobProgressCard } from '@/components/JobProgressCard';
 import { useI18n } from '@/i18n';
-import { useJobs } from '@/stores/jobs';
+import { useJobActions, useJobsList, useToasts } from '@/stores/jobs';
 
 export function ToastHost() {
-  const { toasts, jobs, cancellingIds, dismissToast, cancelJob } = useJobs();
+  const toasts = useToasts();
+  const { jobs, cancellingIds } = useJobsList();
+  const { dismissToast, cancelJob } = useJobActions();
   const { t } = useI18n();
   const { pathname } = useLocation();
   const isReaderRoute = pathname.startsWith('/read/');

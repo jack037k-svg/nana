@@ -23,6 +23,8 @@ services:
       NANA_THUMB_WORKERS: "4"
       NANA_PAGE_CACHE_MB: "512"
       NANA_SQLITE_MAX_MEM_MB: "32"
+      # Optional: maximum upload archive size (MB, >= 1)
+      # NANA_MAX_UPLOAD_MB: "2048"
       # Optional: soft Go heap memory limit to curb RSS spikes in small containers (e.g. 256MiB, 512MiB)
       # GOMEMLIMIT: "512MiB"
       # Optional: log level (debug/info/warn/error)

@@ -1,5 +1,6 @@
+import { useSyncExternalStore } from 'react';
 import type { LanguageSetting, Locale } from '@/i18n/types';
-import { createStorageStore } from './storageStore';
+import { createStorageStore, getWebStorage } from './storageStore';
 
 export type { LanguageSetting, Locale };
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -339,9 +340,10 @@ const LEGACY_HOME_FLAG_KEYS = [
  * builds in `localStorage` so they can be migrated once into server-synced preferences.
  */
 export function readLegacyHomeShelfFlags(): LegacyHomeShelfFlags | null {
-  if (typeof localStorage === 'undefined') return null;
+  const storage = getWebStorage('local');
+  if (!storage) return null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = storage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
@@ -369,6 +371,14 @@ export function clearLegacyHomeShelfFlags() {
 
 export function useSettings(): NanaSettings {
   return settingsStore.useStore();
+}
+
+export function useSetting<K extends keyof NanaSettings>(key: K): NanaSettings[K] {
+  return useSyncExternalStore(
+    settingsStore.subscribe,
+    () => settingsStore.get()[key],
+    () => DEFAULT_SETTINGS[key]
+  );
 }
 
 // Listen to OS theme & browser language changes when in 'system' mode

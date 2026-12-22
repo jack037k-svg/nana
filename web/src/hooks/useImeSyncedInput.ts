@@ -45,7 +45,9 @@ function useExternalSyncGuard(
   const pendingEmitsRef = useRef<string[]>([]);
   const lastTargetRef = useRef(externalValue);
   const onExternalSyncRef = useRef(onExternalSync);
-  onExternalSyncRef.current = onExternalSync;
+  useEffect(() => {
+    onExternalSyncRef.current = onExternalSync;
+  }, [onExternalSync]);
 
   useEffect(() => {
     if (externalValue === prevExternalRef.current) return;
@@ -90,7 +92,9 @@ export function useImeSyncedInput(
   const [draft, setDraft] = useState(externalValue);
   const isComposingRef = useRef(false);
   const onCommitRef = useRef(onCommit);
-  onCommitRef.current = onCommit;
+  useEffect(() => {
+    onCommitRef.current = onCommit;
+  }, [onCommit]);
 
   const { recordEmit } = useExternalSyncGuard(externalValue, isComposingRef, (next) => {
     setDraft(next);
@@ -161,9 +165,13 @@ export function useImeSyncedSearchQuery(
   const [state, setState] = useState(() => parseSearchQueryToChips(externalFilter));
   const isComposingRef = useRef(false);
   const stateRef = useRef(state);
-  stateRef.current = state;
   const onCommitRef = useRef(onCommit);
-  onCommitRef.current = onCommit;
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+  useEffect(() => {
+    onCommitRef.current = onCommit;
+  }, [onCommit]);
 
   const { recordEmit } = useExternalSyncGuard(externalFilter, isComposingRef, (next) => {
     const parsed = parseSearchQueryToChips(next);

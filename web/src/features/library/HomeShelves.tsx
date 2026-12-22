@@ -67,7 +67,7 @@ const RandomArtistsShelfGroup = memo(function RandomArtistsShelfGroup({
   const artistQueries = useMemo(() => pickedArtists.map((a) => a.query), [pickedArtists]);
 
   const { data: artistPreviewsRes, isLoading: isLoadingArtists } = useQuery({
-    queryKey: queryKeys.homeArtistPreviews(artistQueries),
+    queryKey: queryKeys.homeArtistPreviews(limit, artistQueries),
     queryFn: () => api.getTagPreviews(artistQueries, limit),
     staleTime: 5 * 60_000,
     enabled: inView && artistQueries.length > 0,

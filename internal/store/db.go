@@ -52,6 +52,7 @@ type Store struct {
 	dbPath          string
 	archivesPerPage int
 	writeMu         sync.Mutex
+	backupMu        sync.Mutex
 
 	tagStatsGen       atomic.Int64
 	tagStatsSF        singleflight.Group[int64, []model.TagStat]
@@ -94,6 +95,8 @@ func Open(opts Options) (*Store, error) {
 	}
 	if opts.MaxMemoryMB <= 0 {
 		opts.MaxMemoryMB = 32
+	} else if opts.MaxMemoryMB < 16 {
+		opts.MaxMemoryMB = 16
 	}
 
 	isMemory := opts.DBPath == ":memory:" || strings.HasPrefix(opts.DBPath, "file::memory:")
@@ -104,10 +107,10 @@ func Open(opts Options) (*Store, error) {
 	}
 
 	maxMemBytes := opts.MaxMemoryMB * 1024 * 1024
-	writerDSN := buildDSN(opts.DBPath, false, isMemory)
-	readerDSN := buildDSN(opts.DBPath, !isMemory, isMemory)
+	writerDSN := buildDSN(opts.DBPath, false, isMemory, opts.MaxMemoryMB)
+	readerDSN := buildDSN(opts.DBPath, !isMemory, isMemory, opts.MaxMemoryMB)
 
-	writer, err := openPool(writerDSN, maxMemBytes, 1, 1, false)
+	writer, err := openPool(writerDSN, maxMemBytes, 1, 1, false, isMemory)
 	if err != nil {
 		return nil, fmt.Errorf("store: open writer: %w", err)
 	}
@@ -126,7 +129,7 @@ func Open(opts Options) (*Store, error) {
 		// In-memory DB shares the single writer connection unless shared cache is used.
 		reader = writer
 	} else {
-		reader, err = openPool(readerDSN, maxMemBytes, opts.ReaderConns, opts.ReaderConns, true)
+		reader, err = openPool(readerDSN, maxMemBytes, opts.ReaderConns, opts.ReaderConns, true, false)
 		if err != nil {
 			_ = writer.Close()
 			return nil, fmt.Errorf("store: open reader: %w", err)
@@ -142,7 +145,7 @@ func Open(opts Options) (*Store, error) {
 	}, nil
 }
 
-func buildDSN(dbPath string, readOnly, isMemory bool) string {
+func buildDSN(dbPath string, readOnly, isMemory bool, maxMemMB ...int64) string {
 	if isMemory {
 		return dbPath
 	}
@@ -153,11 +156,15 @@ func buildDSN(dbPath string, readOnly, isMemory bool) string {
 	slashed := filepath.ToSlash(dbPath)
 	// SQLite URI filename encoding: escape ?, #, and % in path while keeping '/' and Windows drive ':'.
 	escaped := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(slashed)
+	cacheKB := 8000
+	if len(maxMemMB) > 0 && maxMemMB[0] > 0 {
+		cacheKB = min(8000, max(1000, int(maxMemMB[0])*256))
+	}
 	q := url.Values{}
 	q.Set("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "foreign_keys(ON)")
 	q.Add("_pragma", "temp_store(MEMORY)")
-	q.Add("_pragma", "cache_size(-8000)") // ~8MB page cache per conn
+	q.Add("_pragma", fmt.Sprintf("cache_size(-%d)", cacheKB))
 	if readOnly {
 		q.Set("mode", "ro")
 		q.Add("_pragma", "query_only(ON)")
@@ -169,7 +176,21 @@ func buildDSN(dbPath string, readOnly, isMemory bool) string {
 	return "file:" + escaped + "?" + q.Encode()
 }
 
-func openPool(dsn string, maxMemBytes int64, maxOpen, maxIdle int, readOnly bool) (*sql.DB, error) {
+func buildBackupDSN(dbPath string) string {
+	absPath, err := filepath.Abs(dbPath)
+	if err == nil {
+		dbPath = absPath
+	}
+	slashed := filepath.ToSlash(dbPath)
+	escaped := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(slashed)
+	q := url.Values{}
+	q.Set("_pragma", "busy_timeout(5000)")
+	q.Add("_pragma", "temp_store(FILE)")
+	q.Add("_pragma", "cache_size(-4000)")
+	return "file:" + escaped + "?" + q.Encode()
+}
+
+func openPool(dsn string, maxMemBytes int64, maxOpen, maxIdle int, readOnly bool, isMemory ...bool) (*sql.DB, error) {
 	var d driver.SQLite
 	baseConn, err := d.OpenConnector(dsn)
 	if err != nil {
@@ -181,7 +202,10 @@ func openPool(dsn string, maxMemBytes int64, maxOpen, maxIdle int, readOnly bool
 	})
 	db.SetMaxOpenConns(maxOpen)
 	db.SetMaxIdleConns(maxIdle)
-	db.SetConnMaxIdleTime(10 * time.Minute)
+	mem := len(isMemory) > 0 && isMemory[0]
+	if !mem {
+		db.SetConnMaxIdleTime(10 * time.Minute)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -190,270 +214,9 @@ func openPool(dsn string, maxMemBytes int64, maxOpen, maxIdle int, readOnly bool
 		return nil, err
 	}
 	if !readOnly {
-		// Ensure pragmas are applied even on :memory: DBs.
 		_, _ = db.ExecContext(ctx, `PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY;`)
 	}
 	return db, nil
-}
-
-func migrate(db *sql.DB, log *slog.Logger) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
-		return err
-	}
-	if err := ensureColumn(ctx, db, "archives", "title_source", "TEXT NOT NULL DEFAULT 'auto'"); err != nil {
-		return err
-	}
-	if err := ensureColumn(ctx, db, "archives", "favorited_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return err
-	}
-	if _, err := db.ExecContext(ctx, `
-		CREATE INDEX IF NOT EXISTS idx_archives_active_favorited
-		ON archives(favorited_at DESC, title_sort_key ASC, id ASC)
-		WHERE missing_since = 0 AND favorited_at > 0;
-	`); err != nil {
-		return err
-	}
-	if err := migrateLegacyBookmarksAndDropOldTables(ctx, db); err != nil {
-		return err
-	}
-	if err := migrateTagVisibility(db, log); err != nil {
-		return err
-	}
-	// Populate/refresh planner statistics so partial and covering indexes are chosen immediately.
-	if _, err := db.ExecContext(ctx, `PRAGMA optimize(0x10002);`); err != nil {
-		_, _ = db.ExecContext(ctx, `PRAGMA optimize;`)
-	}
-	return nil
-}
-
-// migrateTagVisibility adds tags.is_hidden, backfills initial visibility from
-// tag provenance (auto/manual history stays visible, tagger-only becomes hidden),
-// and rebuilds FTS rows so hidden tags leave the default search index. Only
-// archives linked to a newly hidden (visible-source) tag can have a stale FTS
-// row, so the rebuild is limited to those; all other archives keep valid rows.
-// The backfill, FTS rebuild, and completion marker run in one transaction so an
-// interrupted migration is retried cleanly on the next startup.
-func migrateTagVisibility(db *sql.DB, log *slog.Logger) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-
-	var done int
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = 'tags_hidden_v1')`).Scan(&done); err != nil {
-		return err
-	}
-	if done != 0 {
-		log.Debug("database migration skipped", "migration", "tags_hidden_v1", "reason", "already_applied")
-		return nil
-	}
-	startedAt := time.Now()
-	log.Info("database migration starting", "migration", "tags_hidden_v1")
-
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	hasHidden := false
-	rows, err := tx.QueryContext(ctx, `PRAGMA table_info(tags)`)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var cid int
-		var name, ctype string
-		var notnull int
-		var dflt sql.NullString
-		var pk int
-		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
-			rows.Close()
-			return err
-		}
-		if strings.EqualFold(name, "is_hidden") {
-			hasHidden = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-
-	if !hasHidden {
-		if _, err := tx.ExecContext(ctx, `ALTER TABLE tags ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-	}
-	res, err := tx.ExecContext(ctx, `
-		UPDATE tags SET is_hidden = 1
-		WHERE namespace <> 'date_added'
-		  AND NOT EXISTS (
-			SELECT 1 FROM archive_tags at
-			WHERE at.tag_id = tags.id AND at.source IN ('auto', 'manual')
-		  )`)
-	if err != nil {
-		return err
-	}
-	hiddenTags, _ := res.RowsAffected()
-
-	// FTS rows only go stale for archives linked (via a visible source) to a
-	// tag that just became hidden; suppressed links never contributed to search.
-	idRows, err := tx.QueryContext(ctx, `
-		SELECT DISTINCT at.archive_id
-		FROM archive_tags at
-		JOIN tags t ON t.id = at.tag_id
-		WHERE at.source <> 'suppressed' AND t.is_hidden = 1
-		ORDER BY at.archive_id ASC`)
-	if err != nil {
-		return err
-	}
-	var archiveIDs []int64
-	for idRows.Next() {
-		var id int64
-		if err := idRows.Scan(&id); err != nil {
-			idRows.Close()
-			return err
-		}
-		archiveIDs = append(archiveIDs, id)
-	}
-	if err := idRows.Err(); err != nil {
-		idRows.Close()
-		return err
-	}
-	idRows.Close()
-
-	log.Info("tag visibility backfill complete",
-		"migration", "tags_hidden_v1",
-		"hiddenTags", hiddenTags,
-		"affectedArchives", len(archiveIDs),
-		"duration", time.Since(startedAt).Round(time.Millisecond),
-	)
-	progress := &migrationProgress{
-		logger:    log,
-		migration: "tags_hidden_v1",
-		total:     len(archiveIDs),
-		startedAt: startedAt,
-		lastLogAt: startedAt,
-		interval:  migrationProgressInterval,
-	}
-	for i, id := range archiveIDs {
-		if err := syncArchiveFTSTx(ctx, tx, id); err != nil {
-			return err
-		}
-		progress.report(i + 1)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO app_settings (key, value) VALUES ('tags_hidden_v1', '1')`); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	log.Info("database migration complete",
-		"migration", "tags_hidden_v1",
-		"hiddenTags", hiddenTags,
-		"affectedArchives", len(archiveIDs),
-		"duration", time.Since(startedAt).Round(time.Millisecond),
-	)
-	return nil
-}
-
-// migrationProgressInterval throttles progress logs during long migrations so
-// `docker logs` shows steady progress without flooding lines.
-const migrationProgressInterval = 10 * time.Second
-
-// migrationProgress emits throttled progress lines for a bulk migration loop.
-type migrationProgress struct {
-	logger    *slog.Logger
-	migration string
-	total     int
-	startedAt time.Time
-	lastLogAt time.Time
-	interval  time.Duration
-}
-
-func (p *migrationProgress) report(processed int) {
-	now := time.Now()
-	if now.Sub(p.lastLogAt) < p.interval {
-		return
-	}
-	p.lastLogAt = now
-	p.logger.Info("database migration progress",
-		"migration", p.migration,
-		"processed", processed,
-		"total", p.total,
-		"elapsed", now.Sub(p.startedAt).Round(time.Second),
-	)
-}
-
-func migrateLegacyBookmarksAndDropOldTables(ctx context.Context, db *sql.DB) error {
-	var hasCatArchives int
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'category_archives')`).Scan(&hasCatArchives); err != nil {
-		return err
-	}
-	if hasCatArchives != 0 {
-		var bookmarkCatID string
-		err := db.QueryRowContext(ctx, `SELECT value FROM app_settings WHERE key = 'bookmark_link'`).Scan(&bookmarkCatID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if bookmarkCatID != "" {
-			now := time.Now().Unix()
-			if _, err := db.ExecContext(ctx, `
-				UPDATE archives
-				SET favorited_at = COALESCE(
-					(SELECT CASE WHEN ca.added_at > 0 THEN ca.added_at ELSE ? END
-					 FROM category_archives ca
-					 WHERE ca.archive_id = archives.id AND ca.category_id = ?),
-					favorited_at
-				)
-				WHERE favorited_at = 0
-				  AND EXISTS (
-					SELECT 1 FROM category_archives ca
-					WHERE ca.archive_id = archives.id AND ca.category_id = ?
-				  )
-			`, now, bookmarkCatID, bookmarkCatID); err != nil {
-				return err
-			}
-		}
-	}
-
-	const dropSQL = `
-		DROP TABLE IF EXISTS category_archives;
-		DROP TABLE IF EXISTS categories;
-		DROP TABLE IF EXISTS tankoubon_archives;
-		DROP TABLE IF EXISTS tankoubons;
-		DELETE FROM app_settings WHERE key = 'bookmark_link';
-	`
-	_, err := db.ExecContext(ctx, dropSQL)
-	return err
-}
-
-func ensureColumn(ctx context.Context, db *sql.DB, table, column, definition string) error {
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, table))
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var cid int
-		var name, ctype string
-		var notnull int
-		var dflt sql.NullString
-		var pk int
-		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
-			return err
-		}
-		if strings.EqualFold(name, column) {
-			return nil
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	_, err = db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, table, column, definition))
-	return err
 }
 
 // Optimize updates SQLite query planner statistics (useful after bulk scans or imports).
@@ -488,6 +251,11 @@ func (s *Store) Close() error {
 
 // ReleaseMemory instructs SQLite connections to release unused page cache and WASM memory.
 func (s *Store) ReleaseMemory(ctx context.Context) {
+	s.tagStatsMu.Lock()
+	s.tagStatsCached = nil
+	s.tagStatsCachedGen = 0
+	s.tagStatsMu.Unlock()
+
 	if s.writer != nil {
 		s.writeMu.Lock()
 		_, _ = s.writer.ExecContext(ctx, `PRAGMA shrink_memory;`)
@@ -502,8 +270,6 @@ func (s *Store) ReleaseMemory(ctx context.Context) {
 		}
 		s.writeMu.Unlock()
 	}
-	// Closing idle reader connections immediately releases all idle SQLite WASM heaps back to Go/OS
-	// without disrupting any in-flight queries.
 	if s.reader != nil && s.reader != s.writer {
 		s.reader.SetMaxIdleConns(0)
 		s.reader.SetMaxIdleConns(s.readerConns)
@@ -511,18 +277,41 @@ func (s *Store) ReleaseMemory(ctx context.Context) {
 }
 
 // BackupTo creates a consistent standalone SQLite backup using VACUUM INTO.
-// Safe to call while WAL reads/writes are active.
+// File-backed DBs run on a dedicated connection with temp_store=FILE and without
+// holding writeMu, so live reads and writes continue uninterrupted during backups.
 func (s *Store) BackupTo(ctx context.Context, dstPath string) error {
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
 		return err
 	}
 	_ = os.Remove(dstPath)
 
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.backupMu.Lock()
+	defer s.backupMu.Unlock()
 
-	_, err := s.writer.ExecContext(ctx, `VACUUM INTO ?`, dstPath)
+	if s.dbPath == "" || s.dbPath == ":memory:" || strings.HasPrefix(s.dbPath, "file::memory:") {
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+		_, err := s.writer.ExecContext(ctx, `VACUUM INTO ?`, dstPath)
+		return err
+	}
+
+	var d driver.SQLite
+	conn, err := d.OpenConnector(buildBackupDSN(s.dbPath))
+	if err != nil {
+		return err
+	}
+	bDB := sql.OpenDB(conn)
+	bDB.SetMaxOpenConns(1)
+	bDB.SetMaxIdleConns(1)
+	defer func() { _ = bDB.Close() }()
+
+	_, err = bDB.ExecContext(ctx, `VACUUM INTO ?`, dstPath)
 	return err
+}
+
+// DBPath returns the configured database path.
+func (s *Store) DBPath() string {
+	return s.dbPath
 }
 
 // DBSizeBytes returns the total on-disk bytes used by the SQLite database and its WAL/SHM sidecars.

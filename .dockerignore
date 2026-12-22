@@ -5,6 +5,10 @@
 README.md
 AGENTS.md
 LICENSE
+api/
+.spectral.yaml
+go.work
+go.work.sum
 docs/
 rules.example.json
 compose.example.yml
@@ -24,11 +28,16 @@ nana
 *.test
 *.out
 coverage.*
+*.db
+*.db-shm
+*.db-wal
 web/node_modules/
 web/dist/
 web/.vite/
 web/.vitest/
 web/coverage/
+web/.oxlintrc.json
+web/src/test/
 web/src/**/*.test.ts
 web/src/**/*.test.tsx
 internal/**/*_test.go

@@ -14,7 +14,9 @@ export function useInfiniteScroll(
   { enabled, onLoadMore, rootMargin = '400px 0px' }: UseInfiniteScrollOptions
 ) {
   const onLoadMoreRef = useRef(onLoadMore);
-  onLoadMoreRef.current = onLoadMore;
+  useEffect(() => {
+    onLoadMoreRef.current = onLoadMore;
+  }, [onLoadMore]);
 
   useEffect(() => {
     const sentinel = ref.current;

@@ -75,7 +75,7 @@ func TestFolderPoolInspectStreamAndCBZDownload(t *testing.T) {
 		}
 	}
 
-	stream, err := pool.OpenPage(dir, "page2.jpg")
+	stream, err := pool.OpenPageByIndex(dir, 2)
 	if err != nil {
 		t.Fatalf("OpenPage: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestFolderPoolInspectStreamAndCBZDownload(t *testing.T) {
 		t.Fatalf("OpenPage mismatch: err=%v ct=%s len=%d", err, stream.ContentType, len(gotBytes))
 	}
 
-	if _, err := pool.OpenPage(dir, "missing.jpg"); err != ErrPageNotFound {
+	if _, err := pool.OpenPageByIndex(dir, 99); err != ErrPageNotFound {
 		t.Fatalf("expected ErrPageNotFound, got %v", err)
 	}
 

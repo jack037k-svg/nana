@@ -82,6 +82,17 @@ async function copyTextSafe(text: string): Promise<boolean> {
 }
 
 export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps) {
+  if (!archive) return null;
+  return <ArchiveDetailSheetContent key={archive.id} archive={archive} onClose={onClose} />;
+}
+
+function ArchiveDetailSheetContent({
+  archive,
+  onClose,
+}: {
+  archive: Archive;
+  onClose: () => void;
+}) {
   const navigate = useNavigate();
   const location = useLocation();
   const openArchive = useOpenArchive();
@@ -114,18 +125,6 @@ export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps
   });
 
   const item = freshArchive ?? archive;
-
-  useEffect(() => {
-    setEditing(false);
-    setShowRules(false);
-    setShowThumbPicker(false);
-    setPreviewCoverPage(null);
-    setMenuOpen(false);
-    setConfirmDelete(false);
-    setHiddenExpanded(false);
-    setShowAllHiddenTags(false);
-    setCopiedField(null);
-  }, [item?.id]);
 
   useEffect(() => {
     return () => {

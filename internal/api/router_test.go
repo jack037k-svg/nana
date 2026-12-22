@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"nana/internal/archive"
+	"nana/internal/httputil"
 	"nana/internal/jobs"
 	"nana/internal/library"
 	"nana/internal/metadata"
@@ -806,19 +807,19 @@ func TestSystemDashboardJobsCacheAndMissingAPI(t *testing.T) {
 }
 
 func TestMatchesETag(t *testing.T) {
-	if !matchesETag(`"abc"`, `"abc"`) {
+	if !httputil.MatchesETag(`"abc"`, `"abc"`) {
 		t.Fatal("exact match failed")
 	}
-	if !matchesETag(`W/"abc"`, `"abc"`) {
+	if !httputil.MatchesETag(`W/"abc"`, `"abc"`) {
 		t.Fatal("weak match failed")
 	}
-	if !matchesETag(`"x", W/"abc", "y"`, `"abc"`) {
+	if !httputil.MatchesETag(`"x", W/"abc", "y"`, `"abc"`) {
 		t.Fatal("comma list match failed")
 	}
-	if !matchesETag(`*`, `"abc"`) {
+	if !httputil.MatchesETag(`*`, `"abc"`) {
 		t.Fatal("wildcard match failed")
 	}
-	if matchesETag(`"other"`, `"abc"`) {
+	if httputil.MatchesETag(`"other"`, `"abc"`) {
 		t.Fatal("unexpected match")
 	}
 }

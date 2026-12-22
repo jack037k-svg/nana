@@ -1,8 +1,8 @@
 import { useCallback, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { useI18n } from '@/i18n';
-import { useJobActions, useJobsState } from '@/stores/jobs';
+import { useJobActions, useJobsList } from '@/stores/jobs';
 import { queryKeys } from './keys';
 
 export function useServerInfo() {
@@ -72,17 +72,16 @@ export function useDisplayPreviewArchives(enabled = true) {
   return useQuery({
     queryKey: queryKeys.displayPreviewArchives,
     queryFn: () =>
-      api.search({ start: 0, sortby: 'title', order: 'asc' }),
+      api.search({ start: 0, length: 30, sortby: 'title', order: 'asc' }),
     staleTime: 5 * 60_000,
     enabled,
   });
 }
 
 export function useRescanLibrary() {
-  const queryClient = useQueryClient();
   const { notify, trackJob } = useJobActions();
-  const { isTaskRunning } = useJobsState();
-  const { t, translateError } = useI18n();
+  const { isTaskRunning } = useJobsList();
+  const { translateError } = useI18n();
   const [submitting, setSubmitting] = useState(false);
 
   const rescanning = submitting || isTaskRunning('libraryScan');
@@ -99,7 +98,7 @@ export function useRescanLibrary() {
         setSubmitting(false);
       }
     },
-    [notify, queryClient, rescanning, t, trackJob, translateError]
+    [notify, rescanning, trackJob, translateError]
   );
 
   return { rescan, rescanning };
