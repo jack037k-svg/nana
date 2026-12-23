@@ -243,6 +243,7 @@ export const zhTW: Record<MessageKey, string> = {
   'reader.detailsInfo': '詳細資訊',
   'reader.fullscreenShortcut': '切換全螢幕 (F)',
   'reader.fullscreen': '切換全螢幕',
+  'reader.resetZoom': '重設縮放 (Ctrl+0)',
   'reader.prevEpisode': '上一本',
   'reader.nextEpisode': '下一本',
   'reader.prevEpisodeLabel': '上一本作品',

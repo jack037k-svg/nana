@@ -242,6 +242,7 @@ export const ja: Record<MessageKey, string> = {
   'reader.detailsInfo': '詳細情報',
   'reader.fullscreenShortcut': '全画面切替 (F)',
   'reader.fullscreen': '全画面切替',
+  'reader.resetZoom': 'ズームをリセット (Ctrl+0)',
   'reader.prevEpisode': '前の作品',
   'reader.nextEpisode': '次の作品',
   'reader.prevEpisodeLabel': '前の作品へ',

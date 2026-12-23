@@ -2,13 +2,20 @@ import { describe, expect, it } from 'vitest';
 import {
   applyEdgeDragResistance,
   clampZoomOffset,
+  clampZoomOffsetToStage,
   computePinchZoom,
+  computeWheelZoomRatio,
+  computeZoomAtPoint,
   easeOutCubic,
+  normalizeWheelDelta,
   resolveHorizontalTapZone,
   resolveSlideRelease,
   resolveVerticalReaderTapAction,
   resolveVerticalTapZone,
   stepZoomInertia,
+  WHEEL_LINE_PX,
+  WHEEL_ZOOM_DELTA_CLAMP_PX,
+  WHEEL_ZOOM_SENSITIVITY,
 } from './gestureMath';
 
 describe('gestureMath', () => {
@@ -111,5 +118,73 @@ describe('gestureMath', () => {
     expect(resolveVerticalReaderTapAction(0.5, 0.9, true, 'vertical')).toBe('next');
     expect(resolveVerticalReaderTapAction(0.1, 0.5, true, 'vertical')).toBe('hud');
     expect(resolveVerticalReaderTapAction(0.5, 0.9, false, 'vertical')).toBe('hud');
+  });
+
+  it('normalizes wheel delta across pixel, line, and page modes', () => {
+    expect(normalizeWheelDelta(100, 0, 800)).toBe(100);
+    expect(normalizeWheelDelta(3, 1, 800)).toBe(3 * WHEEL_LINE_PX);
+    expect(normalizeWheelDelta(-1, 2, 900)).toBe(-900);
+  });
+
+  it('computes clamped exponential wheel zoom ratios', () => {
+    const zoomIn = computeWheelZoomRatio(-100, 0, 800);
+    const zoomOut = computeWheelZoomRatio(100, 0, 800);
+    expect(zoomIn).toBeCloseTo(Math.exp(100 * WHEEL_ZOOM_SENSITIVITY));
+    expect(zoomOut).toBeCloseTo(Math.exp(-100 * WHEEL_ZOOM_SENSITIVITY));
+    expect(zoomIn * zoomOut).toBeCloseTo(1);
+
+    // Extreme deltas are clamped to WHEEL_ZOOM_DELTA_CLAMP_PX
+    expect(computeWheelZoomRatio(-10000, 0, 800)).toBeCloseTo(
+      Math.exp(WHEEL_ZOOM_DELTA_CLAMP_PX * WHEEL_ZOOM_SENSITIVITY)
+    );
+    expect(computeWheelZoomRatio(10000, 0, 800)).toBeCloseTo(
+      Math.exp(-WHEEL_ZOOM_DELTA_CLAMP_PX * WHEEL_ZOOM_SENSITIVITY)
+    );
+  });
+
+  it('clamps zoom offsets to actual stage content bounds on widescreen and scrolled views', () => {
+    // Narrow portrait page (400x800) inside widescreen viewport (1200x800)
+    const widescreenGeo = {
+      viewport: { left: 0, top: 0, width: 1200, height: 800 },
+      contentWidth: 400,
+      contentHeight: 800,
+      baseCenterX: 600,
+      baseCenterY: 400,
+    };
+    // At 2x: scaledW = 800 <= 1200 so X stays centered (0); scaledH = 1600 > 800 so Y clamps to [-400, 400]
+    expect(clampZoomOffsetToStage(2, 300, 900, widescreenGeo)).toEqual({ x: 0, y: 400 });
+    expect(clampZoomOffsetToStage(2, -300, -900, widescreenGeo)).toEqual({ x: 0, y: -400 });
+
+    // Scrolled tall page (800x1600) where stage center is above viewport center (baseCenterY = 200)
+    const scrolledGeo = {
+      viewport: { left: 0, top: 0, width: 800, height: 600 },
+      contentWidth: 800,
+      contentHeight: 1600,
+      baseCenterX: 400,
+      baseCenterY: 200,
+    };
+    // At 2x: scaledH = 3200, half = 1600
+    // minY = 600 - 200 - 1600 = -1200, maxY = 0 - 200 + 1600 = 1400
+    expect(clampZoomOffsetToStage(2, 0, -2000, scrolledGeo)).toEqual({ x: 0, y: -1200 });
+    expect(clampZoomOffsetToStage(2, 0, 2000, scrolledGeo)).toEqual({ x: 0, y: 1400 });
+  });
+
+  it('computes focal-anchored zoom against stage geometry and clamps inertia', () => {
+    const geo = {
+      viewport: { left: 0, top: 0, width: 1000, height: 600 },
+      contentWidth: 600,
+      contentHeight: 600,
+      baseCenterX: 500,
+      baseCenterY: 300,
+    };
+    // Zooming at (700, 400) by 2x -> scaledW = 1200 (max pan X = 100), scaledH = 1200 (max pan Y = 300)
+    // Raw cx = 200 -> nextX = 200 - 200*2 = -200 -> clamped to -100
+    // Raw cy = 100 -> nextY = 100 - 100*2 = -100 -> stays -100
+    const zoomed = computeZoomAtPoint({ scale: 1, x: 0, y: 0 }, { x: 700, y: 400 }, { x: 700, y: 400 }, 2, geo);
+    expect(zoomed).toEqual({ scale: 2, x: -100, y: -100 });
+
+    const inertia = stepZoomInertia({ scale: 2, x: 95, y: 0 }, 20, 0, 16, 1000, 600, geo);
+    expect(inertia.x).toBe(100);
+    expect(inertia.vx).toBeCloseTo(18.2);
   });
 });

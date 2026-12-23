@@ -3,13 +3,16 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { FitMode, ReadingMode } from '@/stores/settings';
 import {
   applyEdgeDragResistance,
-  clampZoomOffset,
-  computePinchZoom,
+  clampZoomOffsetToStage,
+  computeWheelZoomRatio,
+  computeZoomAtPoint,
   easeOutCubic,
+  normalizeWheelDelta,
   resolveHorizontalTapZone,
   SLIDE_ANIM_MS,
   stepZoomInertia,
   ZOOM_ACTIVE_EPSILON,
+  type ZoomStageGeometry,
   type ZoomState,
 } from './gestureMath';
 import {
@@ -33,6 +36,48 @@ interface UseViewportGesturesOptions {
   onPrev: () => void;
   onToggleHud: () => void;
   onInteractionChange?: (active: boolean) => void;
+  zoomDisabled?: boolean;
+  zoomResetNonce?: number;
+  onZoomPercentChange?: (percent: number) => void;
+}
+
+function readZoomStageGeometry(
+  container: HTMLDivElement | null,
+  stage: HTMLDivElement | null,
+  currentZoom: ZoomState
+): ZoomStageGeometry | null {
+  if (!container) return null;
+  const vpRect = container.getBoundingClientRect();
+  const viewport = {
+    left: vpRect.left,
+    top: vpRect.top,
+    width: vpRect.width,
+    height: vpRect.height,
+  };
+
+  if (stage) {
+    const stageRect = stage.getBoundingClientRect();
+    if (stageRect.width > 0 && stageRect.height > 0) {
+      const scale = Math.max(0.001, currentZoom.scale);
+      const contentWidth = stage.offsetWidth > 0 ? stage.offsetWidth : stageRect.width / scale;
+      const contentHeight = stage.offsetHeight > 0 ? stage.offsetHeight : stageRect.height / scale;
+      return {
+        viewport,
+        contentWidth,
+        contentHeight,
+        baseCenterX: stageRect.left + stageRect.width / 2 - currentZoom.x,
+        baseCenterY: stageRect.top + stageRect.height / 2 - currentZoom.y,
+      };
+    }
+  }
+
+  return {
+    viewport,
+    contentWidth: viewport.width,
+    contentHeight: viewport.height,
+    baseCenterX: viewport.left + viewport.width / 2,
+    baseCenterY: viewport.top + viewport.height / 2,
+  };
 }
 
 interface ViewportAnimator {
@@ -112,12 +157,20 @@ function useViewportAnimator(
       let lastTs = performance.now();
 
       const step = (now: number) => {
-        const rect = containerRef.current?.getBoundingClientRect();
-        if (!rect) {
+        const geo = readZoomStageGeometry(containerRef.current, centerStageRef.current, zoomRef.current);
+        if (!geo) {
           inertiaRafRef.current = 0;
           return;
         }
-        const next = stepZoomInertia(zoomRef.current, vx, vy, now - lastTs, rect.width, rect.height);
+        const next = stepZoomInertia(
+          zoomRef.current,
+          vx,
+          vy,
+          now - lastTs,
+          geo.viewport.width,
+          geo.viewport.height,
+          geo
+        );
         lastTs = now;
         vx = next.vx;
         vy = next.vy;
@@ -171,6 +224,9 @@ export function useViewportGestures({
   onPrev,
   onToggleHud,
   onInteractionChange,
+  zoomDisabled = false,
+  zoomResetNonce = 0,
+  onZoomPercentChange,
 }: UseViewportGesturesOptions) {
   const containerRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -185,10 +241,12 @@ export function useViewportGestures({
     tapTurnEnabled,
     leftHasTarget,
     rightHasTarget,
+    zoomDisabled,
     onNext,
     onPrev,
     onToggleHud,
     onInteractionChange,
+    onZoomPercentChange,
   });
   useEffect(() => {
     latestRef.current = {
@@ -197,15 +255,18 @@ export function useViewportGestures({
       tapTurnEnabled,
       leftHasTarget,
       rightHasTarget,
+      zoomDisabled,
       onNext,
       onPrev,
       onToggleHud,
       onInteractionChange,
+      onZoomPercentChange,
     };
   });
 
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const interactingRef = useRef(false);
+  const lastZoomPercentRef = useRef(100);
 
   const gestureRef = useRef({
     phase: 'idle' as GesturePhase,
@@ -229,15 +290,27 @@ export function useViewportGestures({
   const syncInteraction = useMemo(
     () => () => {
       const g = gestureRef.current;
+      const isZoomed = zoomRef.current.scale > ZOOM_ACTIVE_EPSILON;
       const pointerInteracting =
         pointersRef.current.size >= 2 ||
         g.phase === 'sliding' ||
         g.phase === 'panning' ||
         g.phase === 'pinching';
-      const active = pointerInteracting || zoomRef.current.scale > ZOOM_ACTIVE_EPSILON;
+      const active = pointerInteracting || isZoomed;
       if (active !== interactingRef.current) {
         interactingRef.current = active;
         latestRef.current.onInteractionChange?.(active);
+      }
+
+      const container = containerRef.current;
+      if (container) {
+        container.style.cursor = isZoomed ? (g.phase === 'panning' ? 'grabbing' : 'grab') : '';
+      }
+
+      const percent = isZoomed ? Math.round(zoomRef.current.scale * 100) : 100;
+      if (percent !== lastZoomPercentRef.current) {
+        lastZoomPercentRef.current = percent;
+        latestRef.current.onZoomPercentChange?.(percent);
       }
     },
     [zoomRef]
@@ -284,7 +357,7 @@ export function useViewportGestures({
     zoomRef.current = { scale: 1, x: 0, y: 0 };
     animator.applyZoomTransform();
     syncInteraction();
-  }, [spreadKey, mode, fitMode, animator, zoomRef, syncInteraction]);
+  }, [spreadKey, mode, fitMode, zoomResetNonce, animator, zoomRef, syncInteraction]);
 
   useEffect(() => {
     return () => {
@@ -293,8 +366,63 @@ export function useViewportGestures({
         interactingRef.current = false;
         latestRef.current.onInteractionChange?.(false);
       }
+      if (lastZoomPercentRef.current !== 100) {
+        lastZoomPercentRef.current = 100;
+        latestRef.current.onZoomPercentChange?.(100);
+      }
     };
   }, [animator]);
+
+  // Attach non-passive wheel listener so Ctrl+wheel prevents browser zoom
+  // and normal wheel pans when zoomed in.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (latestRef.current.zoomDisabled) return;
+
+      if (e.ctrlKey) {
+        e.preventDefault();
+        animator.cancel();
+        if (dragXRef.current !== 0) animator.applyTrackOffset(0);
+        const geo = readZoomStageGeometry(container, centerStageRef.current, zoomRef.current);
+        const ratio = computeWheelZoomRatio(
+          e.deltaY,
+          e.deltaMode,
+          geo?.viewport.height || window.innerHeight || 800
+        );
+        const focal = { x: e.clientX, y: e.clientY };
+        zoomRef.current = computeZoomAtPoint(zoomRef.current, focal, focal, ratio, geo);
+        animator.applyZoomTransform();
+        syncInteraction();
+        return;
+      }
+
+      if (zoomRef.current.scale > ZOOM_ACTIVE_EPSILON) {
+        e.preventDefault();
+        animator.cancel();
+        const geo = readZoomStageGeometry(container, centerStageRef.current, zoomRef.current);
+        const vpW = geo?.viewport.width || window.innerWidth || 800;
+        const vpH = geo?.viewport.height || window.innerHeight || 800;
+        const rawDx = normalizeWheelDelta(e.deltaX, e.deltaMode, vpW);
+        const rawDy = normalizeWheelDelta(e.deltaY, e.deltaMode, vpH);
+        const dx = e.shiftKey && rawDx === 0 ? rawDy : rawDx;
+        const dy = e.shiftKey && rawDx === 0 ? 0 : rawDy;
+        const nextX = zoomRef.current.x - dx;
+        const nextY = zoomRef.current.y - dy;
+        const clamped = geo
+          ? clampZoomOffsetToStage(zoomRef.current.scale, nextX, nextY, geo)
+          : { x: nextX, y: nextY };
+        zoomRef.current.x = clamped.x;
+        zoomRef.current.y = clamped.y;
+        animator.applyZoomTransform();
+      }
+    };
+
+    container.addEventListener('wheel', handleWheel, { passive: false });
+    return () => container.removeEventListener('wheel', handleWheel);
+  }, [animator, dragXRef, zoomRef, syncInteraction]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -347,13 +475,13 @@ export function useViewportGestures({
       const anchor = computePinchAnchor(pts[0], pts[1]);
 
       if (g.pinchPrevDist > 0) {
-        const rect = containerRef.current?.getBoundingClientRect() ?? null;
-        zoomRef.current = computePinchZoom(
+        const geo = readZoomStageGeometry(containerRef.current, centerStageRef.current, zoomRef.current);
+        zoomRef.current = computeZoomAtPoint(
           zoomRef.current,
           { x: g.pinchPrevMidX, y: g.pinchPrevMidY },
           { x: anchor.midX, y: anchor.midY },
           anchor.dist / g.pinchPrevDist,
-          rect
+          geo
         );
         animator.applyZoomTransform();
         syncInteraction();
@@ -399,9 +527,9 @@ export function useViewportGestures({
     g.lastMoveTime = now;
 
     if (g.phase === 'panning') {
-      const rect = containerRef.current?.getBoundingClientRect();
-      const clamped = rect
-        ? clampZoomOffset(zoomRef.current.scale, g.startTx + dx, g.startTy + dy, rect.width, rect.height)
+      const geo = readZoomStageGeometry(containerRef.current, centerStageRef.current, zoomRef.current);
+      const clamped = geo
+        ? clampZoomOffsetToStage(zoomRef.current.scale, g.startTx + dx, g.startTy + dy, geo)
         : { x: g.startTx + dx, y: g.startTy + dy };
       zoomRef.current.x = clamped.x;
       zoomRef.current.y = clamped.y;

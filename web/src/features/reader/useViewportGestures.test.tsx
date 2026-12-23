@@ -9,6 +9,9 @@ interface HarnessProps {
   onNext: () => void;
   onPrev: () => void;
   onToggleHud?: () => void;
+  zoomDisabled?: boolean;
+  zoomResetNonce?: number;
+  onZoomPercentChange?: (percent: number) => void;
 }
 
 function GestureHarness({
@@ -16,6 +19,9 @@ function GestureHarness({
   onNext,
   onPrev,
   onToggleHud = vi.fn(),
+  zoomDisabled = false,
+  zoomResetNonce = 0,
+  onZoomPercentChange,
 }: HarnessProps) {
   const centerSlotRef = useRef<HTMLDivElement>(null);
   const { containerRef, trackRef, centerStageRef, pointerHandlers } = useViewportGestures({
@@ -30,6 +36,9 @@ function GestureHarness({
     onNext,
     onPrev,
     onToggleHud,
+    zoomDisabled,
+    zoomResetNonce,
+    onZoomPercentChange,
   });
 
   return (
@@ -245,5 +254,168 @@ describe('useViewportGestures lostpointercapture handling', () => {
     const match = stage.style.transform.match(/scale\(([^)]+)\)/);
     expect(match).not.toBeNull();
     expect(Number(match?.[1])).toBeGreaterThan(1);
+  });
+});
+
+function createWheelEvent(init: {
+  ctrlKey?: boolean;
+  shiftKey?: boolean;
+  deltaX?: number;
+  deltaY?: number;
+  deltaMode?: number;
+  clientX?: number;
+  clientY?: number;
+}): WheelEvent {
+  const ev = new WheelEvent('wheel', {
+    bubbles: true,
+    cancelable: true,
+    deltaX: init.deltaX ?? 0,
+    deltaY: init.deltaY ?? 0,
+    deltaMode: init.deltaMode ?? 0,
+  });
+  Object.defineProperties(ev, {
+    ctrlKey: { value: init.ctrlKey ?? false },
+    shiftKey: { value: init.shiftKey ?? false },
+    clientX: { value: init.clientX ?? 0 },
+    clientY: { value: init.clientY ?? 0 },
+  });
+  return ev;
+}
+
+describe('useViewportGestures Ctrl+wheel zoom and panning', () => {
+  it('zooms anchored at cursor on Ctrl+wheel, reports percent, and snaps back to 100%', () => {
+    const onZoomPercentChange = vi.fn();
+    render(
+      <GestureHarness
+        onNext={vi.fn()}
+        onPrev={vi.fn()}
+        onZoomPercentChange={onZoomPercentChange}
+      />
+    );
+    const container = screen.getByTestId('container');
+    const stage = screen.getByTestId('center-stage');
+    mockViewportGeometry(container);
+
+    const zoomInEvent = createWheelEvent({
+      ctrlKey: true,
+      deltaY: -120,
+      clientX: 300,
+      clientY: 300,
+    });
+    container.dispatchEvent(zoomInEvent);
+
+    expect(zoomInEvent.defaultPrevented).toBe(true);
+    const matchIn = stage.style.transform.match(/translate3d\(([^,]+)px,\s*([^,]+)px,\s*0\)\s*scale\(([^)]+)\)/);
+    expect(matchIn).not.toBeNull();
+    expect(Number(matchIn?.[1])).toBeLessThan(0);
+    expect(Number(matchIn?.[3])).toBeGreaterThan(1.1);
+    expect(container.style.cursor).toBe('grab');
+    expect(onZoomPercentChange).toHaveBeenCalledWith(Math.round(Number(matchIn?.[3]) * 100));
+
+    // Zoom back out past 1.0x threshold
+    const zoomOutEvent = createWheelEvent({
+      ctrlKey: true,
+      deltaY: 200,
+      clientX: 200,
+      clientY: 300,
+    });
+    container.dispatchEvent(zoomOutEvent);
+    expect(zoomOutEvent.defaultPrevented).toBe(true);
+    expect(stage.style.transform).toBe('');
+    expect(container.style.cursor).toBe('');
+    expect(onZoomPercentChange).toHaveBeenLastCalledWith(100);
+  });
+
+  it('pans vertically on normal wheel and horizontally on Shift+wheel while zoomed', () => {
+    render(<GestureHarness onNext={vi.fn()} onPrev={vi.fn()} />);
+    const container = screen.getByTestId('container');
+    const stage = screen.getByTestId('center-stage');
+    mockViewportGeometry(container);
+
+    // Zoom in at center
+    container.dispatchEvent(
+      createWheelEvent({
+        ctrlKey: true,
+        deltaY: -240,
+        clientX: 200,
+        clientY: 300,
+      })
+    );
+
+    const panY = createWheelEvent({ deltaY: 50 });
+    container.dispatchEvent(panY);
+    expect(panY.defaultPrevented).toBe(true);
+    let m = stage.style.transform.match(/translate3d\(([^,]+)px,\s*([^,]+)px,\s*0\)/);
+    expect(Number(m?.[1])).toBe(0);
+    expect(Number(m?.[2])).toBeCloseTo(-50);
+
+    const panX = createWheelEvent({ shiftKey: true, deltaY: 40 });
+    container.dispatchEvent(panX);
+    expect(panX.defaultPrevented).toBe(true);
+    m = stage.style.transform.match(/translate3d\(([^,]+)px,\s*([^,]+)px,\s*0\)/);
+    expect(Number(m?.[1])).toBeCloseTo(-40);
+    expect(Number(m?.[2])).toBeCloseTo(-50);
+  });
+
+  it('ignores Ctrl+wheel when zoomDisabled is true', () => {
+    const onZoomPercentChange = vi.fn();
+    render(
+      <GestureHarness
+        onNext={vi.fn()}
+        onPrev={vi.fn()}
+        zoomDisabled
+        onZoomPercentChange={onZoomPercentChange}
+      />
+    );
+    const container = screen.getByTestId('container');
+    const stage = screen.getByTestId('center-stage');
+    mockViewportGeometry(container);
+
+    const ev = createWheelEvent({
+      ctrlKey: true,
+      deltaY: -120,
+      clientX: 200,
+      clientY: 300,
+    });
+    container.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+    expect(stage.style.transform).toBe('');
+    expect(onZoomPercentChange).not.toHaveBeenCalled();
+  });
+
+  it('resets zoom transform and notifies 100% when zoomResetNonce increments', () => {
+    const onZoomPercentChange = vi.fn();
+    const { rerender } = render(
+      <GestureHarness
+        onNext={vi.fn()}
+        onPrev={vi.fn()}
+        zoomResetNonce={0}
+        onZoomPercentChange={onZoomPercentChange}
+      />
+    );
+    const container = screen.getByTestId('container');
+    const stage = screen.getByTestId('center-stage');
+    mockViewportGeometry(container);
+
+    container.dispatchEvent(
+      createWheelEvent({
+        ctrlKey: true,
+        deltaY: -200,
+        clientX: 200,
+        clientY: 300,
+      })
+    );
+    expect(stage.style.transform).toContain('scale(');
+
+    rerender(
+      <GestureHarness
+        onNext={vi.fn()}
+        onPrev={vi.fn()}
+        zoomResetNonce={1}
+        onZoomPercentChange={onZoomPercentChange}
+      />
+    );
+    expect(stage.style.transform).toBe('');
+    expect(onZoomPercentChange).toHaveBeenLastCalledWith(100);
   });
 });

@@ -29,6 +29,8 @@ interface UseReaderNavigationOptions {
   showThumbs: boolean;
   showQuickSettings: boolean;
   isDetailOpen: boolean;
+  isZoomed: boolean;
+  onResetZoom: () => void;
   onCloseThumbs: () => void;
   onCloseQuickSettings: () => void;
   onArchiveChange: () => void;
@@ -68,6 +70,8 @@ export function useReaderNavigation({
   showThumbs,
   showQuickSettings,
   isDetailOpen,
+  isZoomed,
+  onResetZoom,
   onCloseThumbs,
   onCloseQuickSettings,
   onArchiveChange,
@@ -416,6 +420,8 @@ export function useReaderNavigation({
     showQuickSettings,
     endPageEdge,
     autoScrollActive,
+    isZoomed,
+    onResetZoom,
     goNext,
     goPrev,
     toggleFullscreen,

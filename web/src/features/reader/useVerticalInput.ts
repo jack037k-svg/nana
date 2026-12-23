@@ -12,6 +12,7 @@ interface UseVerticalInputOptions {
   keyboardEnabled: boolean;
   tapTurnEnabled: boolean;
   verticalTapDirection: VerticalTapDirection;
+  isZoomed: boolean;
   releaseAnchorLock: () => void;
   triggerVerticalStep: (direction: 'prev' | 'next') => void;
   onToggleHud: () => void;
@@ -20,11 +21,23 @@ interface UseVerticalInputOptions {
   onInteractionChange?: (active: boolean) => void;
 }
 
+interface PointerStartState {
+  x: number;
+  y: number;
+  time: number;
+  pointerType: string;
+  pointerId: number;
+  scrollLeft: number;
+  scrollTop: number;
+  captured: boolean;
+}
+
 export function useVerticalInput({
   scrollerRef,
   keyboardEnabled,
   tapTurnEnabled,
   verticalTapDirection,
+  isZoomed,
   releaseAnchorLock,
   triggerVerticalStep,
   onToggleHud,
@@ -32,7 +45,7 @@ export function useVerticalInput({
   onReachEnd,
   onInteractionChange,
 }: UseVerticalInputOptions) {
-  const pointerDownRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const pointerDownRef = useRef<PointerStartState | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const draggingRef = useRef(false);
   const cooldownTimerRef = useRef<number | null>(null);
@@ -42,6 +55,7 @@ export function useVerticalInput({
   const latestRef = useRef({
     tapTurnEnabled,
     verticalTapDirection,
+    isZoomed,
     onToggleHud,
     onReachStart,
     onReachEnd,
@@ -51,6 +65,7 @@ export function useVerticalInput({
     latestRef.current = {
       tapTurnEnabled,
       verticalTapDirection,
+      isZoomed,
       onToggleHud,
       onReachStart,
       onReachEnd,
@@ -154,22 +169,74 @@ export function useVerticalInput({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [keyboardEnabled, scrollerRef, releaseAnchorLock, triggerVerticalStep]);
 
+  const releaseMouseDrag = (start: PointerStartState | null) => {
+    const scroller = scrollerRef.current;
+    if (scroller && scroller.style.cursor === 'grabbing') {
+      scroller.style.cursor = '';
+    }
+    if (scroller && start?.captured) {
+      try {
+        if (scroller.hasPointerCapture?.(start.pointerId)) {
+          scroller.releasePointerCapture(start.pointerId);
+        }
+      } catch {
+        // Ignore synthetic pointer release failures
+      }
+    }
+  };
+
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    pointerDownRef.current = { x: e.clientX, y: e.clientY, time: performance.now() };
+    const scroller = scrollerRef.current;
+    pointerDownRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      time: performance.now(),
+      pointerType: e.pointerType,
+      pointerId: e.pointerId,
+      scrollLeft: scroller?.scrollLeft ?? 0,
+      scrollTop: scroller?.scrollTop ?? 0,
+      captured: false,
+    };
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const start = pointerDownRef.current;
     if (!start) return;
-    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > DRAG_THRESHOLD_PX) {
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    const mousePan = latestRef.current.isZoomed && start.pointerType === 'mouse';
+
+    if (!draggingRef.current) {
+      if (Math.hypot(dx, dy) <= DRAG_THRESHOLD_PX) return;
       beginDragInteraction();
+      if (mousePan) {
+        const scroller = scrollerRef.current;
+        if (scroller) {
+          scroller.style.cursor = 'grabbing';
+          try {
+            scroller.setPointerCapture(start.pointerId);
+            start.captured = true;
+          } catch {
+            // Ignore synthetic pointer capture failures
+          }
+        }
+      }
+    }
+
+    if (mousePan) {
+      const scroller = scrollerRef.current;
+      if (scroller) {
+        scroller.scrollLeft = start.scrollLeft - dx;
+        scroller.scrollTop = start.scrollTop - dy;
+      }
     }
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const start = pointerDownRef.current;
     pointerDownRef.current = null;
+    releaseMouseDrag(start);
     if (draggingRef.current) {
       draggingRef.current = false;
       scheduleInteractionRelease(TOUCH_INERTIA_COOLDOWN_MS);
@@ -182,6 +249,11 @@ export function useVerticalInput({
 
     const scroller = scrollerRef.current;
     if (!scroller) return;
+
+    if (latestRef.current.isZoomed) {
+      latestRef.current.onToggleHud();
+      return;
+    }
 
     const rect = scroller.getBoundingClientRect();
     const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
@@ -202,7 +274,9 @@ export function useVerticalInput({
   };
 
   const onPointerCancel = () => {
+    const start = pointerDownRef.current;
     pointerDownRef.current = null;
+    releaseMouseDrag(start);
     if (draggingRef.current) {
       draggingRef.current = false;
       scheduleInteractionRelease(TOUCH_INERTIA_COOLDOWN_MS);
@@ -241,6 +315,7 @@ export function useVerticalInput({
   };
 
   const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.ctrlKey || e.defaultPrevented) return;
     const scroller = scrollerRef.current;
     if (!scroller) return;
     if (Math.abs(e.deltaY) > 0) {

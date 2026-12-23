@@ -242,6 +242,7 @@ export const zhCN: Record<MessageKey, string> = {
   'reader.detailsInfo': '详细信息',
   'reader.fullscreenShortcut': '切换全屏 (F)',
   'reader.fullscreen': '切换全屏',
+  'reader.resetZoom': '重置缩放 (Ctrl+0)',
   'reader.prevEpisode': '上一本',
   'reader.nextEpisode': '下一本',
   'reader.prevEpisodeLabel': '上一本',

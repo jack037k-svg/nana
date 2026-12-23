@@ -18,6 +18,9 @@ interface ReaderViewportProps {
   onToggleHud: () => void;
   onInteractionChange?: (active: boolean) => void;
   onPageDimensions: (pageNumber: number, dim: PageDimensions) => void;
+  zoomDisabled?: boolean;
+  zoomResetNonce?: number;
+  onZoomPercentChange?: (percent: number) => void;
 }
 
 export function ReaderViewport({
@@ -33,6 +36,9 @@ export function ReaderViewport({
   onToggleHud,
   onInteractionChange,
   onPageDimensions,
+  zoomDisabled,
+  zoomResetNonce,
+  onZoomPercentChange,
 }: ReaderViewportProps) {
   const { t } = useI18n();
   const rtl = isRTLMode(mode);
@@ -56,6 +62,9 @@ export function ReaderViewport({
     onPrev,
     onToggleHud,
     onInteractionChange,
+    zoomDisabled,
+    zoomResetNonce,
+    onZoomPercentChange,
   });
 
   useLayoutEffect(() => {

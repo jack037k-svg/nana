@@ -64,6 +64,10 @@ export function useVerticalLayoutAnchor({
 
   const isAnchorLocked = useCallback(() => anchorLockRef.current !== null, []);
 
+  const clearObservedHeights = useCallback(() => {
+    observedHeightsRef.current.clear();
+  }, []);
+
   const syncLayoutMetrics = useCallback(() => {
     const scroller = scrollerRef.current;
     const column = columnRef.current;
@@ -311,6 +315,8 @@ export function useVerticalLayoutAnchor({
       releaseAnchorLock,
       setUserScrolling,
       isAnchorLocked,
+      clearObservedHeights,
+      writeScrollTop,
       processScrollEvent,
       getPageSpan,
       alignToPage,
@@ -323,6 +329,8 @@ export function useVerticalLayoutAnchor({
       releaseAnchorLock,
       setUserScrolling,
       isAnchorLocked,
+      clearObservedHeights,
+      writeScrollTop,
       processScrollEvent,
       getPageSpan,
       alignToPage,

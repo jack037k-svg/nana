@@ -15,6 +15,7 @@ interface UseVerticalScrollControllerOptions {
   tapTurnEnabled: boolean;
   verticalTapDirection: VerticalTapDirection;
   keyboardEnabled: boolean;
+  isZoomed: boolean;
   autoScrollActive: boolean;
   autoScrollSpeed: number;
   onPageChange: (page: number) => void;
@@ -34,6 +35,7 @@ export function useVerticalScrollController({
   tapTurnEnabled,
   verticalTapDirection,
   keyboardEnabled,
+  isZoomed,
   autoScrollActive,
   autoScrollSpeed,
   onPageChange,
@@ -175,6 +177,7 @@ export function useVerticalScrollController({
     keyboardEnabled,
     tapTurnEnabled,
     verticalTapDirection,
+    isZoomed,
     releaseAnchorLock: anchor.releaseAnchorLock,
     triggerVerticalStep,
     onToggleHud,
@@ -188,6 +191,10 @@ export function useVerticalScrollController({
     columnRef: anchor.columnRef,
     topSpacerRef: anchor.topSpacerRef,
     layoutMetrics: anchor.layoutMetrics,
+    getPageSpan: anchor.getPageSpan,
+    releaseAnchorLock: anchor.releaseAnchorLock,
+    writeScrollTop: anchor.writeScrollTop,
+    clearObservedHeights: anchor.clearObservedHeights,
     registerPageRef: anchor.registerPageRef,
     handlePageImageLoaded: anchor.handlePageImageLoaded,
     scrollerHandlers: {

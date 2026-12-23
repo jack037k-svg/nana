@@ -34,6 +34,24 @@ export function ReaderPage() {
 
   const effectiveMode: ReadingMode = settings.readingMode;
 
+  const zoomScope = `${id}:${effectiveMode}:${settings.fitMode}`;
+  const [zoomState, setZoomState] = useState({ scope: zoomScope, percent: 100 });
+  const zoomPercent = zoomState.scope === zoomScope ? zoomState.percent : 100;
+  const [zoomResetNonce, setZoomResetNonce] = useState(0);
+
+  const handleZoomPercentChange = useCallback(
+    (percent: number) => {
+      setZoomState((prev) =>
+        prev.scope === zoomScope && prev.percent === percent ? prev : { scope: zoomScope, percent }
+      );
+    },
+    [zoomScope]
+  );
+
+  const handleResetZoom = useCallback(() => {
+    setZoomResetNonce((n) => n + 1);
+  }, []);
+
   const autoScroll = useReaderAutoScroll({
     archiveId: id,
     keepScreenAwake: settings.keepScreenAwake,
@@ -51,6 +69,8 @@ export function ReaderPage() {
     showThumbs,
     showQuickSettings,
     isDetailOpen,
+    isZoomed: zoomPercent > 100,
+    onResetZoom: handleResetZoom,
     onCloseThumbs: handleCloseThumbs,
     onCloseQuickSettings: handleCloseQuickSettings,
     onArchiveChange: handleArchiveChange,
@@ -231,6 +251,9 @@ export function ReaderPage() {
           onReachStart={nav.handleVerticalReachStart}
           onReachEnd={nav.handleVerticalReachEnd}
           onInteractionChange={autoScroll.setViewportInteracting}
+          zoomDisabled={hasOverlayOpen}
+          zoomResetNonce={zoomResetNonce}
+          onZoomPercentChange={handleZoomPercentChange}
         />
       ) : (
         <ReaderViewport
@@ -246,7 +269,26 @@ export function ReaderPage() {
           onToggleHud={hud.toggleHud}
           onInteractionChange={autoScroll.setViewportInteracting}
           onPageDimensions={nav.handlePageDimensions}
+          zoomDisabled={hasOverlayOpen}
+          zoomResetNonce={zoomResetNonce}
+          onZoomPercentChange={handleZoomPercentChange}
         />
+      )}
+
+      {zoomPercent > 100 && !hasOverlayOpen && (
+        <button
+          type="button"
+          onClick={handleResetZoom}
+          title={t('reader.resetZoom')}
+          aria-label={t('reader.resetZoom')}
+          className={`reader-float-btn absolute left-3.5 z-20 inline-flex h-[30px] items-center justify-center rounded-full px-2.5 text-[11px] font-extrabold leading-none tabular-nums transition hover:brightness-110 active:scale-95 ${
+            hud.hudVisible
+              ? 'bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:bottom-[calc(0.875rem+env(safe-area-inset-bottom,0px))]'
+              : 'bottom-[calc(0.875rem+env(safe-area-inset-bottom,0px))]'
+          }`}
+        >
+          {zoomPercent}%
+        </button>
       )}
 
       {!hud.hudVisible && settings.showPageIndicator && nav.totalPages > 0 && (

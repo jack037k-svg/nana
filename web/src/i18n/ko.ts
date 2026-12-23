@@ -243,6 +243,7 @@ export const ko: Record<MessageKey, string> = {
   'reader.detailsInfo': '상세 정보',
   'reader.fullscreenShortcut': '전체 화면 전환 (F)',
   'reader.fullscreen': '전체 화면 전환',
+  'reader.resetZoom': '확대/축소 초기화 (Ctrl+0)',
   'reader.prevEpisode': '이전 책',
   'reader.nextEpisode': '다음 책',
   'reader.prevEpisodeLabel': '이전 책으로',

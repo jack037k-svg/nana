@@ -241,6 +241,7 @@ export const en = {
   'reader.detailsInfo': 'Details',
   'reader.fullscreenShortcut': 'Toggle fullscreen (F)',
   'reader.fullscreen': 'Toggle fullscreen',
+  'reader.resetZoom': 'Reset zoom (Ctrl+0)',
   'reader.prevEpisode': 'Previous',
   'reader.nextEpisode': 'Next',
   'reader.prevEpisodeLabel': 'Previous book',

@@ -7,6 +7,9 @@ export const INERTIA_FRICTION = 0.91;
 export const ZOOM_MIN = 1;
 export const ZOOM_MAX = 4;
 export const ZOOM_ACTIVE_EPSILON = 1.02;
+export const WHEEL_LINE_PX = 33;
+export const WHEEL_ZOOM_SENSITIVITY = 0.0022;
+export const WHEEL_ZOOM_DELTA_CLAMP_PX = 240;
 
 export interface ZoomState {
   scale: number;
@@ -26,12 +29,32 @@ export interface ViewportRect {
   height: number;
 }
 
+export interface ZoomStageGeometry {
+  viewport: ViewportRect;
+  contentWidth: number;
+  contentHeight: number;
+  baseCenterX: number;
+  baseCenterY: number;
+}
+
 export function clamp(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, val));
 }
 
 export function easeOutCubic(t: number): number {
   return 1 - (1 - t) ** 3;
+}
+
+export function normalizeWheelDelta(delta: number, deltaMode: number, viewportExtent = 800): number {
+  if (deltaMode === 1) return delta * WHEEL_LINE_PX;
+  if (deltaMode === 2) return delta * Math.max(1, viewportExtent);
+  return delta;
+}
+
+export function computeWheelZoomRatio(deltaY: number, deltaMode: number, viewportHeight = 800): number {
+  const normalized = normalizeWheelDelta(deltaY, deltaMode, viewportHeight);
+  const clamped = clamp(normalized, -WHEEL_ZOOM_DELTA_CLAMP_PX, WHEEL_ZOOM_DELTA_CLAMP_PX);
+  return Math.exp(-clamped * WHEEL_ZOOM_SENSITIVITY);
 }
 
 export function clampZoomOffset(
@@ -50,6 +73,68 @@ export function clampZoomOffset(
   };
 }
 
+export function clampZoomOffsetToStage(
+  scale: number,
+  x: number,
+  y: number,
+  geo: ZoomStageGeometry
+): Point2D {
+  if (scale <= 1.01) return { x: 0, y: 0 };
+  const scaledW = geo.contentWidth * scale;
+  const scaledH = geo.contentHeight * scale;
+
+  const clampedX =
+    scaledW <= geo.viewport.width
+      ? geo.viewport.left + geo.viewport.width / 2 - geo.baseCenterX
+      : clamp(
+          x,
+          geo.viewport.left + geo.viewport.width - geo.baseCenterX - scaledW / 2,
+          geo.viewport.left - geo.baseCenterX + scaledW / 2
+        );
+
+  const clampedY =
+    scaledH <= geo.viewport.height
+      ? geo.viewport.top + geo.viewport.height / 2 - geo.baseCenterY
+      : clamp(
+          y,
+          geo.viewport.top + geo.viewport.height - geo.baseCenterY - scaledH / 2,
+          geo.viewport.top - geo.baseCenterY + scaledH / 2
+        );
+
+  return { x: clampedX, y: clampedY };
+}
+
+/**
+ * Computes the next focal-point-anchored zoom state against stage content geometry.
+ */
+export function computeZoomAtPoint(
+  prev: ZoomState,
+  prevFocal: Point2D,
+  nextFocal: Point2D,
+  scaleRatio: number,
+  geo: ZoomStageGeometry | null
+): ZoomState {
+  const nextScale = clamp(prev.scale * scaleRatio, ZOOM_MIN, ZOOM_MAX);
+  const ratio = nextScale / prev.scale;
+
+  let nextX = prev.x + (nextFocal.x - prevFocal.x);
+  let nextY = prev.y + (nextFocal.y - prevFocal.y);
+
+  if (geo) {
+    const cx = nextFocal.x - geo.baseCenterX;
+    const cy = nextFocal.y - geo.baseCenterY;
+    nextX = cx - (cx - nextX) * ratio;
+    nextY = cy - (cy - nextY) * ratio;
+  }
+
+  if (nextScale <= ZOOM_ACTIVE_EPSILON) {
+    return { scale: 1, x: 0, y: 0 };
+  }
+
+  const clamped = geo ? clampZoomOffsetToStage(nextScale, nextX, nextY, geo) : { x: nextX, y: nextY };
+  return { scale: nextScale, x: clamped.x, y: clamped.y };
+}
+
 /**
  * Computes the next focal-point-anchored pinch zoom state.
  */
@@ -60,27 +145,16 @@ export function computePinchZoom(
   distRatio: number,
   rect: ViewportRect | null
 ): ZoomState {
-  const nextScale = clamp(prev.scale * distRatio, ZOOM_MIN, ZOOM_MAX);
-  const ratio = nextScale / prev.scale;
-
-  let nextX = prev.x + (nextMid.x - prevMid.x);
-  let nextY = prev.y + (nextMid.y - prevMid.y);
-
-  if (rect) {
-    const cx = nextMid.x - (rect.left + rect.width / 2);
-    const cy = nextMid.y - (rect.top + rect.height / 2);
-    nextX = cx - (cx - nextX) * ratio;
-    nextY = cy - (cy - nextY) * ratio;
-  }
-
-  if (nextScale <= ZOOM_ACTIVE_EPSILON) {
-    return { scale: 1, x: 0, y: 0 };
-  }
-
-  const clamped = rect
-    ? clampZoomOffset(nextScale, nextX, nextY, rect.width, rect.height)
-    : { x: nextX, y: nextY };
-  return { scale: nextScale, x: clamped.x, y: clamped.y };
+  const geo: ZoomStageGeometry | null = rect
+    ? {
+        viewport: rect,
+        contentWidth: rect.width,
+        contentHeight: rect.height,
+        baseCenterX: rect.left + rect.width / 2,
+        baseCenterY: rect.top + rect.height / 2,
+      }
+    : null;
+  return computeZoomAtPoint(prev, prevMid, nextMid, distRatio, geo);
 }
 
 /**
@@ -92,7 +166,8 @@ export function stepZoomInertia(
   vy: number,
   dtMs: number,
   viewportWidth: number,
-  viewportHeight: number
+  viewportHeight: number,
+  stageGeo?: ZoomStageGeometry | null
 ): { x: number; y: number; vx: number; vy: number; done: boolean } {
   if (Math.abs(vx) < 0.4 && Math.abs(vy) < 0.4) {
     return { x: zoom.x, y: zoom.y, vx: 0, vy: 0, done: true };
@@ -100,7 +175,9 @@ export function stepZoomInertia(
   const decay = INERTIA_FRICTION ** (Math.max(1, dtMs) / 16);
   let nextVx = vx * decay;
   let nextVy = vy * decay;
-  const clamped = clampZoomOffset(zoom.scale, zoom.x + nextVx, zoom.y + nextVy, viewportWidth, viewportHeight);
+  const clamped = stageGeo
+    ? clampZoomOffsetToStage(zoom.scale, zoom.x + nextVx, zoom.y + nextVy, stageGeo)
+    : clampZoomOffset(zoom.scale, zoom.x + nextVx, zoom.y + nextVy, viewportWidth, viewportHeight);
   if (clamped.x === zoom.x) nextVx = 0;
   if (clamped.y === zoom.y) nextVy = 0;
   return {

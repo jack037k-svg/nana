@@ -14,6 +14,8 @@ interface UseReaderKeyboardOptions {
   showQuickSettings: boolean;
   endPageEdge: 'start' | 'end' | null;
   autoScrollActive: boolean;
+  isZoomed: boolean;
+  onResetZoom: () => void;
   goNext: () => void;
   goPrev: () => void;
   toggleFullscreen: () => void;
@@ -61,6 +63,23 @@ export function useReaderKeyboard(options: UseReaderKeyboardOptions) {
         else if (s.showThumbs) s.onCloseThumbs();
         else if (s.showQuickSettings) s.onCloseQuickSettings();
         else s.stopAutoScroll();
+        return;
+      }
+
+      if (
+        e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0') &&
+        s.isZoomed &&
+        !s.isDetailOpen &&
+        !s.showThumbs &&
+        !s.showQuickSettings &&
+        !s.endPageEdge &&
+        !isInteractiveInputTarget(e.target)
+      ) {
+        e.preventDefault();
+        s.onResetZoom();
         return;
       }
 
@@ -121,7 +140,18 @@ export function useReaderKeyboard(options: UseReaderKeyboardOptions) {
 
     const onWheel = (e: WheelEvent) => {
       const s = latestRef.current;
-      if (s.isVertical || s.isDetailOpen || s.showThumbs || s.showQuickSettings || s.fitMode !== 'contain') {
+      if (
+        e.ctrlKey ||
+        e.metaKey ||
+        e.defaultPrevented ||
+        s.isZoomed ||
+        Boolean(s.endPageEdge) ||
+        s.isVertical ||
+        s.isDetailOpen ||
+        s.showThumbs ||
+        s.showQuickSettings ||
+        s.fitMode !== 'contain'
+      ) {
         return;
       }
       const now = Date.now();
