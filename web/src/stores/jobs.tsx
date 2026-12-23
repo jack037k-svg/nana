@@ -6,23 +6,9 @@ import { t, translateErrorMessage } from '@/i18n';
 import { formatJobSummary, getJobLabelKey } from '@/lib/jobFormat';
 import { invalidateArchiveMutations, queryKeys } from '@/queries/keys';
 import { clearCoverPageOverrides } from '@/stores/coverOverride';
+import { dismissToast as dismissToastGlobal, notify as notifyGlobal, type NotifyOptions, type ToastAction, type ToastItem } from '@/stores/toast';
 
-export interface ToastAction {
-  label: string;
-  onClick: () => void | Promise<void>;
-}
-
-export interface ToastItem {
-  id: string;
-  message: string;
-  tone: 'info' | 'success' | 'error';
-  action?: ToastAction;
-}
-
-export interface NotifyOptions {
-  action?: ToastAction;
-  durationMs?: number;
-}
+export type { NotifyOptions, ToastAction, ToastItem };
 
 export interface JobsListValue {
   jobs: JobStatus[];
@@ -31,9 +17,7 @@ export interface JobsListValue {
   isTaskRunning: (task: JobTask | string) => boolean;
 }
 
-export interface JobsStateValue extends JobsListValue {
-  toasts: ToastItem[];
-}
+export type JobsStateValue = JobsListValue;
 
 export interface JobsActionsValue {
   notify: (message: string, tone?: ToastItem['tone'], options?: NotifyOptions) => void;
@@ -46,7 +30,6 @@ export interface JobsActionsValue {
 const JOBS_HISTORY_LIMIT = 20;
 const POLL_INTERVAL_MS = 1200;
 
-const ToastsContext = createContext<ToastItem[] | null>(null);
 const JobsListContext = createContext<JobsListValue | null>(null);
 const JobsActionsContext = createContext<JobsActionsValue | null>(null);
 
@@ -84,12 +67,10 @@ function areJobListsEqual(a: readonly JobStatus[], b: readonly JobStatus[]): boo
 
 export function JobsProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [recentJobs, setRecentJobs] = useState<JobStatus[]>([]);
   const [cancellingIds, setCancellingIds] = useState<Set<number>>(() => new Set());
 
   const callbacksRef = useRef<Map<number, () => void>>(new Map());
-  const toastTimersRef = useRef<Map<string, number>>(new Map());
   const knownActiveRef = useRef<Set<number>>(new Set());
   const optimisticPendingRef = useRef<Set<number>>(new Set());
   const syncInFlightRef = useRef(false);
@@ -99,45 +80,17 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     mountedRef.current = true;
-    const timers = toastTimersRef.current;
     return () => {
       mountedRef.current = false;
-      for (const timerId of timers.values()) {
-        window.clearTimeout(timerId);
-      }
-      timers.clear();
     };
   }, []);
 
   const dismissToast = useCallback((id: string) => {
-    const timerId = toastTimersRef.current.get(id);
-    if (timerId !== undefined) {
-      window.clearTimeout(timerId);
-      toastTimersRef.current.delete(id);
-    }
-    setToasts((prev) => prev.filter((item) => item.id !== id));
+    dismissToastGlobal(id);
   }, []);
 
   const notify = useCallback((message: string, tone: ToastItem['tone'] = 'info', options?: NotifyOptions) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const duration = options?.durationMs ?? (options?.action ? 6000 : 4500);
-    setToasts((prev) => {
-      const evicted = prev.length >= 4 ? prev.slice(0, prev.length - 3) : [];
-      for (const old of evicted) {
-        const oldTimer = toastTimersRef.current.get(old.id);
-        if (oldTimer !== undefined) {
-          window.clearTimeout(oldTimer);
-          toastTimersRef.current.delete(old.id);
-        }
-      }
-      return [...prev.slice(-3), { id, message, tone, action: options?.action }];
-    });
-    const timerId = window.setTimeout(() => {
-      toastTimersRef.current.delete(id);
-      if (!mountedRef.current) return;
-      setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, duration);
-    toastTimersRef.current.set(id, timerId);
+    notifyGlobal(message, tone, options);
   }, []);
 
   const invalidateForFinishedJobs = useCallback(
@@ -432,42 +385,31 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <JobsActionsContext.Provider value={actionsValue}>
-      <JobsListContext.Provider value={jobsListValue}>
-        <ToastsContext.Provider value={toasts}>{children}</ToastsContext.Provider>
-      </JobsListContext.Provider>
+      <JobsListContext.Provider value={jobsListValue}>{children}</JobsListContext.Provider>
     </JobsActionsContext.Provider>
   );
 }
 
-/** Stable job & toast action dispatchers (does not re-render on toast or polling updates). */
+/** Stable job & toast action dispatchers (does not re-render on polling updates). */
 export function useJobActions(): JobsActionsValue {
   const ctx = useContext(JobsActionsContext);
   if (!ctx) throw new Error('useJobActions must be used within JobsProvider');
   return ctx;
 }
 
-/** Live toast notifications only (does not re-render on job polling updates). */
-export function useToasts(): ToastItem[] {
-  const ctx = useContext(ToastsContext);
-  if (!ctx) throw new Error('useToasts must be used within JobsProvider');
-  return ctx;
-}
-
-/** Live job list state only (does not re-render on toast additions/dismissals). */
+/** Live job list state only. */
 export function useJobsList(): JobsListValue {
   const ctx = useContext(JobsListContext);
   if (!ctx) throw new Error('useJobsList must be used within JobsProvider');
   return ctx;
 }
 
-/** Live jobs + toasts state. */
+/** Live jobs state. */
 export function useJobsState(): JobsStateValue {
-  const jobsList = useJobsList();
-  const toasts = useToasts();
-  return useMemo(() => ({ ...jobsList, toasts }), [jobsList, toasts]);
+  return useJobsList();
 }
 
-/** Combined state + actions convenience hook for components that display live job/toast state. */
+/** Combined state + actions convenience hook for components that display live job state. */
 export function useJobs(): JobsStateValue & JobsActionsValue {
   const state = useJobsState();
   const actions = useJobActions();

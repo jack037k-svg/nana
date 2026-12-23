@@ -131,8 +131,7 @@ describe('JobsProvider', () => {
     expect(getCoverPageOverride('arc-sample-1')).toBeUndefined();
   });
 
-  it('clears toast timers on dismiss and pauses polling while document is hidden', async () => {
-    const clearTimeoutSpy = vi.spyOn(window, 'clearTimeout');
+  it('pauses polling while document is hidden and resumes on visibilitychange', async () => {
     let hidden = true;
     Object.defineProperty(document, 'hidden', {
       configurable: true,
@@ -145,18 +144,6 @@ describe('JobsProvider', () => {
     });
 
     const { result, unmount } = renderHook(() => useJobs(), { wrapper: createWrapper() });
-
-    act(() => {
-      result.current.notify('Hello world', 'info', { durationMs: 5000 });
-    });
-    expect(result.current.toasts).toHaveLength(1);
-    const toastId = result.current.toasts[0].id;
-
-    act(() => {
-      result.current.dismissToast(toastId);
-    });
-    expect(clearTimeoutSpy).toHaveBeenCalled();
-    expect(result.current.toasts).toHaveLength(0);
 
     await act(async () => {
       result.current.trackJob(9, 'libraryScan');

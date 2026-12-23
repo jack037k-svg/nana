@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react';
 
 export const BREAKPOINT_SM = 640;
+export const BREAKPOINT_MD = 768;
 export const BREAKPOINT_LG = 1024;
 
 export function resolveGridColumns(
@@ -30,6 +31,14 @@ export function useMediaQuery(query: string, fallback = false): boolean {
   }, [query, fallback]);
 
   return useSyncExternalStore(subscribe, getSnapshot, () => fallback);
+}
+
+export function useIsSmDesktop(): boolean {
+  return useMediaQuery(`(min-width: ${BREAKPOINT_SM}px)`, true);
+}
+
+export function useIsMdDesktop(): boolean {
+  return useMediaQuery(`(min-width: ${BREAKPOINT_MD}px)`, true);
 }
 
 export function useIsDesktop(): boolean {

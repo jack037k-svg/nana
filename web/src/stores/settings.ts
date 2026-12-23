@@ -1,4 +1,6 @@
-import { useSyncExternalStore } from 'react';
+import * as v from 'valibot';
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 import type { LanguageSetting, Locale } from '@/i18n/types';
 import {
   AUTO_SCROLL_INTERVAL_CONFIG,
@@ -12,7 +14,7 @@ import {
   type AutoScrollPresetIndex,
   type AutoScrollPresetTuple,
 } from '@/lib/autoScrollPresets';
-import { createStorageStore, getWebStorage } from './storageStore';
+import { createRawJsonStorage, getWebStorage } from './rawJsonStorage';
 
 export type { AutoScrollPresetIndex, AutoScrollPresetTuple, LanguageSetting, Locale };
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -46,23 +48,65 @@ export const DEFAULT_SIDEBAR_NAV_ITEMS: readonly SidebarNavItemConfig[] = [
   { id: 'tags', visible: true },
 ];
 
-const VALID_SIDEBAR_NAV_IDS = new Set<string>(DEFAULT_SIDEBAR_NAV_ITEMS.map((item) => item.id));
-const VALID_THEMES = new Set<ThemeMode>(['system', 'light', 'dark']);
-const VALID_VIEW_MODES = new Set<ViewMode>(['grid', 'list']);
-const VALID_TAG_VIEW_MODES = new Set<TagViewMode>(['list', 'single', 'rows']);
-const VALID_TAG_SORT_BY = new Set<TagSortBy>(['count', 'name', 'random']);
-const VALID_LIBRARY_SORT_BY = new Set<LibrarySortBy>(['random', 'title', 'lastread', 'date_added', 'artist', 'favorited']);
-const VALID_SORT_ORDERS = new Set<SortOrder>(['asc', 'desc']);
-const VALID_READING_MODES = new Set<ReadingMode>([
-  'single-rtl',
-  'single-ltr',
-  'spread-rtl',
-  'spread-ltr',
-  'vertical',
-  'vertical-gapless',
+const SIDEBAR_NAV_ID_LIST = ['books', 'favorites', 'artists', 'history', 'tags'] as const;
+const sidebarNavIdSchema = v.picklist(SIDEBAR_NAV_ID_LIST);
+
+const themeSchema = v.fallback(v.picklist(['system', 'light', 'dark']), 'system');
+const viewModeSchema = v.fallback(v.picklist(['grid', 'list']), 'grid');
+const shelfThumbSizeSchema = v.fallback(v.picklist(['sm', 'md', 'lg']), 'sm');
+const tagViewModeSchema = v.fallback(
+  v.pipe(
+    v.picklist(['list', 'single', 'rows', 'mosaic']),
+    v.transform((val): TagViewMode => (val === 'mosaic' ? 'single' : val))
+  ),
+  'single'
+);
+const tagSortBySchema = v.fallback(v.picklist(['count', 'name', 'random']), 'count');
+const librarySortBySchema = v.picklist([
+  'random',
+  'title',
+  'lastread',
+  'date_added',
+  'artist',
+  'favorited',
 ]);
-const VALID_MOBILE_COLS = new Set<2 | 3>([2, 3]);
-const VALID_DESKTOP_COLS = new Set<4 | 5 | 6 | 7>([4, 5, 6, 7]);
+const sortOrderSchema = v.picklist(['asc', 'desc']);
+const readingModeSchema = v.fallback(
+  v.picklist([
+    'single-rtl',
+    'single-ltr',
+    'spread-rtl',
+    'spread-ltr',
+    'vertical',
+    'vertical-gapless',
+  ]),
+  'single-ltr'
+);
+const fitModeSchema = v.fallback(
+  v.pipe(
+    v.picklist(['contain', 'width', 'height', 'original']),
+    v.transform((val): FitMode => (val === 'original' ? 'contain' : val))
+  ),
+  'contain'
+);
+const verticalAutoScrollModeSchema = v.fallback(v.picklist(['continuous', 'page']), 'page');
+const verticalTapDirectionSchema = v.fallback(v.picklist(['horizontal', 'vertical']), 'horizontal');
+const mobileColsSchema = v.fallback(v.union([v.literal(2), v.literal(3)]), 3);
+const desktopColsSchema = v.fallback(
+  v.union([v.literal(4), v.literal(5), v.literal(6), v.literal(7)]),
+  5
+);
+
+function clampedIntSchema(min: number, max: number, fallback: number) {
+  return v.fallback(
+    v.pipe(
+      v.number(),
+      v.finite(),
+      v.transform((n) => Math.min(max, Math.max(min, Math.round(n))))
+    ),
+    fallback
+  );
+}
 
 function matchLocaleTag(raw: string): Locale | null {
   const lower = raw.trim().toLowerCase().replace(/_/g, '-');
@@ -113,24 +157,23 @@ export function resolveLocale(setting: LanguageSetting): Locale {
 }
 
 export function normalizeShelfThumbSize(value: unknown): ShelfThumbSize {
-  return value === 'sm' || value === 'md' || value === 'lg' ? value : 'sm';
+  return v.parse(shelfThumbSizeSchema, value);
 }
 
 export function normalizeTagViewMode(value: unknown): TagViewMode {
-  if (value === 'mosaic') return 'single';
-  return pickFromSet(value, VALID_TAG_VIEW_MODES, DEFAULT_SETTINGS.tagViewMode);
+  return v.parse(tagViewModeSchema, value);
 }
 
 export function normalizeVerticalAutoScrollMode(value: unknown): VerticalAutoScrollMode {
-  return value === 'page' || value === 'continuous' ? value : 'page';
+  return v.parse(verticalAutoScrollModeSchema, value);
 }
 
 export function normalizeFitMode(value: unknown): FitMode {
-  return value === 'contain' || value === 'width' || value === 'height' ? value : 'contain';
+  return v.parse(fitModeSchema, value);
 }
 
 export function normalizeVerticalTapDirection(value: unknown): VerticalTapDirection {
-  return value === 'horizontal' || value === 'vertical' ? value : 'horizontal';
+  return v.parse(verticalTapDirectionSchema, value);
 }
 
 export function normalizeSidebarNavItems(raw: unknown): SidebarNavItemConfig[] {
@@ -141,8 +184,9 @@ export function normalizeSidebarNavItems(raw: unknown): SidebarNavItemConfig[] {
     for (const entry of raw) {
       if (!entry || typeof entry !== 'object') continue;
       const candidate = entry as { id?: unknown; visible?: unknown };
-      if (typeof candidate.id !== 'string' || !VALID_SIDEBAR_NAV_IDS.has(candidate.id)) continue;
-      const id = candidate.id as SidebarNavId;
+      const parsedId = v.safeParse(sidebarNavIdSchema, candidate.id);
+      if (!parsedId.success) continue;
+      const id = parsedId.output;
       if (seen.has(id)) continue;
       seen.add(id);
       result.push({
@@ -160,19 +204,6 @@ export function normalizeSidebarNavItems(raw: unknown): SidebarNavItemConfig[] {
   }
 
   return result;
-}
-
-function pickFromSet<T>(value: unknown, valid: ReadonlySet<T>, fallback: T): T {
-  return valid.has(value as T) ? (value as T) : fallback;
-}
-
-function pickBool(value: unknown, fallback: boolean): boolean {
-  return typeof value === 'boolean' ? value : fallback;
-}
-
-function pickClampedInt(value: unknown, min: number, max: number, fallback: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(value)));
 }
 
 export interface NanaSettings {
@@ -242,9 +273,42 @@ export const DEFAULT_SETTINGS: NanaSettings = {
   autoScrollVerticalSpeedPresetIndex: DEFAULT_AUTO_SCROLL_PRESET_INDEX,
 };
 
+const settingsFieldsSchema = v.object({
+  theme: themeSchema,
+  language: v.fallback(v.pipe(v.unknown(), v.transform(normalizeLanguage)), 'system'),
+  viewMode: viewModeSchema,
+  shelfThumbSize: shelfThumbSizeSchema,
+  sidebarNavItems: v.fallback(
+    v.pipe(v.unknown(), v.transform(normalizeSidebarNavItems)),
+    () => DEFAULT_SIDEBAR_NAV_ITEMS.map((item) => ({ ...item }))
+  ),
+  tagViewMode: tagViewModeSchema,
+  tagSortBy: tagSortBySchema,
+  librarySortBy: v.fallback(librarySortBySchema, DEFAULT_SETTINGS.librarySortBy),
+  librarySortOrder: v.fallback(sortOrderSchema, DEFAULT_SETTINGS.librarySortOrder),
+  favoritesSortBy: v.fallback(librarySortBySchema, DEFAULT_SETTINGS.favoritesSortBy),
+  favoritesSortOrder: v.fallback(sortOrderSchema, DEFAULT_SETTINGS.favoritesSortOrder),
+  gridColumnsMobile: mobileColsSchema,
+  gridColumnsDesktop: desktopColsSchema,
+  readingMode: readingModeSchema,
+  fitMode: fitModeSchema,
+  spreadCoverOffset: v.fallback(v.boolean(), DEFAULT_SETTINGS.spreadCoverOffset),
+  autoSingleWidePage: v.fallback(v.boolean(), DEFAULT_SETTINGS.autoSingleWidePage),
+  preloadBehind: clampedIntSchema(0, 10, DEFAULT_SETTINGS.preloadBehind),
+  preloadAhead: clampedIntSchema(0, 15, DEFAULT_SETTINGS.preloadAhead),
+  keepScreenAwake: v.fallback(v.boolean(), DEFAULT_SETTINGS.keepScreenAwake),
+  autoFullscreen: v.fallback(v.boolean(), DEFAULT_SETTINGS.autoFullscreen),
+  showPageIndicator: v.fallback(v.boolean(), DEFAULT_SETTINGS.showPageIndicator),
+  tapTurnEnabled: v.fallback(v.boolean(), DEFAULT_SETTINGS.tapTurnEnabled),
+  verticalTapDirection: verticalTapDirectionSchema,
+  autoScrollVerticalMode: verticalAutoScrollModeSchema,
+});
+
 function normalizeSettings(raw: unknown): NanaSettings {
   const parsed =
     raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+
+  const fields = v.parse(settingsFieldsSchema, parsed);
 
   const autoScrollIntervalPresets = normalizeAutoScrollPresets(
     parsed.autoScrollIntervalPresets,
@@ -279,33 +343,9 @@ function normalizeSettings(raw: unknown): NanaSettings {
         : DEFAULT_SETTINGS.autoScrollVerticalSpeedPresetIndex;
 
   return {
-    theme: pickFromSet(parsed.theme, VALID_THEMES, DEFAULT_SETTINGS.theme),
-    language: normalizeLanguage(parsed.language),
-    viewMode: pickFromSet(parsed.viewMode, VALID_VIEW_MODES, DEFAULT_SETTINGS.viewMode),
-    shelfThumbSize: normalizeShelfThumbSize(parsed.shelfThumbSize),
-    sidebarNavItems: normalizeSidebarNavItems(parsed.sidebarNavItems),
-    tagViewMode: normalizeTagViewMode(parsed.tagViewMode),
-    tagSortBy: pickFromSet(parsed.tagSortBy, VALID_TAG_SORT_BY, DEFAULT_SETTINGS.tagSortBy),
-    librarySortBy: pickFromSet(parsed.librarySortBy, VALID_LIBRARY_SORT_BY, DEFAULT_SETTINGS.librarySortBy),
-    librarySortOrder: pickFromSet(parsed.librarySortOrder, VALID_SORT_ORDERS, DEFAULT_SETTINGS.librarySortOrder),
-    favoritesSortBy: pickFromSet(parsed.favoritesSortBy, VALID_LIBRARY_SORT_BY, DEFAULT_SETTINGS.favoritesSortBy),
-    favoritesSortOrder: pickFromSet(parsed.favoritesSortOrder, VALID_SORT_ORDERS, DEFAULT_SETTINGS.favoritesSortOrder),
-    gridColumnsMobile: pickFromSet(parsed.gridColumnsMobile, VALID_MOBILE_COLS, DEFAULT_SETTINGS.gridColumnsMobile),
-    gridColumnsDesktop: pickFromSet(parsed.gridColumnsDesktop, VALID_DESKTOP_COLS, DEFAULT_SETTINGS.gridColumnsDesktop),
-    readingMode: pickFromSet(parsed.readingMode, VALID_READING_MODES, DEFAULT_SETTINGS.readingMode),
-    fitMode: normalizeFitMode(parsed.fitMode),
-    spreadCoverOffset: pickBool(parsed.spreadCoverOffset, DEFAULT_SETTINGS.spreadCoverOffset),
-    autoSingleWidePage: pickBool(parsed.autoSingleWidePage, DEFAULT_SETTINGS.autoSingleWidePage),
-    preloadBehind: pickClampedInt(parsed.preloadBehind, 0, 10, DEFAULT_SETTINGS.preloadBehind),
-    preloadAhead: pickClampedInt(parsed.preloadAhead, 0, 15, DEFAULT_SETTINGS.preloadAhead),
-    keepScreenAwake: pickBool(parsed.keepScreenAwake, DEFAULT_SETTINGS.keepScreenAwake),
-    autoFullscreen: pickBool(parsed.autoFullscreen, DEFAULT_SETTINGS.autoFullscreen),
-    showPageIndicator: pickBool(parsed.showPageIndicator, DEFAULT_SETTINGS.showPageIndicator),
-    tapTurnEnabled: pickBool(parsed.tapTurnEnabled, DEFAULT_SETTINGS.tapTurnEnabled),
-    verticalTapDirection: normalizeVerticalTapDirection(parsed.verticalTapDirection),
+    ...fields,
     autoScrollIntervalPresets,
     autoScrollIntervalPresetIndex,
-    autoScrollVerticalMode: normalizeVerticalAutoScrollMode(parsed.autoScrollVerticalMode),
     autoScrollVerticalSpeedPresets,
     autoScrollVerticalSpeedPresetIndex,
   };
@@ -324,40 +364,47 @@ export function applyTheme(theme: ThemeMode) {
   root.classList.toggle('dark', isDark);
 }
 
-const settingsStore = createStorageStore<NanaSettings>({
-  key: STORAGE_KEY,
-  deserialize: normalizeSettings,
-  onChange: (next) => {
-    applyTheme(next.theme);
-    applyLanguage(next.language);
-  },
+const useSettingsStore = create<NanaSettings>()(
+  persist(() => normalizeSettings({}), {
+    name: STORAGE_KEY,
+    storage: createRawJsonStorage<NanaSettings>({
+      kind: 'local',
+      deserialize: normalizeSettings,
+    }),
+    merge: (persisted, current) => normalizeSettings(persisted ?? current),
+  })
+);
+
+useSettingsStore.subscribe((next) => {
+  applyTheme(next.theme);
+  applyLanguage(next.language);
 });
 
 export function getCurrentLocale(): Locale {
-  return resolveLocale(settingsStore.get().language);
+  return resolveLocale(useSettingsStore.getState().language);
 }
 
 export function subscribeSettings(cb: () => void): () => void {
-  return settingsStore.subscribe(cb);
+  return useSettingsStore.subscribe(cb);
 }
 
 export function updateSettings(patch: Partial<NanaSettings>) {
-  settingsStore.set(normalizeSettings({ ...settingsStore.get(), ...patch }));
+  useSettingsStore.setState((prev) => normalizeSettings({ ...prev, ...patch }), true);
 }
 
 export function resetSettings() {
-  settingsStore.set(normalizeSettings({}));
+  useSettingsStore.setState(normalizeSettings({}), true);
 }
 
 export function exportSettingsJSON(): string {
-  return JSON.stringify(settingsStore.get(), null, 2);
+  return JSON.stringify(useSettingsStore.getState(), null, 2);
 }
 
 export function importSettingsJSON(jsonText: string): boolean {
   try {
     const parsed = JSON.parse(jsonText) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
-    settingsStore.set(normalizeSettings(parsed));
+    useSettingsStore.setState(normalizeSettings(parsed), true);
     return true;
   } catch {
     return false;
@@ -411,35 +458,31 @@ export function readLegacyHomeShelfFlags(): LegacyHomeShelfFlags | null {
  * Rewrites normalized settings to `localStorage` to strip migrated legacy home flags.
  */
 export function clearLegacyHomeShelfFlags() {
-  settingsStore.set(normalizeSettings(settingsStore.get()));
+  useSettingsStore.setState(normalizeSettings(useSettingsStore.getState()), true);
 }
 
 export function useSettings(): NanaSettings {
-  return settingsStore.useStore();
+  return useSettingsStore();
 }
 
 export function useSetting<K extends keyof NanaSettings>(key: K): NanaSettings[K] {
-  return useSyncExternalStore(
-    settingsStore.subscribe,
-    () => settingsStore.get()[key],
-    () => DEFAULT_SETTINGS[key]
-  );
+  return useSettingsStore((state) => state[key]);
 }
 
 // Listen to OS theme & browser language changes when in 'system' mode
 if (typeof window !== 'undefined') {
-  const initial = settingsStore.get();
+  const initial = useSettingsStore.getState();
   applyTheme(initial.theme);
   applyLanguage(initial.language);
   window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', () => {
-    if (settingsStore.get().theme === 'system') {
+    if (useSettingsStore.getState().theme === 'system') {
       applyTheme('system');
     }
   });
   window.addEventListener('languagechange', () => {
-    if (settingsStore.get().language === 'system') {
+    if (useSettingsStore.getState().language === 'system') {
       applyLanguage('system');
-      settingsStore.emit();
+      useSettingsStore.setState((s) => ({ ...s }), true);
     }
   });
 }

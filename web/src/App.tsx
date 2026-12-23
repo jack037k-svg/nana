@@ -1,10 +1,11 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Archive, HomeShelf } from '@/api/types';
 import { ToastHost } from '@/components/ToastHost';
 import { LibraryView } from '@/features/library/LibraryView';
 import { JobsProvider } from '@/stores/jobs';
-import { OverlayProvider, useOverlays } from '@/stores/overlays';
+import { useOverlays } from '@/stores/overlays';
 
 const ReaderPage = lazy(() => import('@/features/reader/ReaderPage').then((m) => ({ default: m.ReaderPage })));
 const SettingsPage = lazy(() => import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
@@ -31,6 +32,40 @@ const queryClient = new QueryClient({
 function AppShellRoot() {
   const { detailArchive, closeDetails, uploadOpen, closeUpload, homeEditorState, closeHomeEditor } = useOverlays();
 
+  // Retain the last open target while exit animations play, unmounting only after
+  // Base UI fires onOpenChangeComplete(false). Refs guard against rapid re-open races.
+  const [retainedDetail, setRetainedDetail] = useState<Archive | null>(null);
+  const [uploadMounted, setUploadMounted] = useState(false);
+  const [retainedHomeEditor, setRetainedHomeEditor] = useState<{ initialDraft?: HomeShelf } | null>(null);
+
+  if (detailArchive && detailArchive !== retainedDetail) {
+    setRetainedDetail(detailArchive);
+  }
+  if (uploadOpen && !uploadMounted) {
+    setUploadMounted(true);
+  }
+  if (
+    homeEditorState.open &&
+    (!retainedHomeEditor || retainedHomeEditor.initialDraft !== homeEditorState.initialDraft)
+  ) {
+    setRetainedHomeEditor({ initialDraft: homeEditorState.initialDraft });
+  }
+
+  const detailOpenRef = useRef(false);
+  const uploadOpenRef = useRef(false);
+  const homeEditorOpenRef = useRef(false);
+
+  useEffect(() => {
+    detailOpenRef.current = detailArchive !== null;
+    uploadOpenRef.current = uploadOpen;
+    homeEditorOpenRef.current = homeEditorState.open;
+  }, [detailArchive, uploadOpen, homeEditorState.open]);
+
+  const activeDetail = detailArchive ?? retainedDetail;
+  const activeHomeEditor = homeEditorState.open
+    ? { initialDraft: homeEditorState.initialDraft }
+    : retainedHomeEditor;
+
   return (
     <>
       <Suspense fallback={null}>
@@ -47,22 +82,38 @@ function AppShellRoot() {
         </Routes>
       </Suspense>
 
-      {detailArchive && (
+      {activeDetail && (
         <Suspense fallback={null}>
-          <ArchiveDetailSheet archive={detailArchive} onClose={closeDetails} />
+          <ArchiveDetailSheet
+            archive={activeDetail}
+            open={detailArchive !== null}
+            onClose={closeDetails}
+            onOpenChangeComplete={(nextOpen) => {
+              if (!nextOpen && !detailOpenRef.current) setRetainedDetail(null);
+            }}
+          />
         </Suspense>
       )}
-      {uploadOpen && (
+      {(uploadOpen || uploadMounted) && (
         <Suspense fallback={null}>
-          <UploadModal open={uploadOpen} onClose={closeUpload} />
+          <UploadModal
+            open={uploadOpen}
+            onClose={closeUpload}
+            onOpenChangeComplete={(nextOpen) => {
+              if (!nextOpen && !uploadOpenRef.current) setUploadMounted(false);
+            }}
+          />
         </Suspense>
       )}
-      {homeEditorState.open && (
+      {activeHomeEditor && (
         <Suspense fallback={null}>
           <HomeEditorModal
             open={homeEditorState.open}
-            initialDraft={homeEditorState.initialDraft}
+            initialDraft={activeHomeEditor.initialDraft}
             onClose={closeHomeEditor}
+            onOpenChangeComplete={(nextOpen) => {
+              if (!nextOpen && !homeEditorOpenRef.current) setRetainedHomeEditor(null);
+            }}
           />
         </Suspense>
       )}
@@ -83,11 +134,9 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <JobsProvider>
-        <OverlayProvider>
-          <BrowserRouter>
-            <AppShellRoot />
-          </BrowserRouter>
-        </OverlayProvider>
+        <BrowserRouter>
+          <AppShellRoot />
+        </BrowserRouter>
       </JobsProvider>
     </QueryClientProvider>
   );

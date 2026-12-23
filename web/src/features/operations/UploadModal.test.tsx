@@ -43,8 +43,8 @@ describe('UploadModal', () => {
   });
 
   it('uses unique item IDs when removing earlier queued files and resets file input value', () => {
-    const { container } = renderModal();
-    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const { baseElement } = renderModal();
+    const input = baseElement.querySelector('input[type="file"]') as HTMLInputElement;
     expect(input).toBeTruthy();
 
     const fileA = new File(['aaa'], 'book-a.cbz', { type: 'application/vnd.comicbook+zip' });
@@ -78,8 +78,8 @@ describe('UploadModal', () => {
       }
     );
 
-    const { container, unmount } = renderModal();
-    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const { baseElement, unmount } = renderModal();
+    const input = baseElement.querySelector('input[type="file"]') as HTMLInputElement;
     const fileA = new File(['aaa'], 'book-a.cbz', { type: 'application/vnd.comicbook+zip' });
     fireEvent.change(input, { target: { files: [fileA] } });
 

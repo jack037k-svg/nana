@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { Dialog } from '@base-ui/react/dialog';
 import { BookOpen } from 'lucide-react';
 import { api } from '@/api/client';
 import { useI18n } from '@/i18n';
@@ -123,19 +124,6 @@ export function EndPageOverlay({
   const { t } = useI18n();
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 
-  useEffect(() => {
-    if (!edge) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onDismiss();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [edge, onDismiss]);
-
   if (!edge) return null;
 
   const tipText =
@@ -228,41 +216,48 @@ export function EndPageOverlay({
   const rightKind = rtl ? 'prev' : 'next';
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={edge === 'start' ? t('reader.endOverlayStartAria') : t('reader.endOverlayEndAria')}
-      onPointerDown={handleBackdropPointerDown}
-      onPointerUp={handleBackdropPointerUp}
-      className="absolute inset-0 z-35 flex flex-col overflow-y-auto bg-black/80 px-6 text-white backdrop-blur-xs select-none"
+    <Dialog.Root
+      open={Boolean(edge)}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onDismiss();
+      }}
     >
-      <div className="m-auto flex w-full flex-col items-center py-6">
-        <p className="mb-10 max-w-md text-center text-sm leading-relaxed text-white/90 sm:text-base">
-          {tipText}
-        </p>
-
-        <div
-          className={
-            useCards
-              ? 'flex w-full max-w-xl items-center justify-center gap-3 sm:gap-8'
-              : 'flex items-center justify-center gap-8 sm:gap-14'
-          }
+      <Dialog.Portal>
+        <Dialog.Popup
+          aria-label={edge === 'start' ? t('reader.endOverlayStartAria') : t('reader.endOverlayEndAria')}
+          onPointerDown={handleBackdropPointerDown}
+          onPointerUp={handleBackdropPointerUp}
+          className="fixed inset-0 z-35 flex flex-col overflow-y-auto bg-black/80 px-6 text-white backdrop-blur-xs select-none outline-none"
         >
-          {renderEpisodeControl(leftKind)}
+          <div className="m-auto flex w-full flex-col items-center py-6">
+            <p className="mb-10 max-w-md text-center text-sm leading-relaxed text-white/90 sm:text-base">
+              {tipText}
+            </p>
 
-          <button
-            type="button"
-            onClick={onExit}
-            className="rounded-2xl px-6 py-3 text-3xl font-bold tracking-wider text-white transition hover:bg-white/10 active:scale-95 sm:text-4xl"
-          >
-            {t('reader.endOverlayExit')}
-          </button>
+            <div
+              className={
+                useCards
+                  ? 'flex w-full max-w-xl items-center justify-center gap-3 sm:gap-8'
+                  : 'flex items-center justify-center gap-8 sm:gap-14'
+              }
+            >
+              {renderEpisodeControl(leftKind)}
 
-          {renderEpisodeControl(rightKind)}
-        </div>
+              <button
+                type="button"
+                onClick={onExit}
+                className="rounded-2xl px-6 py-3 text-3xl font-bold tracking-wider text-white transition hover:bg-white/10 active:scale-95 sm:text-4xl"
+              >
+                {t('reader.endOverlayExit')}
+              </button>
 
-        <p className="mt-10 text-xs text-white/50">{t('reader.endOverlayDismissHint')}</p>
-      </div>
-    </div>
+              {renderEpisodeControl(rightKind)}
+            </div>
+
+            <p className="mt-10 text-xs text-white/50">{t('reader.endOverlayDismissHint')}</p>
+          </div>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

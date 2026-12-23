@@ -287,4 +287,35 @@ describe('settings normalization and persistence', () => {
       }
     }
   });
+
+  it('persists raw JSON without Zustand wrapper for backward compatibility', () => {
+    const store = new Map<string, string>();
+    const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      },
+    });
+    try {
+      updateSettings({ theme: 'dark', tagViewMode: 'rows' });
+      const raw = JSON.parse(globalThis.localStorage.getItem('nana.settings.v1') ?? '{}') as Record<string, unknown>;
+      expect(raw.state).toBeUndefined();
+      expect(raw.version).toBeUndefined();
+      expect(raw.theme).toBe('dark');
+      expect(raw.tagViewMode).toBe('rows');
+    } finally {
+      if (prevStorage) {
+        Object.defineProperty(globalThis, 'localStorage', prevStorage);
+      } else {
+        delete (globalThis as { localStorage?: unknown }).localStorage;
+      }
+    }
+  });
 });

@@ -298,7 +298,8 @@ export function useUpdateHomePreferencesMutation() {
     mutationFn: (vars: { body: HomePreferencesUpdateBody; toastMessage?: string; silent?: boolean }) =>
       api.updateHomePreferences(vars.body),
     onMutate: async ({ body }) => {
-      await queryClient.cancelQueries({ queryKey: queryKeys.homePreferences });
+      // Update the cache synchronously so @dnd-kit's OptimisticSortingPlugin observes
+      // the reordered array on the next microtask instead of snapping back momentarily.
       const previous = queryClient.getQueryData<HomePreferences>(queryKeys.homePreferences);
       queryClient.setQueryData<HomePreferences>(queryKeys.homePreferences, {
         version: 1,
@@ -306,6 +307,7 @@ export function useUpdateHomePreferencesMutation() {
         showAllBooks: body.showAllBooks,
         shelves: body.shelves,
       });
+      await queryClient.cancelQueries({ queryKey: queryKeys.homePreferences });
       return { previous };
     },
     onSuccess: (data, vars) => {

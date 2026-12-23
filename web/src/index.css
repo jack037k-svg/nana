@@ -465,6 +465,86 @@ html.reader-viewport-lock #root {
   .reader-bubble-pop {
     animation: none;
   }
+  .sheet-backdrop,
+  .drawer-bottom-popup,
+  .drawer-left-popup,
+  .dialog-center-popup {
+    transition-duration: 0s !important;
+  }
+}
+
+/* Native-feeling Base UI Drawer & Dialog transitions (iOS-like spring curve) */
+.sheet-backdrop {
+  background-color: var(--overlay);
+  opacity: calc(1 - var(--drawer-swipe-progress, 0));
+  transition: opacity 360ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.sheet-backdrop[data-starting-style],
+.sheet-backdrop[data-ending-style] {
+  opacity: 0;
+}
+.sheet-backdrop[data-swiping] {
+  transition-duration: 0ms;
+}
+.sheet-backdrop[data-ending-style] {
+  transition-duration: calc(var(--drawer-swipe-strength, 1) * 340ms);
+}
+
+.drawer-bottom-popup {
+  --drawer-bleed: 3rem;
+  margin-bottom: calc(-1 * var(--drawer-bleed));
+  padding-bottom: var(--drawer-bleed);
+  transform: translateY(var(--drawer-swipe-movement-y, 0px));
+  transition: transform 380ms cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
+  touch-action: auto;
+  overscroll-behavior: contain;
+}
+.drawer-bottom-popup[data-starting-style],
+.drawer-bottom-popup[data-ending-style] {
+  transform: translateY(calc(100% - var(--drawer-bleed) + 2px));
+}
+.drawer-bottom-popup[data-swiping] {
+  transition-duration: 0ms;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.drawer-bottom-popup[data-ending-style] {
+  transition-duration: calc(var(--drawer-swipe-strength, 1) * 340ms);
+}
+
+.drawer-left-popup {
+  --drawer-bleed: 3rem;
+  margin-left: calc(-1 * var(--drawer-bleed));
+  padding-left: var(--drawer-bleed);
+  transform: translateX(var(--drawer-swipe-movement-x, 0px));
+  transition: transform 360ms cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
+  touch-action: auto;
+  overscroll-behavior: contain;
+}
+.drawer-left-popup[data-starting-style],
+.drawer-left-popup[data-ending-style] {
+  transform: translateX(calc(-100% + var(--drawer-bleed) - 2px));
+}
+.drawer-left-popup[data-swiping] {
+  transition-duration: 0ms;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.drawer-left-popup[data-ending-style] {
+  transition-duration: calc(var(--drawer-swipe-strength, 1) * 320ms);
+}
+
+.dialog-center-popup {
+  transition:
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.dialog-center-popup[data-starting-style],
+.dialog-center-popup[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.96) translateY(6px);
 }
 
 .reader-preview-page-badge {

@@ -1,9 +1,7 @@
-import { useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
+import { SortableList } from '@/components/SortableList';
 import {
   BookOpen,
-  ChevronDown,
-  ChevronUp,
   Clock,
   Eye,
   EyeOff,
@@ -55,8 +53,6 @@ export function SidebarNavList({ editingNav, categoryStats, frequentTags, onClos
   const activeCategory = isCategoryScopedRoute
     ? new URLSearchParams(location.search).get('category')?.trim() || ''
     : '';
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
   const moveNavItem = (fromIdx: number, toIdx: number) => {
     if (toIdx < 0 || toIdx >= settings.sidebarNavItems.length || fromIdx === toIdx) return;
@@ -118,71 +114,38 @@ export function SidebarNavList({ editingNav, categoryStats, frequentTags, onClos
           )}
         </NavLink>
 
-        {editingNav
-          ? settings.sidebarNavItems.map((item, idx) => {
+        {editingNav ? (
+          <SortableList
+            items={settings.sidebarNavItems}
+            getId={(item) => item.id}
+            onReorder={moveNavItem}
+            className="flex flex-col gap-1"
+            renderItem={(item, _idx, handleProps) => {
               const meta = CUSTOMIZABLE_NAV_META[item.id];
               const label = t(meta.labelKey);
               const Icon = meta.icon;
-              const isOver = dragOverIndex === idx && dragIndex !== null && dragIndex !== idx;
               return (
                 <div
-                  key={item.id}
-                  draggable
-                  onDragStart={(e) => {
-                    setDragIndex(idx);
-                    e.dataTransfer.effectAllowed = 'move';
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    if (dragOverIndex !== idx) setDragOverIndex(idx);
-                  }}
-                  onDragLeave={() => {
-                    if (dragOverIndex === idx) setDragOverIndex(null);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (dragIndex !== null) moveNavItem(dragIndex, idx);
-                    setDragIndex(null);
-                    setDragOverIndex(null);
-                  }}
-                  onDragEnd={() => {
-                    setDragIndex(null);
-                    setDragOverIndex(null);
-                  }}
-                  className={`flex items-center justify-between gap-1.5 rounded-2xl border px-2.5 py-2 text-sm transition ${
-                    isOver
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                  className={`flex items-center justify-between gap-1.5 rounded-2xl border px-2.5 py-1.5 text-sm transition ${
+                    handleProps.isDragging
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] shadow-md ring-1 ring-[var(--accent)]/25'
                       : 'border-[var(--border)] bg-[var(--surface)]'
                   } ${item.visible ? 'text-[var(--fg)]' : 'opacity-50'}`}
                 >
-                  <div className="flex min-w-0 cursor-grab items-center gap-2 active:cursor-grabbing">
+                  <button
+                    type="button"
+                    ref={handleProps.ref}
+                    aria-label={t('nav.reorderHint')}
+                    data-base-ui-swipe-ignore=""
+                    className="flex min-w-0 flex-1 cursor-grab touch-none select-none items-center gap-2 py-1 text-left active:cursor-grabbing"
+                  >
                     <GripVertical className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                     <Icon className="h-4 w-4 shrink-0" />
                     <span className={`truncate text-xs font-medium ${item.visible ? '' : 'line-through'}`}>
                       {label}
                     </span>
-                  </div>
+                  </button>
                   <div className="flex shrink-0 items-center gap-0.5">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => moveNavItem(idx, idx - 1)}
-                      className="rounded-lg p-1 text-[var(--fg-muted)] transition hover:bg-[var(--surface-2)] hover:text-[var(--fg)] disabled:opacity-30"
-                      aria-label={t('nav.moveItemUp', { label })}
-                      title={t('nav.moveUp')}
-                    >
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === settings.sidebarNavItems.length - 1}
-                      onClick={() => moveNavItem(idx, idx + 1)}
-                      className="rounded-lg p-1 text-[var(--fg-muted)] transition hover:bg-[var(--surface-2)] hover:text-[var(--fg)] disabled:opacity-30"
-                      aria-label={t('nav.moveItemDown', { label })}
-                      title={t('nav.moveDown')}
-                    >
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    </button>
                     <button
                       type="button"
                       onClick={() => toggleNavVisibility(item.id)}
@@ -197,30 +160,33 @@ export function SidebarNavList({ editingNav, categoryStats, frequentTags, onClos
                   </div>
                 </div>
               );
+            }}
+          />
+        ) : (
+          settings.sidebarNavItems
+            .filter((item) => item.visible)
+            .map((item) => {
+              const meta = CUSTOMIZABLE_NAV_META[item.id];
+              const Icon = meta.icon;
+              return (
+                <NavLink
+                  key={item.id}
+                  to={meta.to}
+                  onClick={onCloseDrawer}
+                  className={({ isActive }) =>
+                    `flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium transition ${
+                      isActive
+                        ? 'bg-[var(--surface-2)] font-semibold text-[var(--fg)]'
+                        : 'text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]'
+                    }`
+                  }
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{t(meta.labelKey)}</span>
+                </NavLink>
+              );
             })
-          : settings.sidebarNavItems
-              .filter((item) => item.visible)
-              .map((item) => {
-                const meta = CUSTOMIZABLE_NAV_META[item.id];
-                const Icon = meta.icon;
-                return (
-                  <NavLink
-                    key={item.id}
-                    to={meta.to}
-                    onClick={onCloseDrawer}
-                    className={({ isActive }) =>
-                      `flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium transition ${
-                        isActive
-                          ? 'bg-[var(--surface-2)] font-semibold text-[var(--fg)]'
-                          : 'text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]'
-                      }`
-                    }
-                  >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span className="truncate">{t(meta.labelKey)}</span>
-                  </NavLink>
-                );
-              })}
+        )}
       </nav>
 
       {/* Categories direct list */}

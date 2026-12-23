@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { Menu } from '@base-ui/react/menu';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUpDown,
@@ -28,7 +29,6 @@ import { useTagBrowser, type DisplayTagItem } from '@/features/tags/useTagBrowse
 import { useImeSyncedInput } from '@/hooks/useImeSyncedInput';
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll';
 import { useOpenArchive } from '@/hooks/useOpenArchive';
-import { useOutsideClick } from '@/hooks/useOutsideClick';
 import { useSessionScrollRestore } from '@/hooks/useSessionScrollRestore';
 import { useI18n, type MessageKey } from '@/i18n';
 import { extractCategoryStats, formatTagQuery, namespaceLabel, normalizeTagKey } from '@/lib/tags';
@@ -68,12 +68,10 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
 
   const [managing, setManaging] = useState(false);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
-  const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [bulkSheetOpen, setBulkSheetOpen] = useState(false);
   const [submittingVisibility, setSubmittingVisibility] = useState(false);
 
   const loadMoreRef = useRef<HTMLDivElement>(null);
-  const sortMenuRef = useRef<HTMLDivElement>(null);
 
   const {
     query,
@@ -116,17 +114,6 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
     onLoadMore: loadMore,
   });
 
-  useOutsideClick(sortMenuRef, () => setSortMenuOpen(false), sortMenuOpen);
-
-  useEffect(() => {
-    if (!sortMenuOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSortMenuOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sortMenuOpen]);
-
   const { data: globalTagStats = [] } = useTagStats(!managing, false);
   const categories = useMemo(
     () => extractCategoryStats(globalTagStats, locale),
@@ -161,7 +148,6 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
   };
 
   const toggleManageMode = () => {
-    setSortMenuOpen(false);
     setSelectedKeys(new Set());
     if (managing) {
       setManaging(false);
@@ -261,7 +247,6 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
 
   const handleSortChoice = (next: TagSortBy) => {
     const reselectedRandom = selectSort(next);
-    setSortMenuOpen(false);
     if (reselectedRandom) {
       notify(t('tags.randomShuffled'), 'info', { durationMs: 2200 });
     }
@@ -334,7 +319,6 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
               type="button"
               onClick={() => {
                 setTagViewMode(value);
-                setSortMenuOpen(false);
               }}
               aria-pressed={active}
               aria-label={label}
@@ -367,49 +351,41 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
 
   const sortControl = showSortControl ? (
     <div
-      ref={sortMenuRef}
       className={`relative flex shrink-0 items-center pb-1.5 ${
         mode === 'tags' ? 'border-l border-[var(--border)] pl-2' : ''
       }`}
     >
-      <button
-        type="button"
-        onClick={() => setSortMenuOpen((prev) => !prev)}
-        aria-haspopup="menu"
-        aria-expanded={sortMenuOpen}
-        aria-label={t('tags.sortByLabel')}
-        className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-xs font-semibold text-[var(--fg)] transition hover:bg-[var(--surface-2)]"
-      >
-        <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
-        <span>{t(activeSortMeta.shortKey)}</span>
-      </button>
-      {sortMenuOpen && (
-        <div
-          role="menu"
-          className="absolute right-0 top-full z-40 mt-1.5 w-36 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--glass)] p-1 text-xs shadow-xl backdrop-blur-md"
+      <Menu.Root>
+        <Menu.Trigger
+          aria-label={t('tags.sortByLabel')}
+          className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-xs font-semibold text-[var(--fg)] transition hover:bg-[var(--surface-2)]"
         >
-          {SORT_OPTIONS.map((opt) => {
-            const active = sortBy === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                role="menuitemradio"
-                aria-checked={active}
-                onClick={() => handleSortChoice(opt.value)}
-                className={`flex w-full items-center justify-between whitespace-nowrap rounded-xl px-3 py-2 text-left font-medium transition ${
-                  active
-                    ? 'bg-[var(--surface-2)] text-[var(--fg)]'
-                    : 'text-[var(--fg-muted)] hover:bg-[var(--surface-2)]/60 hover:text-[var(--fg)]'
-                }`}
-              >
-                <span>{t(opt.labelKey)}</span>
-                {active && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={2.75} />}
-              </button>
-            );
-          })}
-        </div>
-      )}
+          <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+          <span>{t(activeSortMeta.shortKey)}</span>
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Positioner side="bottom" align="end" sideOffset={6} className="z-40">
+            <Menu.Popup className="w-36 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--glass)] p-1 text-xs shadow-xl backdrop-blur-md outline-none">
+              <Menu.RadioGroup value={sortBy}>
+                {SORT_OPTIONS.map((opt) => (
+                  <Menu.RadioItem
+                    key={opt.value}
+                    value={opt.value}
+                    closeOnClick
+                    onClick={() => handleSortChoice(opt.value)}
+                    className="flex w-full cursor-pointer items-center justify-between whitespace-nowrap rounded-xl px-3 py-2 text-left font-medium text-[var(--fg-muted)] outline-none transition data-[checked]:bg-[var(--surface-2)] data-[checked]:text-[var(--fg)] data-[highlighted]:bg-[var(--surface-2)]/60 data-[highlighted]:text-[var(--fg)]"
+                  >
+                    <span>{t(opt.labelKey)}</span>
+                    <Menu.RadioItemIndicator>
+                      <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={2.75} />
+                    </Menu.RadioItemIndicator>
+                  </Menu.RadioItem>
+                ))}
+              </Menu.RadioGroup>
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
     </div>
   ) : null;
 
@@ -470,7 +446,6 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
                 type="button"
                 onClick={() => {
                   setSelectedNs('all');
-                  setSortMenuOpen(false);
                 }}
                 className={`relative shrink-0 whitespace-nowrap pb-2.5 pt-1 text-xs font-semibold transition ${
                   selectedNs === 'all'
@@ -495,7 +470,6 @@ export function TagsPage({ mode }: { mode: 'tags' | 'artists' }) {
                     type="button"
                     onClick={() => {
                       setSelectedNs(g.namespace);
-                      setSortMenuOpen(false);
                     }}
                     className={`relative shrink-0 whitespace-nowrap pb-2.5 pt-1 text-xs font-semibold transition ${
                       active

@@ -1,8 +1,11 @@
+import * as v from 'valibot';
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 import type { Archive, TagStat } from '@/api/types';
 import { compareStrings, type Locale } from '@/i18n';
 import { formatTagQuery, normalizeTagKey } from '@/lib/tags';
 import { getCurrentLocale } from '@/stores/settings';
-import { createStorageStore } from './storageStore';
+import { createRawJsonStorage } from './rawJsonStorage';
 
 export interface TagClickRecord {
   namespace: string;
@@ -32,37 +35,41 @@ const IGNORED_NAMESPACES = new Set([
   'uploaded',
 ]);
 
+const tagClickRecordSchema = v.object({
+  namespace: v.string(),
+  text: v.pipe(
+    v.string(),
+    v.check((s) => s.trim() !== '')
+  ),
+  count: v.pipe(v.number(), v.finite(), v.gtValue(0)),
+  lastUsedAt: v.pipe(v.number(), v.finite()),
+});
+
 function deserializeClicks(raw: unknown): Record<string, TagClickRecord> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const result: Record<string, TagClickRecord> = {};
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
-    const entry = v as Record<string, unknown>;
-    if (
-      typeof entry.namespace === 'string' &&
-      typeof entry.text === 'string' &&
-      entry.text.trim() !== '' &&
-      typeof entry.count === 'number' &&
-      Number.isFinite(entry.count) &&
-      entry.count > 0 &&
-      typeof entry.lastUsedAt === 'number' &&
-      Number.isFinite(entry.lastUsedAt)
-    ) {
-      result[k] = {
-        namespace: entry.namespace,
-        text: entry.text,
-        count: entry.count,
-        lastUsedAt: entry.lastUsedAt,
-      };
+  for (const [k, entry] of Object.entries(raw as Record<string, unknown>)) {
+    const parsed = v.safeParse(tagClickRecordSchema, entry);
+    if (parsed.success) {
+      result[k] = parsed.output;
     }
   }
   return result;
 }
 
-const clicksStore = createStorageStore<Record<string, TagClickRecord>>({
-  key: STORAGE_KEY,
-  deserialize: deserializeClicks,
-});
+const useClicksStore = create<{ clicks: Record<string, TagClickRecord> }>()(
+  persist(() => ({ clicks: {} }), {
+    name: STORAGE_KEY,
+    storage: createRawJsonStorage<{ clicks: Record<string, TagClickRecord> }>({
+      kind: 'local',
+      deserialize: (raw) => ({ clicks: deserializeClicks(raw) }),
+      serialize: (state) => state.clicks,
+    }),
+    merge: (persisted, current) => ({
+      clicks: deserializeClicks((persisted as { clicks?: unknown } | undefined)?.clicks ?? current.clicks),
+    }),
+  })
+);
 
 export function isIgnoredTagNamespace(namespace: string | null | undefined): boolean {
   const ns = (namespace ?? '').trim().toLowerCase();
@@ -76,7 +83,7 @@ export function recordTagInteraction(namespace: string | null | undefined, text:
   if (isIgnoredTagNamespace(cleanNs)) return;
 
   const key = normalizeTagKey(cleanNs, cleanText);
-  const current = clicksStore.get();
+  const current = useClicksStore.getState().clicks;
   const prev = current[key];
   const next: Record<string, TagClickRecord> = {
     ...current,
@@ -98,11 +105,11 @@ export function recordTagInteraction(namespace: string | null | undefined, text:
       });
   }
 
-  clicksStore.set(next);
+  useClicksStore.setState({ clicks: next });
 }
 
 export function useTagClicks(): Record<string, TagClickRecord> {
-  return clicksStore.useStore();
+  return useClicksStore((state) => state.clicks);
 }
 
 /**

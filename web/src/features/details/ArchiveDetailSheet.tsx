@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { Dialog } from '@base-ui/react/dialog';
+import { Drawer } from '@base-ui/react/drawer';
+import { Menu } from '@base-ui/react/menu';
 import {
-  AlertTriangle,
   BookOpen,
   Check,
   ChevronDown,
   Copy,
   Download,
   Image as ImageIcon,
-  LoaderCircle,
   MoreHorizontal,
   Pencil,
   PenLine,
@@ -23,9 +24,11 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import type { Archive, Tag } from '@/api/types';
 import { ArchiveThumbnail } from '@/components/ArchiveThumbnail';
+import { ConfirmModal } from '@/components/ConfirmModal';
 import { TagChip } from '@/components/TagChip';
 import { useOpenArchive } from '@/hooks/useOpenArchive';
 import { useI18n } from '@/i18n';
+import { useIsMdDesktop } from '@/lib/breakpoints';
 import {
   formatBytes,
   formatTimestamp,
@@ -49,7 +52,9 @@ import { ArchiveThumbnailPicker } from './ArchiveThumbnailPicker';
 
 interface ArchiveDetailSheetProps {
   archive: Archive | null;
+  open?: boolean;
   onClose: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
 }
 
 type CopyField = 'path' | 'file' | 'id';
@@ -81,22 +86,40 @@ async function copyTextSafe(text: string): Promise<boolean> {
   }
 }
 
-export function ArchiveDetailSheet({ archive, onClose }: ArchiveDetailSheetProps) {
+export function ArchiveDetailSheet({
+  archive,
+  open = true,
+  onClose,
+  onOpenChangeComplete,
+}: ArchiveDetailSheetProps) {
   if (!archive) return null;
-  return <ArchiveDetailSheetContent key={archive.id} archive={archive} onClose={onClose} />;
+  return (
+    <ArchiveDetailSheetContent
+      key={archive.id}
+      archive={archive}
+      open={open}
+      onClose={onClose}
+      onOpenChangeComplete={onOpenChangeComplete}
+    />
+  );
 }
 
 function ArchiveDetailSheetContent({
   archive,
+  open,
   onClose,
+  onOpenChangeComplete,
 }: {
   archive: Archive;
+  open: boolean;
   onClose: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
   const openArchive = useOpenArchive();
   const { locale, t, formatCount } = useI18n();
+  const isMdDesktop = useIsMdDesktop();
   const deleteArchive = useDeleteArchiveMutation();
   const toggleFavorite = useToggleFavoriteMutation();
 
@@ -104,16 +127,12 @@ function ArchiveDetailSheetContent({
   const [showRules, setShowRules] = useState(false);
   const [showThumbPicker, setShowThumbPicker] = useState(false);
   const [previewCoverPage, setPreviewCoverPage] = useState<number | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [hiddenExpanded, setHiddenExpanded] = useState(false);
   const [showAllHiddenTags, setShowAllHiddenTags] = useState(false);
   const [copiedField, setCopiedField] = useState<CopyField | null>(null);
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const desktopMenuRef = useRef<HTMLDivElement>(null);
-  const mobileMenuRef = useRef<HTMLDivElement>(null);
-  const scrollAreaRef = useRef<HTMLDivElement>(null);
 
   const archiveId = archive?.id ?? '';
 
@@ -131,41 +150,6 @@ function ArchiveDetailSheetContent({
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
-
-  // Layered Escape handling: cover picker -> overflow menu -> delete confirmation -> sheet.
-  useEffect(() => {
-    if (!item) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      if (showThumbPicker) {
-        setShowThumbPicker(false);
-        setPreviewCoverPage(null);
-      } else if (menuOpen) {
-        setMenuOpen(false);
-      } else if (confirmDelete) {
-        setConfirmDelete(false);
-      } else {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [item, showThumbPicker, menuOpen, confirmDelete, onClose]);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (desktopMenuRef.current?.contains(target) || mobileMenuRef.current?.contains(target)) {
-        return;
-      }
-      setMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [menuOpen]);
 
   const tagGroups = useMemo(() => partitionTagsForDetail(item?.tags ?? []), [item?.tags]);
   const hiddenGroups = useMemo(
@@ -209,31 +193,24 @@ function ArchiveDetailSheetContent({
   };
 
   const handleOpenThumbPicker = () => {
-    setMenuOpen(false);
     setConfirmDelete(false);
     setShowThumbPicker(true);
   };
 
   const handleEditMetadata = () => {
-    setMenuOpen(false);
     setEditing(true);
     setShowRules(false);
     setConfirmDelete(false);
   };
 
   const handleToggleRules = () => {
-    setMenuOpen(false);
     setShowRules((v) => !v);
     setEditing(false);
     setConfirmDelete(false);
   };
 
   const handleRequestDelete = () => {
-    setMenuOpen(false);
     setConfirmDelete(true);
-    requestAnimationFrame(() => {
-      scrollAreaRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-    });
   };
 
   const handleConfirmDelete = () => {
@@ -259,59 +236,60 @@ function ArchiveDetailSheetContent({
     navigate(`/?q=${q}${includeHidden ? '&includeHidden=1' : ''}`);
   };
 
-  const renderOverflowMenu = (positionClass: string) => (
-    <div
-      role="menu"
-      className={`absolute ${positionClass} z-30 w-56 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-2xl`}
-    >
-      <button
-        type="button"
-        role="menuitem"
-        onClick={handleEditMetadata}
-        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--fg)] transition hover:bg-[var(--surface-2)]"
+  const renderOverflowMenu = (opts: { align: 'start' | 'end'; triggerClassName: string; iconClassName: string }) => (
+    <Menu.Root>
+      <Menu.Trigger
+        aria-label={t('detail.moreActions')}
+        title={t('detail.moreActions')}
+        className={opts.triggerClassName}
       >
-        <Pencil className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
-        <span>{t('detail.editMetadata')}</span>
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        onClick={handleOpenThumbPicker}
-        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--fg)] transition hover:bg-[var(--surface-2)]"
-      >
-        <ImageIcon className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
-        <span>{t('detail.changeCover')}</span>
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        onClick={handleToggleRules}
-        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--fg)] transition hover:bg-[var(--surface-2)]"
-      >
-        <Sparkles className={`h-4 w-4 shrink-0 ${showRules ? 'text-[var(--accent)]' : 'text-[var(--fg-muted)]'}`} />
-        <span>{t('detail.runMetadataPlugin')}</span>
-      </button>
-      <a
-        role="menuitem"
-        href={api.downloadUrl(item.id)}
-        download
-        onClick={() => setMenuOpen(false)}
-        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--fg)] transition hover:bg-[var(--surface-2)]"
-      >
-        <Download className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
-        <span>{t('detail.download')}</span>
-      </a>
-      <div className="my-1 border-t border-[var(--border)]" />
-      <button
-        type="button"
-        role="menuitem"
-        onClick={handleRequestDelete}
-        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-rose-500 transition hover:bg-rose-500/12"
-      >
-        <Trash2 className="h-4 w-4 shrink-0" />
-        <span>{t('detail.deleteFromLibrary')}</span>
-      </button>
-    </div>
+        <MoreHorizontal className={opts.iconClassName} />
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner side="top" align={opts.align} sideOffset={8} className="z-[60]">
+          <Menu.Popup className="w-56 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-2xl outline-none">
+            <Menu.Item
+              onClick={handleEditMetadata}
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--fg)] outline-none transition data-[highlighted]:bg-[var(--surface-2)]"
+            >
+              <Pencil className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+              <span>{t('detail.editMetadata')}</span>
+            </Menu.Item>
+            <Menu.Item
+              onClick={handleOpenThumbPicker}
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--fg)] outline-none transition data-[highlighted]:bg-[var(--surface-2)]"
+            >
+              <ImageIcon className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+              <span>{t('detail.changeCover')}</span>
+            </Menu.Item>
+            <Menu.Item
+              onClick={handleToggleRules}
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--fg)] outline-none transition data-[highlighted]:bg-[var(--surface-2)]"
+            >
+              <Sparkles className={`h-4 w-4 shrink-0 ${showRules ? 'text-[var(--accent)]' : 'text-[var(--fg-muted)]'}`} />
+              <span>{t('detail.runMetadataPlugin')}</span>
+            </Menu.Item>
+            <Menu.LinkItem
+              href={api.downloadUrl(item.id)}
+              download
+              closeOnClick
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--fg)] outline-none transition data-[highlighted]:bg-[var(--surface-2)]"
+            >
+              <Download className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+              <span>{t('detail.download')}</span>
+            </Menu.LinkItem>
+            <Menu.Separator className="my-1 border-t border-[var(--border)]" />
+            <Menu.Item
+              onClick={handleRequestDelete}
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-rose-500 outline-none transition data-[highlighted]:bg-rose-500/12"
+            >
+              <Trash2 className="h-4 w-4 shrink-0" />
+              <span>{t('detail.deleteFromLibrary')}</span>
+            </Menu.Item>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
   );
 
   const renderProgressBlock = (compact = false) => (
@@ -388,434 +366,427 @@ function ArchiveDetailSheetContent({
     );
   };
 
-  return (
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) return;
+    if (showThumbPicker) {
+      setShowThumbPicker(false);
+      setPreviewCoverPage(null);
+      return;
+    }
+    onClose();
+  };
+
+  const renderBodySections = () => (
     <>
-      <div
-        className="fixed inset-0 z-50 flex items-end justify-center md:items-center md:p-4"
-        role="dialog"
-        aria-modal="true"
-        aria-label={item.title}
-      >
-        <div
-          className="fixed inset-0 bg-[var(--overlay)] backdrop-blur-xs"
-          onClick={onClose}
-          aria-hidden="true"
-        />
+      {/* Optional summary */}
+      {item.summary.trim() !== '' && (
+        <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-[var(--fg-muted)]">
+          {item.summary}
+        </p>
+      )}
 
-        <div className="relative z-10 flex max-h-[calc(var(--app-height)*0.92)] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-[var(--border)] bg-[var(--bg)] text-[var(--fg)] shadow-2xl md:max-h-[calc(var(--app-height)*0.88)] md:flex-row md:rounded-3xl">
-          {/* Desktop left inspector column */}
-          <aside className="relative z-20 hidden md:flex md:w-[216px] md:shrink-0 md:flex-col md:gap-3 md:border-r md:border-[var(--border)] md:bg-[var(--surface)] md:p-5">
-            <button
-              type="button"
-              onClick={handleOpenThumbPicker}
-              className="group relative aspect-[2/3] w-full overflow-hidden rounded-2xl bg-[var(--surface-2)] shadow-md focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
-              title={t('detail.changeCover')}
-              aria-label={t('detail.changeCoverAria')}
-            >
-              <ArchiveThumbnail
-                id={item.id}
-                title={item.title}
-                page={previewCoverPage ?? undefined}
-                priority
-                className="h-full w-full"
-              />
-              <span className="pointer-events-none absolute inset-x-2 bottom-2 inline-flex items-center justify-center gap-1.5 rounded-full bg-black/65 px-3 py-1.5 text-[11px] font-semibold text-white opacity-0 backdrop-blur-xs transition group-hover:opacity-100 group-focus-visible:opacity-100">
-                <ImageIcon className="h-3.5 w-3.5" />
-                {t('detail.changeCoverAria')}
-              </span>
-            </button>
+      {/* Inline path rules re-extraction panel */}
+      {showRules && (
+        <ArchiveRulesPanel key={item.id} archive={item} onClose={() => setShowRules(false)} />
+      )}
 
-            <button
-              type="button"
-              onClick={handlePrimaryAction}
-              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-4 text-sm font-bold text-white shadow-sm transition hover:brightness-110 active:scale-[0.98]"
-            >
-              <BookOpen className="h-4 w-4 shrink-0" />
-              <span className="truncate">{ctaLabel}</span>
-            </button>
-
-            <div ref={desktopMenuRef} className="relative flex items-center gap-2">
-              <button
-                type="button"
-                disabled={toggleFavorite.isPending}
-                aria-pressed={isFavorite}
-                onClick={() => toggleFavorite.mutate({ archiveId: item.id, favorite: !isFavorite })}
-                className={`inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition disabled:opacity-50 ${
-                  isFavorite
-                    ? 'border-amber-400/50 bg-amber-400/12 text-amber-500 dark:text-amber-400'
-                    : 'border-[var(--border)] bg-[var(--bg)] text-[var(--fg)] hover:bg-[var(--surface-2)]'
-                }`}
-              >
-                <Star className={`h-4 w-4 shrink-0 ${isFavorite ? 'fill-amber-400 text-amber-400' : ''}`} />
-                <span className="truncate">{t('archive.favorite')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setMenuOpen((v) => !v)}
-                aria-expanded={menuOpen}
-                aria-haspopup="menu"
-                aria-label={t('detail.moreActions')}
-                title={t('detail.moreActions')}
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition ${
-                  menuOpen
-                    ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'border-[var(--border)] bg-[var(--bg)] text-[var(--fg)] hover:bg-[var(--surface-2)]'
-                }`}
-              >
-                <MoreHorizontal className="h-4 w-4" />
-              </button>
-
-              {menuOpen && renderOverflowMenu('bottom-full left-0 mb-2')}
-            </div>
-          </aside>
-
-          {/* Mobile sheet header */}
-          <div className="relative flex shrink-0 items-center justify-center px-4 pb-1 pt-2.5 md:hidden">
-            <div className="h-1 w-9 rounded-full bg-[var(--fg-muted)]/30" aria-hidden="true" />
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={t('common.close')}
-              className="absolute right-3 top-2 flex h-8 w-8 items-center justify-center rounded-full text-[var(--fg-muted)] transition hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-
-          {/* Right/Main scrollable column */}
-          <div
-            ref={scrollAreaRef}
-            className="min-w-0 flex-1 space-y-5 overflow-y-auto px-4 pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] pt-1 md:px-6 md:py-5"
-          >
-            {/* Mobile compact hero */}
-            <div className="flex items-start gap-3.5 md:hidden">
-              <button
-                type="button"
-                onClick={handleOpenThumbPicker}
-                title={t('detail.changeCover')}
-                aria-label={t('detail.changeCoverAria')}
-                className="relative aspect-[2/3] w-[84px] shrink-0 overflow-hidden rounded-xl bg-[var(--surface-2)] shadow-md focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
-              >
-                <ArchiveThumbnail
-                  id={item.id}
-                  title={item.title}
-                  page={previewCoverPage ?? undefined}
-                  priority
-                  className="h-full w-full"
-                />
-                <span className="pointer-events-none absolute bottom-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-xs">
-                  <ImageIcon className="h-3.5 w-3.5" />
-                </span>
-              </button>
-              <div className="min-w-0 flex-1">
-                {renderCreatorEyebrow()}
-                <h2 className="break-words text-base font-bold leading-snug text-[var(--fg)]">
-                  {item.title}
-                </h2>
-                {renderProgressBlock(true)}
-              </div>
-            </div>
-
-            {/* Desktop header + progress */}
-            <div className="hidden space-y-4 md:block">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  {renderCreatorEyebrow()}
-                  <h2 className="break-words text-[18px] font-bold leading-snug text-[var(--fg)]">
-                    {item.title}
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label={t('common.close')}
-                  className="-mr-1.5 -mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--fg-muted)] transition hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-              {renderProgressBlock(false)}
-            </div>
-
-            {/* Optional summary */}
-            {item.summary.trim() !== '' && (
-              <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-[var(--fg-muted)]">
-                {item.summary}
-              </p>
-            )}
-
-            {/* Inline 2-step delete confirmation */}
-            {confirmDelete && (
-              <div
-                role="alert"
-                className="space-y-3 rounded-2xl border border-rose-500/35 bg-rose-500/10 p-4"
-              >
-                <div className="flex items-start gap-2.5">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
-                  <div className="min-w-0 space-y-1 text-xs">
-                    <div className="font-bold text-rose-600 dark:text-rose-400">
-                      {t('detail.deleteConfirmTitle')}
-                    </div>
-                    <p className="break-words leading-relaxed text-[var(--fg-muted)]">
-                      {t('detail.deleteConfirm', { title: item.title })}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex flex-wrap justify-end gap-2">
-                  <button
-                    type="button"
-                    disabled={deleteArchive.isPending}
-                    onClick={() => setConfirmDelete(false)}
-                    className="rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--fg)] transition hover:bg-[var(--surface-2)] disabled:opacity-50"
-                  >
-                    {t('common.cancel')}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={deleteArchive.isPending}
-                    onClick={handleConfirmDelete}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-rose-500 disabled:opacity-50"
-                  >
-                    {deleteArchive.isPending && <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}
-                    {t('detail.deleteConfirmAction')}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Inline path rules re-extraction panel */}
-            {showRules && (
-              <ArchiveRulesPanel key={item.id} archive={item} onClose={() => setShowRules(false)} />
-            )}
-
-            {/* Tags section (C-2: auto -> manual -> divider -> tagger) */}
-            <section className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                  <h3 className="text-xs font-bold text-[var(--fg-muted)]">
-                    {t('detail.tagsHeading', { count: item.tags.length })}
-                  </h3>
-                  {!editing && presentSources.size > 0 && (
-                    <div className="flex items-center gap-2 text-[11px] text-[var(--fg-muted)]">
-                      {presentSources.has('auto') && (
-                        <span className="inline-flex items-center gap-1">
-                          <Workflow className="h-3 w-3 shrink-0" />
-                          <span>{t('tag.source.auto')}</span>
-                        </span>
-                      )}
-                      {presentSources.has('manual') && (
-                        <span className="inline-flex items-center gap-1">
-                          <PenLine className="h-3 w-3 shrink-0" />
-                          <span>{t('tag.source.manual')}</span>
-                        </span>
-                      )}
-                      {presentSources.has('tagger') && (
-                        <span className="inline-flex items-center gap-1 opacity-80">
-                          <WandSparkles className="h-3 w-3 shrink-0" />
-                          <span>{t('tag.source.tagger')}</span>
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setEditing((v) => !v)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-xs font-semibold text-[var(--fg)] transition hover:bg-[var(--surface-3)]"
-                >
-                  <Pencil className="h-3 w-3" />
-                  {editing ? t('common.cancel') : t('common.edit')}
-                </button>
-              </div>
-
-              {editing ? (
-                <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
-                  <ArchiveMetadataEditor
-                    key={item.id}
-                    archive={item}
-                    onSaved={() => setEditing(false)}
-                    onCancel={() => setEditing(false)}
-                  />
-                </div>
-              ) : item.tags.length === 0 ? (
-                <p className="text-xs text-[var(--fg-muted)]">{t('detail.noTags')}</p>
-              ) : (
-                renderTagList(tagGroups)
-              )}
-            </section>
-
-            {/* Hidden tags accordion */}
-            {hiddenTags.length > 0 && (
-              <section className="border-t border-[var(--border)] pt-3.5">
-                <button
-                  type="button"
-                  onClick={() => setHiddenExpanded((v) => !v)}
-                  aria-expanded={hiddenExpanded}
-                  className="flex w-full items-center justify-between gap-2 text-left text-xs font-bold text-[var(--fg-muted)] transition hover:text-[var(--fg)]"
-                >
-                  <span>{t('detail.hiddenTagsHeading', { count: hiddenTags.length })}</span>
-                  <ChevronDown
-                    className={`h-4 w-4 transition-transform ${hiddenExpanded ? 'rotate-180' : ''}`}
-                  />
-                </button>
-                {hiddenExpanded && (
-                  <div className="mt-3">
-                    {renderTagList(hiddenGroups, {
-                      includeHidden: true,
-                      sliceCount: showAllHiddenTags ? undefined : 10,
-                      disabled: editing,
-                    })}
-                    {!showAllHiddenTags && hiddenTags.length > 10 && (
-                      <button
-                        type="button"
-                        onClick={() => setShowAllHiddenTags(true)}
-                        className="mt-2.5 text-xs font-semibold text-[var(--accent)] hover:underline"
-                      >
-                        {t('tags.showMoreRemaining', { count: formatCount('item', hiddenTags.length - 10) })}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </section>
-            )}
-
-            {/* Aligned File / Path Spec Table */}
-            <section className="border-t border-[var(--border)] pt-3.5">
-              <dl className="grid grid-cols-[56px_minmax(0,1fr)] items-start gap-x-3 gap-y-2 text-xs">
-                {dirPath !== '' && (
-                  <>
-                    <dt className="py-0.5 text-[var(--fg-muted)]">{t('detail.path')}</dt>
-                    <dd className="min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => handleCopy('path', dirPath)}
-                        title={copiedField === 'path' ? t('detail.copied') : t('detail.copy')}
-                        className="group inline-flex max-w-full items-start gap-1.5 rounded-lg px-1 py-0.5 text-left font-mono text-[11px] leading-snug text-[var(--fg)] transition hover:bg-[var(--surface-2)]"
-                      >
-                        <span className="break-all">{dirPath}</span>
-                        {copiedField === 'path' ? (
-                          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                        ) : (
-                          <Copy className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)] opacity-60 group-hover:opacity-100" />
-                        )}
-                      </button>
-                    </dd>
-                  </>
-                )}
-
-                <dt className="py-0.5 text-[var(--fg-muted)]">{t('detail.file')}</dt>
-                <dd className="min-w-0">
-                  {basename || item.filename ? (
-                    <button
-                      type="button"
-                      onClick={() => handleCopy('file', basename || item.filename)}
-                      title={copiedField === 'file' ? t('detail.copied') : t('detail.copy')}
-                      className="group inline-flex max-w-full items-start gap-1.5 rounded-lg px-1 py-0.5 text-left font-medium leading-snug text-[var(--fg)] transition hover:bg-[var(--surface-2)]"
-                    >
-                      <span className="break-all">{basename || item.filename}</span>
-                      {copiedField === 'file' ? (
-                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                      ) : (
-                        <Copy className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)] opacity-60 group-hover:opacity-100" />
-                      )}
-                    </button>
-                  ) : (
-                    <span className="px-1 py-0.5 text-[var(--fg-muted)]">—</span>
-                  )}
-                </dd>
-
-                <dt className="py-0.5 text-[var(--fg-muted)]">{t('detail.spec')}</dt>
-                <dd className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 py-0.5">
-                  <span className="font-medium tabular-nums text-[var(--fg)]">
-                    {item.extension ? `${item.extension.toUpperCase()} · ` : ''}
-                    {formatBytes(item.size)}
+      {/* Tags section (C-2: auto -> manual -> divider -> tagger) */}
+      <section className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <h3 className="text-xs font-bold text-[var(--fg-muted)]">
+              {t('detail.tagsHeading', { count: item.tags.length })}
+            </h3>
+            {!editing && presentSources.size > 0 && (
+              <div className="flex items-center gap-2 text-[11px] text-[var(--fg-muted)]">
+                {presentSources.has('auto') && (
+                  <span className="inline-flex items-center gap-1">
+                    <Workflow className="h-3 w-3 shrink-0" />
+                    <span>{t('tag.source.auto')}</span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy('id', item.id)}
-                    title={copiedField === 'id' ? t('detail.copied') : `${t('detail.archiveId')}: ${item.id}`}
-                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-mono text-[11px] leading-none text-[var(--fg-muted)] transition hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
-                  >
-                    <span>ID: {shortId}</span>
-                    {copiedField === 'id' ? (
-                      <Check className="h-3 w-3 shrink-0 text-emerald-500" />
-                    ) : (
-                      <Copy className="h-3 w-3 shrink-0 opacity-70" />
-                    )}
-                  </button>
-                </dd>
-              </dl>
-            </section>
+                )}
+                {presentSources.has('manual') && (
+                  <span className="inline-flex items-center gap-1">
+                    <PenLine className="h-3 w-3 shrink-0" />
+                    <span>{t('tag.source.manual')}</span>
+                  </span>
+                )}
+                {presentSources.has('tagger') && (
+                  <span className="inline-flex items-center gap-1 opacity-80">
+                    <WandSparkles className="h-3 w-3 shrink-0" />
+                    <span>{t('tag.source.tagger')}</span>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Mobile floating glass pill dock (hidden while cover strip is open) */}
-          {!showThumbPicker && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-[var(--bg)] via-[var(--bg)]/85 to-transparent px-3 pt-4 pb-safe-3 md:hidden">
-              <div
-                ref={mobileMenuRef}
-                className="pointer-events-auto reader-float-btn relative mx-auto flex max-w-md items-center gap-2 rounded-full p-1.5"
-              >
-                <button
-                  type="button"
-                  onClick={handlePrimaryAction}
-                  className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-4 text-sm font-bold text-white shadow-xs transition hover:brightness-110 active:scale-[0.98]"
-                >
-                  <BookOpen className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{ctaLabel}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={toggleFavorite.isPending}
-                  aria-pressed={isFavorite}
-                  aria-label={t('archive.favorite')}
-                  title={t('archive.favorite')}
-                  onClick={() => toggleFavorite.mutate({ archiveId: item.id, favorite: !isFavorite })}
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition disabled:opacity-50 ${
-                    isFavorite
-                      ? 'bg-amber-400/15 text-amber-500 dark:text-amber-400'
-                      : 'text-[var(--fg)] hover:bg-[var(--surface-2)]'
-                  }`}
-                >
-                  <Star className={`h-[18px] w-[18px] ${isFavorite ? 'fill-amber-400 text-amber-400' : ''}`} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMenuOpen((v) => !v)}
-                  aria-expanded={menuOpen}
-                  aria-haspopup="menu"
-                  aria-label={t('detail.moreActions')}
-                  title={t('detail.moreActions')}
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition ${
-                    menuOpen
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'text-[var(--fg)] hover:bg-[var(--surface-2)]'
-                  }`}
-                >
-                  <MoreHorizontal className="h-[18px] w-[18px]" />
-                </button>
+          <button
+            type="button"
+            onClick={() => setEditing((v) => !v)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-xs font-semibold text-[var(--fg)] transition hover:bg-[var(--surface-3)]"
+          >
+            <Pencil className="h-3 w-3" />
+            {editing ? t('common.cancel') : t('common.edit')}
+          </button>
+        </div>
 
-                {menuOpen && renderOverflowMenu('bottom-full right-0 mb-2')}
-              </div>
+        {editing ? (
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+            <ArchiveMetadataEditor
+              key={item.id}
+              archive={item}
+              onSaved={() => setEditing(false)}
+              onCancel={() => setEditing(false)}
+            />
+          </div>
+        ) : item.tags.length === 0 ? (
+          <p className="text-xs text-[var(--fg-muted)]">{t('detail.noTags')}</p>
+        ) : (
+          renderTagList(tagGroups)
+        )}
+      </section>
+
+      {/* Hidden tags accordion */}
+      {hiddenTags.length > 0 && (
+        <section className="border-t border-[var(--border)] pt-3.5">
+          <button
+            type="button"
+            onClick={() => setHiddenExpanded((v) => !v)}
+            aria-expanded={hiddenExpanded}
+            className="flex w-full items-center justify-between gap-2 text-left text-xs font-bold text-[var(--fg-muted)] transition hover:text-[var(--fg)]"
+          >
+            <span>{t('detail.hiddenTagsHeading', { count: hiddenTags.length })}</span>
+            <ChevronDown
+              className={`h-4 w-4 transition-transform ${hiddenExpanded ? 'rotate-180' : ''}`}
+            />
+          </button>
+          {hiddenExpanded && (
+            <div className="mt-3">
+              {renderTagList(hiddenGroups, {
+                includeHidden: true,
+                sliceCount: showAllHiddenTags ? undefined : 10,
+                disabled: editing,
+              })}
+              {!showAllHiddenTags && hiddenTags.length > 10 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllHiddenTags(true)}
+                  className="mt-2.5 text-xs font-semibold text-[var(--accent)] hover:underline"
+                >
+                  {t('tags.showMoreRemaining', { count: formatCount('item', hiddenTags.length - 10) })}
+                </button>
+              )}
             </div>
           )}
-        </div>
-      </div>
+        </section>
+      )}
 
-      <ArchiveThumbnailPicker
-        open={showThumbPicker}
-        archiveId={item.id}
-        initialPage={getCoverPageOverride(item.id) ?? 1}
-        onPreviewPageChange={setPreviewCoverPage}
-        onUpdated={() => {
-          setShowThumbPicker(false);
-          setPreviewCoverPage(null);
-        }}
-        onClose={() => {
-          setShowThumbPicker(false);
-          setPreviewCoverPage(null);
-        }}
+      {/* Aligned File / Path Spec Table */}
+      <section className="border-t border-[var(--border)] pt-3.5">
+        <dl className="grid grid-cols-[56px_minmax(0,1fr)] items-start gap-x-3 gap-y-2 text-xs">
+          {dirPath !== '' && (
+            <>
+              <dt className="py-0.5 text-[var(--fg-muted)]">{t('detail.path')}</dt>
+              <dd className="min-w-0">
+                <button
+                  type="button"
+                  onClick={() => handleCopy('path', dirPath)}
+                  title={copiedField === 'path' ? t('detail.copied') : t('detail.copy')}
+                  className="group inline-flex max-w-full items-start gap-1.5 rounded-lg px-1 py-0.5 text-left font-mono text-[11px] leading-snug text-[var(--fg)] transition hover:bg-[var(--surface-2)]"
+                >
+                  <span className="break-all">{dirPath}</span>
+                  {copiedField === 'path' ? (
+                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                  ) : (
+                    <Copy className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)] opacity-60 group-hover:opacity-100" />
+                  )}
+                </button>
+              </dd>
+            </>
+          )}
+
+          <dt className="py-0.5 text-[var(--fg-muted)]">{t('detail.file')}</dt>
+          <dd className="min-w-0">
+            {basename || item.filename ? (
+              <button
+                type="button"
+                onClick={() => handleCopy('file', basename || item.filename)}
+                title={copiedField === 'file' ? t('detail.copied') : t('detail.copy')}
+                className="group inline-flex max-w-full items-start gap-1.5 rounded-lg px-1 py-0.5 text-left font-medium leading-snug text-[var(--fg)] transition hover:bg-[var(--surface-2)]"
+              >
+                <span className="break-all">{basename || item.filename}</span>
+                {copiedField === 'file' ? (
+                  <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                ) : (
+                  <Copy className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)] opacity-60 group-hover:opacity-100" />
+                )}
+              </button>
+            ) : (
+              <span className="px-1 py-0.5 text-[var(--fg-muted)]">—</span>
+            )}
+          </dd>
+
+          <dt className="py-0.5 text-[var(--fg-muted)]">{t('detail.spec')}</dt>
+          <dd className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 py-0.5">
+            <span className="font-medium tabular-nums text-[var(--fg)]">
+              {item.extension ? `${item.extension.toUpperCase()} · ` : ''}
+              {formatBytes(item.size)}
+            </span>
+            <button
+              type="button"
+              onClick={() => handleCopy('id', item.id)}
+              title={copiedField === 'id' ? t('detail.copied') : `${t('detail.archiveId')}: ${item.id}`}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-mono text-[11px] leading-none text-[var(--fg-muted)] transition hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
+            >
+              <span>ID: {shortId}</span>
+              {copiedField === 'id' ? (
+                <Check className="h-3 w-3 shrink-0 text-emerald-500" />
+              ) : (
+                <Copy className="h-3 w-3 shrink-0 opacity-70" />
+              )}
+            </button>
+          </dd>
+        </dl>
+      </section>
+    </>
+  );
+
+  const thumbPickerNode = (
+    <ArchiveThumbnailPicker
+      open={showThumbPicker}
+      archiveId={item.id}
+      initialPage={getCoverPageOverride(item.id) ?? 1}
+      onPreviewPageChange={setPreviewCoverPage}
+      onUpdated={() => {
+        setShowThumbPicker(false);
+        setPreviewCoverPage(null);
+      }}
+      onClose={() => {
+        setShowThumbPicker(false);
+        setPreviewCoverPage(null);
+      }}
+    />
+  );
+
+  return (
+    <>
+      {isMdDesktop ? (
+        <Dialog.Root
+          open={open}
+          modal={!showThumbPicker}
+          disablePointerDismissal={showThumbPicker}
+          onOpenChange={handleOpenChange}
+          onOpenChangeComplete={onOpenChangeComplete}
+        >
+          <Dialog.Portal>
+            <Dialog.Backdrop className="sheet-backdrop fixed inset-0 z-50 backdrop-blur-xs" />
+            <Dialog.Viewport className="fixed inset-0 z-50 flex items-center justify-center p-4">
+              <Dialog.Popup
+                aria-label={item.title}
+                className="dialog-center-popup relative flex max-h-[calc(var(--app-height)*0.88)] w-full max-w-2xl flex-row overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--bg)] text-[var(--fg)] shadow-2xl outline-none"
+              >
+                {/* Desktop left inspector column */}
+                <aside className="relative z-20 flex w-[216px] shrink-0 flex-col gap-3 border-r border-[var(--border)] bg-[var(--surface)] p-5">
+                  <button
+                    type="button"
+                    onClick={handleOpenThumbPicker}
+                    className="group relative aspect-[2/3] w-full overflow-hidden rounded-2xl bg-[var(--surface-2)] shadow-md focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                    title={t('detail.changeCover')}
+                    aria-label={t('detail.changeCoverAria')}
+                  >
+                    <ArchiveThumbnail
+                      id={item.id}
+                      title={item.title}
+                      page={previewCoverPage ?? undefined}
+                      priority
+                      className="h-full w-full"
+                    />
+                    <span className="pointer-events-none absolute inset-x-2 bottom-2 inline-flex items-center justify-center gap-1.5 rounded-full bg-black/65 px-3 py-1.5 text-[11px] font-semibold text-white opacity-0 backdrop-blur-xs transition group-hover:opacity-100 group-focus-visible:opacity-100">
+                      <ImageIcon className="h-3.5 w-3.5" />
+                      {t('detail.changeCoverAria')}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handlePrimaryAction}
+                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-4 text-sm font-bold text-white shadow-sm transition hover:brightness-110 active:scale-[0.98]"
+                  >
+                    <BookOpen className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{ctaLabel}</span>
+                  </button>
+
+                  <div className="relative flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={toggleFavorite.isPending}
+                      aria-pressed={isFavorite}
+                      onClick={() => toggleFavorite.mutate({ archiveId: item.id, favorite: !isFavorite })}
+                      className={`inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition disabled:opacity-50 ${
+                        isFavorite
+                          ? 'border-amber-400/50 bg-amber-400/12 text-amber-500 dark:text-amber-400'
+                          : 'border-[var(--border)] bg-[var(--bg)] text-[var(--fg)] hover:bg-[var(--surface-2)]'
+                      }`}
+                    >
+                      <Star className={`h-4 w-4 shrink-0 ${isFavorite ? 'fill-amber-400 text-amber-400' : ''}`} />
+                      <span className="truncate">{t('archive.favorite')}</span>
+                    </button>
+
+                    {renderOverflowMenu({
+                      align: 'start',
+                      triggerClassName:
+                        'flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] text-[var(--fg)] transition hover:bg-[var(--surface-2)] data-[popup-open]:border-[var(--accent)]/50 data-[popup-open]:bg-[var(--accent-soft)] data-[popup-open]:text-[var(--accent)]',
+                      iconClassName: 'h-4 w-4',
+                    })}
+                  </div>
+                </aside>
+
+                {/* Desktop right scrollable column */}
+                <div className="min-w-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-6 py-5">
+                  <div className="space-y-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        {renderCreatorEyebrow()}
+                        <Dialog.Title className="break-words text-[18px] font-bold leading-snug text-[var(--fg)]">
+                          {item.title}
+                        </Dialog.Title>
+                      </div>
+                      <Dialog.Close
+                        aria-label={t('common.close')}
+                        className="-mr-1.5 -mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--fg-muted)] transition hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
+                      >
+                        <X className="h-5 w-5" />
+                      </Dialog.Close>
+                    </div>
+                    {renderProgressBlock(false)}
+                  </div>
+
+                  {renderBodySections()}
+                </div>
+              </Dialog.Popup>
+            </Dialog.Viewport>
+
+            {thumbPickerNode}
+          </Dialog.Portal>
+        </Dialog.Root>
+      ) : (
+        <Drawer.Root
+          open={open}
+          swipeDirection="down"
+          modal={!showThumbPicker}
+          disablePointerDismissal={showThumbPicker}
+          onOpenChange={handleOpenChange}
+          onOpenChangeComplete={onOpenChangeComplete}
+        >
+          <Drawer.Portal>
+            <Drawer.Backdrop className="sheet-backdrop fixed inset-0 z-50 backdrop-blur-xs" />
+            <Drawer.Viewport className="fixed inset-0 z-50 flex items-end justify-center">
+              <Drawer.Popup
+                aria-label={item.title}
+                data-base-ui-swipe-ignore={showThumbPicker ? '' : undefined}
+                className="drawer-bottom-popup relative flex max-h-[calc(var(--app-height)*0.92+3rem)] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-b-0 border-[var(--border)] bg-[var(--bg)] text-[var(--fg)] shadow-2xl outline-none"
+              >
+                <div className="relative flex min-h-0 flex-1 flex-col">
+                  {/* Mobile sheet drag-handle header */}
+                  <div className="relative flex shrink-0 items-center justify-center px-4 pb-1 pt-2.5">
+                    <div className="h-1 w-9 rounded-full bg-[var(--fg-muted)]/30" aria-hidden="true" />
+                    <Drawer.Close
+                      aria-label={t('common.close')}
+                      className="absolute right-3 top-2 flex h-8 w-8 items-center justify-center rounded-full text-[var(--fg-muted)] transition hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
+                    >
+                      <X className="h-5 w-5" />
+                    </Drawer.Close>
+                  </div>
+
+                  {/* Mobile scrollable content */}
+                  <Drawer.Content className="min-w-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] pt-1">
+                    {/* Mobile compact hero */}
+                    <div className="flex items-start gap-3.5">
+                      <button
+                        type="button"
+                        onClick={handleOpenThumbPicker}
+                        title={t('detail.changeCover')}
+                        aria-label={t('detail.changeCoverAria')}
+                        className="relative aspect-[2/3] w-[84px] shrink-0 overflow-hidden rounded-xl bg-[var(--surface-2)] shadow-md focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                      >
+                        <ArchiveThumbnail
+                          id={item.id}
+                          title={item.title}
+                          page={previewCoverPage ?? undefined}
+                          priority
+                          className="h-full w-full"
+                        />
+                        <span className="pointer-events-none absolute bottom-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-xs">
+                          <ImageIcon className="h-3.5 w-3.5" />
+                        </span>
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        {renderCreatorEyebrow()}
+                        <Drawer.Title className="break-words text-base font-bold leading-snug text-[var(--fg)]">
+                          {item.title}
+                        </Drawer.Title>
+                        {renderProgressBlock(true)}
+                      </div>
+                    </div>
+
+                    {renderBodySections()}
+                  </Drawer.Content>
+
+                  {/* Mobile floating glass pill dock (positioned above bottom bleed) */}
+                  {!showThumbPicker && (
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-[var(--bg)] via-[var(--bg)]/85 to-transparent px-3 pt-4 pb-safe-3">
+                      <div className="pointer-events-auto reader-float-btn relative mx-auto flex max-w-md items-center gap-2 rounded-full p-1.5">
+                        <button
+                          type="button"
+                          onClick={handlePrimaryAction}
+                          className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-4 text-sm font-bold text-white shadow-xs transition hover:brightness-110 active:scale-[0.98]"
+                        >
+                          <BookOpen className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{ctaLabel}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={toggleFavorite.isPending}
+                          aria-pressed={isFavorite}
+                          aria-label={t('archive.favorite')}
+                          title={t('archive.favorite')}
+                          onClick={() => toggleFavorite.mutate({ archiveId: item.id, favorite: !isFavorite })}
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition disabled:opacity-50 ${
+                            isFavorite
+                              ? 'bg-amber-400/15 text-amber-500 dark:text-amber-400'
+                              : 'text-[var(--fg)] hover:bg-[var(--surface-2)]'
+                          }`}
+                        >
+                          <Star className={`h-[18px] w-[18px] ${isFavorite ? 'fill-amber-400 text-amber-400' : ''}`} />
+                        </button>
+                        {renderOverflowMenu({
+                          align: 'end',
+                          triggerClassName:
+                            'flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--fg)] transition hover:bg-[var(--surface-2)] data-[popup-open]:bg-[var(--accent-soft)] data-[popup-open]:text-[var(--accent)]',
+                          iconClassName: 'h-[18px] w-[18px]',
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </Drawer.Popup>
+            </Drawer.Viewport>
+
+            <div data-base-ui-swipe-ignore="">{thumbPickerNode}</div>
+          </Drawer.Portal>
+        </Drawer.Root>
+      )}
+
+      <ConfirmModal
+        open={confirmDelete}
+        title={t('detail.deleteConfirmTitle')}
+        message={t('detail.deleteConfirm', { title: item.title })}
+        confirmLabel={t('detail.deleteConfirmAction')}
+        tone="danger"
+        busy={deleteArchive.isPending}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setConfirmDelete(false)}
       />
     </>
   );

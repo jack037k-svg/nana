@@ -12,6 +12,7 @@ import { useJobActions } from '@/stores/jobs';
 interface UploadModalProps {
   open: boolean;
   onClose: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
 }
 
 interface QueuedFile {
@@ -32,7 +33,7 @@ function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
 }
 
-export function UploadModal({ open, onClose }: UploadModalProps) {
+export function UploadModal({ open, onClose, onOpenChangeComplete }: UploadModalProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const queueRef = useRef<QueuedFile[]>([]);
@@ -142,6 +143,7 @@ export function UploadModal({ open, onClose }: UploadModalProps) {
     <ModalSheet
       open={open}
       onClose={onClose}
+      onOpenChangeComplete={onOpenChangeComplete}
       closeDisabled={uploading}
       title={
         <>
@@ -149,7 +151,7 @@ export function UploadModal({ open, onClose }: UploadModalProps) {
           <span>{t('upload.title')}</span>
         </>
       }
-      bodyClassName="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5"
+      bodyClassName="flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 sm:p-5"
       footer={
         <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-4 pt-3 pb-safe-3">
           {uploading ? (

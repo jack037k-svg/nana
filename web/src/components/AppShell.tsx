@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Drawer } from '@base-ui/react/drawer';
 import { Check, Menu, SlidersHorizontal, X } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { useIsDesktop } from '@/lib/breakpoints';
@@ -121,14 +122,25 @@ export function AppShell({ title, onTitleClick, headerLeft, headerRight, childre
         </aside>
       )}
 
-      {/* Mobile slide-over drawer (mounted only on mobile viewports when open) */}
-      {!isDesktop && drawerOpen && (
-        <div className="fixed inset-0 z-40 flex">
-          <div className="fixed inset-0 bg-[var(--overlay)] backdrop-blur-xs" onClick={closeDrawer} />
-          <div className="relative z-10 h-full w-[86vw] max-w-xs overflow-hidden rounded-r-3xl shadow-2xl">
-            {sidebarContent}
-          </div>
-        </div>
+      {/* Mobile slide-over drawer (mounted only on mobile viewports) */}
+      {!isDesktop && (
+        <Drawer.Root
+          open={drawerOpen}
+          onOpenChange={(nextOpen) => {
+            setDrawerOpen(nextOpen);
+            if (!nextOpen) setEditingNav(false);
+          }}
+          swipeDirection="left"
+        >
+          <Drawer.Portal>
+            <Drawer.Backdrop className="sheet-backdrop fixed inset-0 z-40 backdrop-blur-xs" />
+            <Drawer.Viewport className="fixed inset-0 z-40 flex items-stretch justify-start">
+              <Drawer.Popup className="drawer-left-popup relative h-full w-[calc(min(86vw,20rem)+3rem)] overflow-hidden rounded-r-3xl bg-[var(--bg)] shadow-2xl outline-none">
+                <Drawer.Content className="h-full">{sidebarContent}</Drawer.Content>
+              </Drawer.Popup>
+            </Drawer.Viewport>
+          </Drawer.Portal>
+        </Drawer.Root>
       )}
 
       {/* Main content area */}

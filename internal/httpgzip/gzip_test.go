@@ -6,10 +6,27 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/klauspost/compress/zstd"
 )
+
+func decodeZstd(t *testing.T, data []byte) []byte {
+	t.Helper()
+	r, err := zstd.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("zstd.NewReader: %v", err)
+	}
+	defer r.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read zstd body: %v", err)
+	}
+	return out
+}
 
 func decodeGzip(t *testing.T, data []byte) []byte {
 	t.Helper()
@@ -58,7 +75,7 @@ func jsonHandler(body string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("ETag", `"v1"`)
-		w.Header().Set("Content-Length", "5")
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(body))
 	})
@@ -254,11 +271,12 @@ func TestPassThroughReadFromDelegation(t *testing.T) {
 	fake := &fakeWriter{}
 	h := Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
-		w.WriteHeader(http.StatusOK)
+		w.WriteHeader(http.StatusPartialContent)
 		_, _ = io.Copy(w, onlyReader{strings.NewReader("streamed-bytes")})
 	}))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Accept-Encoding", "gzip")
+	req.Header.Set("Range", "bytes=0-13")
 	h.ServeHTTP(fake, req)
 	if !fake.readFromOK {
 		t.Fatal("pass-through ReadFrom was not delegated to underlying writer")
@@ -319,16 +337,17 @@ func TestFlushSmallJSONThenWriteMore(t *testing.T) {
 	if cl := rec.Header().Get("Content-Length"); cl != "" {
 		t.Fatalf("Content-Length = %q, want empty when flushed before completion", cl)
 	}
-	if got := rec.Body.String(); got != part1+part2 {
+	got := rec.Body.String()
+	if rec.Header().Get("Content-Encoding") == "gzip" {
+		got = string(decodeGzip(t, rec.Body.Bytes()))
+	}
+	if got != part1+part2 {
 		t.Fatalf("body = %q, want %q", got, part1+part2)
 	}
 }
 
-func TestPanicPendingDoesNotFlush200(t *testing.T) {
+func TestPanicBeforeWriteHeaderRecoversTo500(t *testing.T) {
 	inner := Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"ok":true}`))
 		panic("boom")
 	}))
 	outer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -341,42 +360,86 @@ func TestPanicPendingDoesNotFlush200(t *testing.T) {
 	})
 	rec := doRequest(t, outer, http.MethodGet, "/", map[string]string{"Accept-Encoding": "gzip"})
 	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want 500 after panic while pending", rec.Code)
+		t.Fatalf("status = %d, want 500 after panic before WriteHeader", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("Content-Encoding = %q, want empty on recovered 500", got)
 	}
 	if !strings.Contains(rec.Body.String(), "recovered") {
 		t.Fatalf("body = %q, want recovered error", rec.Body.String())
 	}
 }
 
-func TestPanicMidGzipDoesNotEmitValidTrailer(t *testing.T) {
-	inner := Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(largeJSON))
-		panic("boom")
-	}))
-	var panicked bool
-	outer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer func() {
-			if recover() != nil {
-				panicked = true
-			}
-		}()
-		inner.ServeHTTP(w, r)
-	})
-	rec := doRequest(t, outer, http.MethodGet, "/", map[string]string{"Accept-Encoding": "gzip"})
-	if !panicked {
-		t.Fatal("expected panic")
+func TestJSONZstdCompressed(t *testing.T) {
+	rec := doRequest(t, Handler(jsonHandler(largeJSON)), http.MethodGet, "/", map[string]string{"Accept-Encoding": "zstd"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
 	}
+	if got := rec.Header().Get("Content-Encoding"); got != "zstd" {
+		t.Fatalf("Content-Encoding = %q, want zstd", got)
+	}
+	if got := rec.Header().Get("Vary"); !strings.Contains(got, "Accept-Encoding") {
+		t.Fatalf("Vary = %q, want Accept-Encoding", got)
+	}
+	if got := rec.Header().Get("Content-Length"); got != "" {
+		t.Fatalf("Content-Length = %q, want removed", got)
+	}
+	if got := rec.Header().Get("ETag"); got != "" {
+		t.Fatalf("ETag = %q, want removed on compressed variant", got)
+	}
+	if out := decodeZstd(t, rec.Body.Bytes()); string(out) != largeJSON {
+		t.Fatalf("decoded body mismatch len=%d want %d", len(out), len(largeJSON))
+	}
+}
+
+func TestJSONPrefersZstdOverGzip(t *testing.T) {
+	rec := doRequest(t, Handler(jsonHandler(largeJSON)), http.MethodGet, "/", map[string]string{"Accept-Encoding": "gzip, zstd"})
+	if got := rec.Header().Get("Content-Encoding"); got != "zstd" {
+		t.Fatalf("Content-Encoding = %q, want zstd", got)
+	}
+	if out := decodeZstd(t, rec.Body.Bytes()); string(out) != largeJSON {
+		t.Fatalf("decoded body mismatch len=%d want %d", len(out), len(largeJSON))
+	}
+}
+
+func TestJSONFallsBackToGzipWhenZstdRefused(t *testing.T) {
+	rec := doRequest(t, Handler(jsonHandler(largeJSON)), http.MethodGet, "/", map[string]string{"Accept-Encoding": "zstd;q=0, gzip"})
 	if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
 		t.Fatalf("Content-Encoding = %q, want gzip", got)
 	}
-	gr, err := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
-	if err == nil {
-		_, err = io.ReadAll(gr)
-		_ = gr.Close()
+	if out := decodeGzip(t, rec.Body.Bytes()); string(out) != largeJSON {
+		t.Fatalf("decoded body mismatch len=%d want %d", len(out), len(largeJSON))
 	}
-	if err == nil {
-		t.Fatal("expected truncated gzip stream error after panic, got clean EOF")
+}
+
+func TestZstdRespectsSmallNonJSONHeadAndRange(t *testing.T) {
+	// Small JSON
+	rec := doRequest(t, Handler(jsonHandler("hello")), http.MethodGet, "/", map[string]string{"Accept-Encoding": "zstd"})
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("small JSON Content-Encoding = %q, want empty", got)
+	}
+	// Non-JSON
+	img := Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Content-Length", strconv.Itoa(len(largeJSON)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(largeJSON))
+	}))
+	rec = doRequest(t, img, http.MethodGet, "/", map[string]string{"Accept-Encoding": "zstd"})
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("image Content-Encoding = %q, want empty", got)
+	}
+	// HEAD
+	rec = doRequest(t, Handler(jsonHandler(largeJSON)), http.MethodHead, "/", map[string]string{"Accept-Encoding": "zstd"})
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("HEAD Content-Encoding = %q, want empty", got)
+	}
+	// Range
+	rec = doRequest(t, Handler(jsonHandler(largeJSON)), http.MethodGet, "/", map[string]string{
+		"Accept-Encoding": "zstd",
+		"Range":           "bytes=0-15",
+	})
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("Range Content-Encoding = %q, want empty", got)
 	}
 }

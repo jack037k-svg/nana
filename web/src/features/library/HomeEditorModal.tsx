@@ -1,8 +1,6 @@
 import { useRef, useState } from 'react';
 import {
   ArrowLeft,
-  ChevronDown,
-  ChevronUp,
   Cloud,
   Eye,
   EyeOff,
@@ -15,6 +13,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import type { HomePreferences, HomeShelf } from '@/api/types';
 import { ModalSheet } from '@/components/ModalSheet';
+import { SortableList } from '@/components/SortableList';
 import { ToggleRow } from '@/components/ToggleRow';
 import { useI18n } from '@/i18n';
 import {
@@ -34,6 +33,7 @@ interface HomeEditorModalProps {
   open: boolean;
   initialDraft?: HomeShelf;
   onClose: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
 }
 
 type EditorView = 'list' | 'add' | 'detail';
@@ -42,13 +42,20 @@ function shelfRowIcon(shelf: HomeShelf) {
   return <HomeShelfIcon shelf={shelf} className="h-4 w-4 shrink-0 text-[var(--accent)]" />;
 }
 
-export function HomeEditorModal({ open, initialDraft, onClose }: HomeEditorModalProps) {
-  if (!open) return null;
+export function HomeEditorModal({ open, initialDraft, onClose, onOpenChangeComplete }: HomeEditorModalProps) {
   const contentKey = initialDraft ? `pin:${initialDraft.id}` : 'list';
-  return <HomeEditorModalContent key={contentKey} open={open} initialDraft={initialDraft} onClose={onClose} />;
+  return (
+    <HomeEditorModalContent
+      key={contentKey}
+      open={open}
+      initialDraft={initialDraft}
+      onClose={onClose}
+      onOpenChangeComplete={onOpenChangeComplete}
+    />
+  );
 }
 
-function HomeEditorModalContent({ open, initialDraft, onClose }: HomeEditorModalProps) {
+function HomeEditorModalContent({ open, initialDraft, onClose, onOpenChangeComplete }: HomeEditorModalProps) {
   const { t, formatCount } = useI18n();
   const queryClient = useQueryClient();
   const { data: homePrefsData } = useHomePreferences(open);
@@ -60,8 +67,6 @@ function HomeEditorModalContent({ open, initialDraft, onClose }: HomeEditorModal
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<HomeShelf | null>(initialDraft ?? null);
   const [openedFromPin, setOpenedFromPin] = useState(Boolean(initialDraft));
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
   const getLatestPrefs = (): HomePreferences =>
     pendingShelvesRef.current ??
@@ -238,9 +243,10 @@ function HomeEditorModalContent({ open, initialDraft, onClose }: HomeEditorModal
     <ModalSheet
       open={open}
       onClose={onClose}
+      onOpenChangeComplete={onOpenChangeComplete}
       title={titleNode}
       maxWidthClass="max-w-xl"
-      bodyClassName="flex-1 space-y-3.5 overflow-y-auto p-4 sm:p-5"
+      bodyClassName="flex-1 space-y-3.5 overflow-y-auto overscroll-contain p-4 sm:p-5"
       footer={footerNode}
     >
       {view === 'list' && (
@@ -254,45 +260,31 @@ function HomeEditorModalContent({ open, initialDraft, onClose }: HomeEditorModal
             />
           </div>
 
-          <div className="space-y-1.5">
-            {prefs.shelves.map((shelf, idx) => {
+          <SortableList
+            items={prefs.shelves}
+            getId={(shelf) => shelf.id}
+            onReorder={moveShelf}
+            className="space-y-1.5"
+            renderItem={(shelf, _idx, handleProps) => {
               const title = resolveShelfTitle(shelf, t);
-              const isOver = dragOverIndex === idx && dragIndex !== null && dragIndex !== idx;
               return (
                 <div
-                  key={shelf.id}
-                  draggable
-                  onDragStart={(e) => {
-                    setDragIndex(idx);
-                    e.dataTransfer.effectAllowed = 'move';
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    if (dragOverIndex !== idx) setDragOverIndex(idx);
-                  }}
-                  onDragLeave={() => {
-                    if (dragOverIndex === idx) setDragOverIndex(null);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (dragIndex !== null) moveShelf(dragIndex, idx);
-                    setDragIndex(null);
-                    setDragOverIndex(null);
-                  }}
-                  onDragEnd={() => {
-                    setDragIndex(null);
-                    setDragOverIndex(null);
-                  }}
-                  className={`flex min-h-[56px] items-center justify-between gap-2 rounded-2xl border px-2.5 py-2 transition ${
-                    isOver
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                  className={`flex min-h-[56px] items-center justify-between gap-2 rounded-2xl border px-2.5 py-1.5 transition ${
+                    handleProps.isDragging
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] shadow-lg ring-1 ring-[var(--accent)]/30'
                       : 'border-[var(--border)] bg-[var(--surface)]'
                   } ${shelf.visible ? '' : 'opacity-55'}`}
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <span className="shrink-0 cursor-grab text-[var(--fg-muted)] active:cursor-grabbing">
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <button
+                      type="button"
+                      ref={handleProps.ref}
+                      data-base-ui-swipe-ignore=""
+                      aria-label={t('nav.reorderHint')}
+                      className="-ml-1.5 flex h-11 w-10 shrink-0 cursor-grab touch-none select-none items-center justify-center rounded-xl text-[var(--fg-muted)] transition hover:bg-[var(--surface-2)] hover:text-[var(--fg)] active:cursor-grabbing"
+                    >
                       <GripVertical className="h-4 w-4" />
-                    </span>
+                    </button>
                     {shelfRowIcon(shelf)}
                     <div className="min-w-0 flex-1">
                       <div className={`truncate text-xs font-bold ${shelf.visible ? '' : 'line-through'}`}>
@@ -305,26 +297,6 @@ function HomeEditorModalContent({ open, initialDraft, onClose }: HomeEditorModal
                   </div>
 
                   <div className="flex shrink-0 items-center gap-0.5">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => moveShelf(idx, idx - 1)}
-                      className="rounded-lg p-1.5 text-[var(--fg-muted)] transition hover:bg-[var(--surface-2)] hover:text-[var(--fg)] disabled:opacity-25"
-                      title={t('nav.moveUp')}
-                      aria-label={t('nav.moveItemUp', { label: title })}
-                    >
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === prefs.shelves.length - 1}
-                      onClick={() => moveShelf(idx, idx + 1)}
-                      className="rounded-lg p-1.5 text-[var(--fg-muted)] transition hover:bg-[var(--surface-2)] hover:text-[var(--fg)] disabled:opacity-25"
-                      title={t('nav.moveDown')}
-                      aria-label={t('nav.moveItemDown', { label: title })}
-                    >
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    </button>
                     <button
                       type="button"
                       onClick={() => toggleVisibility(shelf.id)}
@@ -366,8 +338,8 @@ function HomeEditorModalContent({ open, initialDraft, onClose }: HomeEditorModal
                   </div>
                 </div>
               );
-            })}
-          </div>
+            }}
+          />
 
           <button
             type="button"

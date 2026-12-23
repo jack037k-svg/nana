@@ -1,15 +1,11 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { ModalSheet } from './ModalSheet';
 import { ConfirmModal } from './ConfirmModal';
 
 describe('ModalSheet & ConfirmModal', () => {
-  afterEach(() => {
-    document.body.style.overflow = '';
-  });
-
-  it('closes only the topmost modal on Escape and ref-counts body scroll lock', () => {
+  it('closes only the topmost modal on Escape', () => {
     const closeBottom = vi.fn();
     const closeTop = vi.fn();
 
@@ -24,8 +20,7 @@ describe('ModalSheet & ConfirmModal', () => {
       </>
     );
 
-    expect(document.body.style.overflow).toBe('hidden');
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     expect(closeTop).toHaveBeenCalledTimes(1);
     expect(closeBottom).not.toHaveBeenCalled();
 
@@ -40,27 +35,23 @@ describe('ModalSheet & ConfirmModal', () => {
       </>
     );
 
-    // Bottom modal is still open, so body scroll remains locked.
-    expect(document.body.style.overflow).toBe('hidden');
-
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     expect(closeBottom).toHaveBeenCalledTimes(1);
-
-    rerender(
-      <>
-        <ModalSheet open={false} onClose={closeBottom} title="Bottom">
-          <div>bottom</div>
-        </ModalSheet>
-        <ModalSheet open={false} onClose={closeTop} title="Top">
-          <div>top</div>
-        </ModalSheet>
-      </>
-    );
-
-    expect(document.body.style.overflow).toBe('');
   });
 
-  it('wires ConfirmModal confirm and cancel buttons', () => {
+  it('prevents Escape dismissal when closeDisabled is true', () => {
+    const onClose = vi.fn();
+    render(
+      <ModalSheet open closeDisabled onClose={onClose} title="Locked">
+        <div>locked</div>
+      </ModalSheet>
+    );
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('renders ConfirmModal as alertdialog and wires confirm/cancel buttons', () => {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();
     render(
@@ -75,6 +66,7 @@ describe('ModalSheet & ConfirmModal', () => {
       />
     );
 
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Reset' }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
 
