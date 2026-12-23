@@ -546,6 +546,11 @@ export function useViewportGestures({
     }
   };
 
+  const handleLostPointerCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    handlePointerAbort(e);
+  };
+
   return {
     containerRef,
     trackRef,
@@ -555,7 +560,7 @@ export function useViewportGestures({
       onPointerMove: handlePointerMove,
       onPointerUp: handlePointerUp,
       onPointerCancel: handlePointerAbort,
-      onLostPointerCapture: handlePointerAbort,
+      onLostPointerCapture: handleLostPointerCapture,
     },
   };
 }
