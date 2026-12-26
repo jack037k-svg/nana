@@ -3,6 +3,12 @@ import { api } from '@/api/client';
 import type { PageItem } from '@/api/types';
 import { useI18n } from '@/i18n';
 import { PageScrubBar } from './PageScrubBar';
+import {
+  THUMB_ITEM_WIDTH,
+  THUMB_PITCH,
+  thumbSlotIndex,
+  thumbTrackWidth,
+} from './thumbWindow';
 import { useThumbStripController } from './useThumbStripController';
 
 export interface PageThumbStripFrameProps {
@@ -72,7 +78,11 @@ export function PageThumbStripFrame({
   if (!open) return null;
 
   const displayedPage = previewPage ?? currentPage;
-  const displayPages = rtl ? [...pages].reverse() : pages;
+  const windowPages =
+    totalPages > 0 && thumbWin.end >= thumbWin.start
+      ? pages.slice(Math.max(0, thumbWin.start - 1), thumbWin.end)
+      : [];
+  const visiblePages = rtl ? [...windowPages].reverse() : windowPages;
 
   return (
     <>
@@ -106,31 +116,35 @@ export function PageThumbStripFrame({
           ) : (
             <div
               ref={scrollerRef}
-              className="thumb-strip-fade no-scrollbar flex snap-x snap-proximity cursor-grab gap-[9px] overflow-x-auto px-0.5 pb-1 pt-1 active:cursor-grabbing"
+              className="thumb-strip-fade no-scrollbar flex snap-x snap-proximity cursor-grab overflow-x-auto px-0.5 pb-1 pt-1 active:cursor-grabbing"
               {...scrollerHandlers}
               aria-label={t('reader.pageThumbnails')}
             >
-              {displayPages.map((p) => {
-                const inWindow = p.index >= thumbWin.start && p.index <= thumbWin.end;
-                const active = isPageActive(p.index, previewPage);
-                const src = fallbackPages[p.index]
-                  ? p.url
-                  : api.thumbnailUrl(archiveId, { page: p.index });
-                return (
-                  <button
-                    key={p.index}
-                    type="button"
-                    data-page={p.index}
-                    onClick={() => handleSelectThumb(p.index)}
-                    aria-label={`${p.index}`}
-                    aria-pressed={active}
-                    className={`relative h-[99px] w-[66px] shrink-0 snap-center overflow-hidden rounded-xl border-2 bg-[var(--surface-2)] transition ${
-                      active
-                        ? 'border-[var(--accent)] shadow-[0_0_0_3px_rgba(234,88,12,0.35)]'
-                        : 'border-transparent hover:border-[var(--fg-muted)]/40'
-                    }`}
-                  >
-                    {inWindow ? (
+              <div
+                className="relative h-[99px] shrink-0"
+                style={{ width: thumbTrackWidth(totalPages) }}
+              >
+                {visiblePages.map((p) => {
+                  const slot = thumbSlotIndex(p.index, totalPages, rtl);
+                  const active = isPageActive(p.index, previewPage);
+                  const src = fallbackPages[p.index]
+                    ? p.url
+                    : api.thumbnailUrl(archiveId, { page: p.index });
+                  return (
+                    <button
+                      key={p.index}
+                      type="button"
+                      data-page={p.index}
+                      onClick={() => handleSelectThumb(p.index)}
+                      aria-label={`${p.index}`}
+                      aria-pressed={active}
+                      style={{ left: slot * THUMB_PITCH, width: THUMB_ITEM_WIDTH }}
+                      className={`absolute top-0 h-[99px] snap-center overflow-hidden rounded-xl border-2 bg-[var(--surface-2)] transition ${
+                        active
+                          ? 'border-[var(--accent)] shadow-[0_0_0_3px_rgba(234,88,12,0.35)]'
+                          : 'border-transparent hover:border-[var(--fg-muted)]/40'
+                      }`}
+                    >
                       <img
                         src={src}
                         alt=""
@@ -140,17 +154,17 @@ export function PageThumbStripFrame({
                         onError={() => markFallback(p.index)}
                         className="h-full w-full object-cover"
                       />
-                    ) : null}
-                    <span
-                      className={`absolute bottom-1.5 left-1/2 flex min-w-6 -translate-x-1/2 items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums shadow-xs backdrop-blur-xs ${
-                        active ? 'bg-[var(--accent)] text-white' : 'bg-black/60 text-white'
-                      }`}
-                    >
-                      {p.index}
-                    </span>
-                  </button>
-                );
-              })}
+                      <span
+                        className={`absolute bottom-1.5 left-1/2 flex min-w-6 -translate-x-1/2 items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums shadow-xs backdrop-blur-xs ${
+                          active ? 'bg-[var(--accent)] text-white' : 'bg-black/60 text-white'
+                        }`}
+                      >
+                        {p.index}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 

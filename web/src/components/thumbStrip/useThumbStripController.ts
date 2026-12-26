@@ -1,9 +1,13 @@
 import type React from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  THUMB_PITCH,
+  THUMB_TRACK_PAD_X,
   getThumbWindow,
+  isThumbPageVisible,
   shouldShiftThumbWindow,
   thumbCenterPage,
+  thumbCenterScrollLeft,
   type ThumbWindow,
 } from './thumbWindow';
 
@@ -41,6 +45,7 @@ export function useThumbStripController({
   const mouseDragCleanupRef = useRef<(() => void) | null>(null);
   const headerDragRef = useRef<{ y: number; t: number } | null>(null);
   const previewPageRef = useRef<number | null>(null);
+  const centeredScopeRef = useRef<string | null>(null);
 
   const scopeKey = `${archiveId}:${open}`;
   const [fallbackState, setFallbackState] = useState<{ scope: string; map: Record<number, boolean> }>({
@@ -65,7 +70,7 @@ export function useThumbStripController({
       : getThumbWindow(currentPage, totalPages);
 
   const latestRef = useRef({ currentPage, totalPages, rtl, thumbWin });
-  useEffect(() => {
+  useLayoutEffect(() => {
     latestRef.current = { currentPage, totalPages, rtl, thumbWin };
   });
 
@@ -73,7 +78,7 @@ export function useThumbStripController({
     previewPageRef.current = previewPage;
   }, [previewPage]);
 
-  const centerStrip = useCallback((page: number, mode: 'instant' | 'smooth') => {
+  const centerStrip = useCallback((page: number, mode: 'instant' | 'smooth', sync = false) => {
     suppressWinRef.current = true;
     if (suppressTimerRef.current) clearTimeout(suppressTimerRef.current);
     suppressTimerRef.current = setTimeout(
@@ -82,17 +87,19 @@ export function useThumbStripController({
       },
       mode === 'instant' ? 250 : 950
     );
-    requestAnimationFrame(() => {
+    const apply = () => {
       const sc = scrollerRef.current;
       if (!sc) return;
-      const btn = sc.querySelector<HTMLElement>(`[data-page="${page}"]`);
-      if (!btn) return;
-      const scRect = sc.getBoundingClientRect();
-      const bRect = btn.getBoundingClientRect();
-      const target = bRect.left - scRect.left + sc.scrollLeft - sc.clientWidth / 2 + btn.offsetWidth / 2;
+      const { totalPages: total, rtl: isRtl } = latestRef.current;
+      const target = thumbCenterScrollLeft(page, total, sc.clientWidth, isRtl, THUMB_TRACK_PAD_X);
       if (mode === 'instant') sc.scrollLeft = target;
       else sc.scrollTo({ left: target, behavior: 'smooth' });
-    });
+    };
+    if (mode === 'instant' && sync) {
+      apply();
+      return;
+    }
+    requestAnimationFrame(apply);
   }, []);
 
   useEffect(() => {
@@ -107,24 +114,32 @@ export function useThumbStripController({
     };
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    centerStrip(latestRef.current.currentPage, 'instant');
-  }, [open, archiveId, rtl, centerStrip]);
+  useLayoutEffect(() => {
+    if (!open) {
+      centeredScopeRef.current = null;
+      return;
+    }
+    if (totalPages <= 0) return;
+    const initKey = `${archiveId}:${open}:${rtl}`;
+    if (centeredScopeRef.current === initKey) return;
+    centeredScopeRef.current = initKey;
+    centerStrip(latestRef.current.currentPage, 'instant', true);
+  }, [open, archiveId, rtl, totalPages, centerStrip]);
 
   useEffect(() => {
-    if (!open || previewPageRef.current != null) return;
+    if (!open || previewPageRef.current != null || totalPages <= 0) return;
     if (Date.now() - lastManualScrollAtRef.current < 1200) return;
     const sc = scrollerRef.current;
     if (!sc) return;
-    const btn = sc.querySelector<HTMLElement>(`[data-page="${currentPage}"]`);
-    if (!btn) return;
-    const scRect = sc.getBoundingClientRect();
-    const bRect = btn.getBoundingClientRect();
-    if (bRect.left < scRect.left || bRect.right > scRect.right) {
+    if (!isThumbPageVisible(currentPage, totalPages, sc.scrollLeft, sc.clientWidth, rtl, THUMB_TRACK_PAD_X)) {
+      const nextWin = getThumbWindow(currentPage, totalPages);
+      const currentWin = latestRef.current.thumbWin;
+      if (nextWin.start !== currentWin.start || nextWin.end !== currentWin.end) {
+        setWinState({ scope: scopeKey, win: nextWin });
+      }
       centerStrip(currentPage, 'smooth');
     }
-  }, [currentPage, open, totalPages, centerStrip]);
+  }, [currentPage, open, totalPages, rtl, scopeKey, centerStrip]);
 
   const handleStripScroll = () => {
     if (suppressWinRef.current || scrollRafRef.current !== null) return;
@@ -133,14 +148,20 @@ export function useThumbStripController({
       scrollRafRef.current = null;
       const sc = scrollerRef.current;
       if (!sc || suppressWinRef.current) return;
-      const first = sc.firstElementChild as HTMLElement | null;
-      if (!first) return;
-      const gap = parseFloat(getComputedStyle(sc).columnGap) || 9;
-      const pitch = first.offsetWidth + gap;
       const { totalPages: total, thumbWin: currentWin, rtl: isRtl } = latestRef.current;
-      const centerPage = thumbCenterPage(sc.scrollLeft, sc.clientWidth, pitch, total, 14, isRtl);
+      const centerPage = thumbCenterPage(
+        sc.scrollLeft,
+        sc.clientWidth,
+        THUMB_PITCH,
+        total,
+        THUMB_TRACK_PAD_X,
+        isRtl
+      );
       if (shouldShiftThumbWindow(centerPage, currentWin)) {
-        setWinState({ scope: scopeKey, win: getThumbWindow(centerPage, total) });
+        const nextWin = getThumbWindow(centerPage, total);
+        if (nextWin.start !== currentWin.start || nextWin.end !== currentWin.end) {
+          setWinState({ scope: scopeKey, win: nextWin });
+        }
       }
     });
   };
@@ -234,8 +255,12 @@ export function useThumbStripController({
     const v = Number(e.currentTarget.value);
     previewPageRef.current = v;
     setPreviewState({ scope: scopeKey, page: v });
-    setWinState({ scope: scopeKey, win: getThumbWindow(v, totalPages) });
-    centerStrip(v, 'instant');
+    const nextWin = getThumbWindow(v, totalPages);
+    const currentWin = latestRef.current.thumbWin;
+    if (nextWin.start !== currentWin.start || nextWin.end !== currentWin.end) {
+      setWinState({ scope: scopeKey, win: nextWin });
+    }
+    centerStrip(v, 'instant', true);
   };
 
   const handleScrubKeyUp = (e: React.KeyboardEvent<HTMLElement>) => {
