@@ -101,10 +101,14 @@ export const HorizontalArchiveShelf = memo(function HorizontalArchiveShelf({
       className={
         preview
           ? ''
-          : 'sm:rounded-3xl sm:border sm:border-[var(--border)] sm:bg-[var(--surface)] sm:p-4 sm:shadow-xs'
+          : '-mx-4 sm:mx-0 sm:rounded-3xl sm:border sm:border-[var(--border)] sm:bg-[var(--surface)] sm:p-4 sm:shadow-xs'
       }
     >
-      <div className="mb-1.5 flex min-h-6 items-center justify-between gap-2 sm:mb-2 sm:min-h-7">
+      <div
+        className={`mb-1.5 flex min-h-6 items-center justify-between gap-2 sm:mb-2 sm:min-h-7 ${
+          preview ? '' : 'px-4 sm:px-0'
+        }`}
+      >
         {onHeaderClick ? (
           <button
             type="button"
@@ -156,8 +160,8 @@ export const HorizontalArchiveShelf = memo(function HorizontalArchiveShelf({
         {...dragHandlers}
         className={`no-scrollbar flex snap-x snap-mandatory cursor-grab select-none overflow-x-auto py-1 active:cursor-grabbing sm:snap-proximity ${
           preview
-            ? 'mx-0 gap-2 px-0.5 sm:gap-3'
-            : '-mx-4 gap-2 px-4 sm:mx-0 sm:gap-3 sm:px-0.5 sm:py-1.5'
+            ? 'mx-0 gap-2 px-0.5 scroll-px-0.5 sm:gap-3'
+            : 'gap-2 px-4 scroll-px-4 sm:gap-3 sm:px-0.5 sm:scroll-px-0.5 sm:py-1.5'
         }`}
       >
         {loading && archives.length === 0 ? (

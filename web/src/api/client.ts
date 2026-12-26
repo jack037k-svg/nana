@@ -1,6 +1,7 @@
 import { t } from '@/i18n';
-import createClient from 'openapi-fetch';
-import type { operations, paths } from './generated/openapi';
+import { client } from './generated/client.gen';
+import * as sdk from './generated/sdk.gen';
+import type { ListArchivesData } from './generated/types.gen';
 import type {
   Archive,
   CacheClearResult,
@@ -35,17 +36,23 @@ export class ApiError extends Error {
   }
 }
 
-const http = createClient<paths>({ baseUrl: '/api/v1' });
+const V1 = '/api/v1';
 
-// Unwrap an openapi-fetch result: data on success (undefined for 204),
+client.setConfig({ baseUrl: V1 });
+
+// Unwrap a @hey-api/client-fetch result: data on success (undefined for 204),
 // ApiError carrying the RFC 9457 problem (detail + code) on failure.
-async function call<T>(result: Promise<{ data?: unknown; error?: unknown; response: Response }>): Promise<T> {
+async function call<T>(result: Promise<{ data?: unknown; error?: unknown; response?: Response }>): Promise<T> {
   const { data, error, response } = await result;
+  if (!response) {
+    if (error instanceof Error) throw error;
+    throw new ApiError(0, t('api.errorStatus', { status: 0 }), error);
+  }
   if (!response.ok) {
     const payload = error as { detail?: string } | undefined;
     throw new ApiError(response.status, payload?.detail ?? t('api.errorStatus', { status: response.status }), payload);
   }
-  return data as T;
+  return (response.status === 204 ? undefined : data) as T;
 }
 
 export interface SearchParams {
@@ -72,7 +79,7 @@ function buildQuery(params: Record<string, string | number | boolean | undefined
   return s ? `?${s}` : '';
 }
 
-type ArchiveSort = NonNullable<NonNullable<operations['listArchives']['parameters']['query']>['sort']>;
+type ArchiveSort = NonNullable<NonNullable<ListArchivesData['query']>['sort']>;
 
 // Internal UI sort names -> public v1 sort enum values.
 function mapSort(sortby?: string): ArchiveSort {
@@ -98,28 +105,24 @@ function mapSort(sortby?: string): ArchiveSort {
   }
 }
 
-const V1 = '/api/v1';
-
 export const api = {
-  getInfo: () => call<ServerInfo>(http.GET('/server-info')),
+  getInfo: () => call<ServerInfo>(sdk.getServerInfo()),
 
   search: (params: SearchParams) =>
     call<SearchResponse>(
-      http.GET('/archives', {
-        params: {
-          query: {
-            category: params.category,
-            filter: params.filter,
-            offset: params.start ?? 0,
-            limit: params.length ?? 0,
-            sort: mapSort(params.sortby),
-            order: params.order ?? 'asc',
-            newOnly: params.newonly || undefined,
-            favoriteOnly: params.favoriteonly || undefined,
-            untaggedOnly: params.untaggedonly || undefined,
-            hideCompleted: params.hidecompleted || undefined,
-            includeHiddenTags: params.includehiddentags || undefined,
-          },
+      sdk.listArchives({
+        query: {
+          category: params.category,
+          filter: params.filter,
+          offset: params.start ?? 0,
+          limit: params.length ?? 0,
+          sort: mapSort(params.sortby),
+          order: params.order ?? 'asc',
+          newOnly: params.newonly || undefined,
+          favoriteOnly: params.favoriteonly || undefined,
+          untaggedOnly: params.untaggedonly || undefined,
+          hideCompleted: params.hidecompleted || undefined,
+          includeHiddenTags: params.includehiddentags || undefined,
         },
       })
     ),
@@ -135,29 +138,27 @@ export const api = {
     includehiddentags?: boolean;
   }) =>
     call<RandomResponse>(
-      http.GET('/archives/random', {
-        params: {
-          query: {
-            category: params.category,
-            filter: params.filter,
-            count: params.count ?? 10,
-            newOnly: params.newonly || undefined,
-            favoriteOnly: params.favoriteonly || undefined,
-            untaggedOnly: params.untaggedonly || undefined,
-            hideCompleted: params.hidecompleted || undefined,
-            includeHiddenTags: params.includehiddentags || undefined,
-          },
+      sdk.randomArchives({
+        query: {
+          category: params.category,
+          filter: params.filter,
+          count: params.count ?? 10,
+          newOnly: params.newonly || undefined,
+          favoriteOnly: params.favoriteonly || undefined,
+          untaggedOnly: params.untaggedonly || undefined,
+          hideCompleted: params.hidecompleted || undefined,
+          includeHiddenTags: params.includehiddentags || undefined,
         },
       })
     ),
 
   // Archives
-  getArchive: (id: string) => call<Archive>(http.GET('/archives/{id}', { params: { path: { id } } })),
+  getArchive: (id: string) => call<Archive>(sdk.getArchive({ path: { id } })),
 
   updateArchive: (id: string, body: { title?: string; tags?: string; summary?: string }) =>
     call<Archive>(
-      http.PATCH('/archives/{id}', {
-        params: { path: { id } },
+      sdk.updateArchive({
+        path: { id },
         body: {
           ...(body.title !== undefined ? { title: body.title } : {}),
           ...(body.tags !== undefined
@@ -168,20 +169,20 @@ export const api = {
       })
     ),
 
-  deleteArchive: (id: string) => call<void>(http.DELETE('/archives/{id}', { params: { path: { id } } })),
+  deleteArchive: (id: string) => call<void>(sdk.deleteArchive({ path: { id } })),
 
   getArchiveFiles: (id: string, force = false) =>
     call<FilesResponse>(
-      http.GET('/archives/{id}/pages', { params: { path: { id }, query: { force: force || undefined } } })
+      sdk.listArchivePages({ path: { id }, query: { force: force || undefined } })
     ),
 
   updateThumbnailPage: (id: string, page: number) =>
     call<{ archiveId: string; page: number }>(
-      http.PUT('/archives/{id}/thumbnail', { params: { path: { id } }, body: { page } })
+      sdk.updateArchiveThumbnail({ path: { id }, body: { page } })
     ),
 
   updateProgress: (id: string, page: number) =>
-    call<Archive>(http.PATCH('/archives/{id}', { params: { path: { id } }, body: { progress: page } })),
+    call<Archive>(sdk.updateArchive({ path: { id }, body: { progress: page } })),
 
   updateProgressKeepalive: (id: string, page: number) => {
     void fetch(`${V1}/archives/${encodeURIComponent(id)}`, {
@@ -193,10 +194,10 @@ export const api = {
   },
 
   setIsNew: (id: string, isNew: boolean) =>
-    call<Archive>(http.PATCH('/archives/{id}', { params: { path: { id } }, body: { isNew } })),
+    call<Archive>(sdk.updateArchive({ path: { id }, body: { isNew } })),
 
   setArchiveFavorite: (id: string, favorite: boolean) =>
-    call<Archive>(http.PATCH('/archives/{id}', { params: { path: { id } }, body: { isFavorite: favorite } })),
+    call<Archive>(sdk.updateArchive({ path: { id }, body: { isFavorite: favorite } })),
 
   thumbnailUrl: (id: string, opts?: { page?: number; noFallback?: boolean }) =>
     `${V1}/archives/${encodeURIComponent(id)}/thumbnail${buildQuery({
@@ -266,20 +267,18 @@ export const api = {
   // Tags
   getTagStats: (minCount = 1, includeHiddenTags = false, category?: string) =>
     call<TagStat[]>(
-      http.GET('/tags', {
-        params: {
-          query: {
-            minCount,
-            category: category || undefined,
-            includeHiddenTags: includeHiddenTags || undefined,
-          },
+      sdk.listTags({
+        query: {
+          minCount,
+          category: category || undefined,
+          includeHiddenTags: includeHiddenTags || undefined,
         },
       })
     ),
 
   getTagPreviews: (tags: string[], limit = 12, includeHiddenTags = false, category?: string) =>
     call<TagPreviewsResponse>(
-      http.POST('/tags/previews', {
+      sdk.getTagPreviews({
         body: {
           tags,
           limit,
@@ -295,47 +294,47 @@ export const api = {
     namespace?: string;
     weightLt?: number;
     weightGte?: number;
-  }) => call<{ updated: number }>(http.POST('/tags/visibility', { body })),
+  }) => call<{ updated: number }>(sdk.updateTagVisibility({ body })),
 
   mergeTags: (body: { sources: string[]; target: string }) =>
-    call<{ updatedArchives: number; mergedTags: number }>(http.POST('/tags/merge', { body })),
+    call<{ updatedArchives: number; mergedTags: number }>(sdk.mergeTags({ body })),
 
   // Library Operations & Metadata Rules
   extractArchiveMetadata: (id: string, apply = false) =>
     call<MetadataExtractPreview>(
-      http.POST('/archives/{id}/extract-metadata', { params: { path: { id } }, body: { apply } })
+      sdk.extractArchiveMetadata({ path: { id }, body: { apply } })
     ),
 
-  scanLibrary: () => call<JobStatus>(http.POST('/library/scan')),
+  scanLibrary: () => call<JobStatus>(sdk.launchLibraryScan()),
 
-  reapplyPathRules: () => call<JobStatus>(http.POST('/library/reapply-rules')),
+  reapplyPathRules: () => call<JobStatus>(sdk.launchReapplyPathRules()),
 
   regenThumbs: (force = false) =>
-    call<JobStatus>(http.POST('/library/regen-thumbs', { params: { query: { force: force || undefined } } })),
+    call<JobStatus>(sdk.launchRegenThumbs({ query: { force: force || undefined } })),
 
   listJobs: (limit = 20, offset = 0) =>
-    call<JobsListResponse>(http.GET('/jobs', { params: { query: { limit, offset } } })),
+    call<JobsListResponse>(sdk.listJobs({ query: { limit, offset } })),
 
   cancelJob: (jobId: number) =>
-    call<JobStatus>(http.POST('/jobs/{jobId}/cancel', { params: { path: { jobId } } })),
+    call<JobStatus>(sdk.cancelJob({ path: { jobId } })),
 
-  getSystemStatus: () => call<SystemStatus>(http.GET('/system/status')),
+  getSystemStatus: () => call<SystemStatus>(sdk.getSystemStatus()),
 
   clearSystemCache: (target: CacheClearTarget) =>
-    call<CacheClearResult>(http.POST('/system/cache/clear', { body: { target } })),
+    call<CacheClearResult>(sdk.clearSystemCache({ body: { target } })),
 
-  getMissingArchives: () => call<MissingArchivesResponse>(http.GET('/missing-archives')),
+  getMissingArchives: () => call<MissingArchivesResponse>(sdk.listMissingArchives()),
 
   deleteMissingArchive: (id: string) =>
-    call<void>(http.DELETE('/missing-archives/{id}', { params: { path: { id } } })),
+    call<void>(sdk.deleteMissingArchive({ path: { id } })),
 
   purgeMissingArchives: (opts: { all?: boolean; ids?: string[] }) =>
-    call<{ purged: number }>(http.POST('/missing-archives/purge', { body: opts })),
+    call<{ purged: number }>(sdk.purgeMissingArchives({ body: opts })),
 
-  getHomePreferences: () => call<HomePreferences>(http.GET('/preferences/home')),
+  getHomePreferences: () => call<HomePreferences>(sdk.getHomePreferences()),
 
   updateHomePreferences: (body: HomePreferencesUpdateBody) =>
-    call<HomePreferences>(http.PUT('/preferences/home', { body })),
+    call<HomePreferences>(sdk.updateHomePreferences({ body })),
 
   backupDownloadUrl: () => `${V1}/system/backup`,
 };

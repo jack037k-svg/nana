@@ -1,78 +1,96 @@
-import type { components } from './generated/openapi';
+import type {
+  ArchiveDto,
+  ArchiveListOutputBody,
+  ArchiveRandomOutputBody,
+  CacheClearInputBody,
+  CacheClearResultDto,
+  HomePreferencesDto,
+  HomeShelfDto,
+  JobDto,
+  JobFailureDto,
+  JobsListOutputBody,
+  MetadataExtractDto,
+  MissingArchiveDto,
+  MissingListOutputBody,
+  PageItemDto,
+  PagesOutputBody,
+  ServerInfoDto,
+  SystemStatusDto,
+  Tag as GeneratedTag,
+  TagPreviewEntryDto,
+  TagPreviewsOutputBody,
+  TagStatDto,
+  TocEntry as GeneratedTocEntry,
+} from './generated/types.gen';
 
-// Domain types are derived from the generated OpenAPI 3.1 types (src/api/generated/openapi.d.ts).
-// Huma emits slice fields as nullable in the schema; the server always returns arrays,
-// so the frontend-facing types strip null from those fields.
-type S = components['schemas'];
-
-type ArchiveDTO = S['ArchiveDTO'];
-export interface Archive extends Omit<ArchiveDTO, 'tags' | 'hiddenTags' | 'toc'> {
+// Domain types are derived from the generated OpenAPI 3.1 types (src/api/generated/types.gen.ts).
+export interface Archive extends Omit<ArchiveDto, 'tags' | 'hiddenTags' | 'toc'> {
   tags: Tag[];
   /** Populated only on single-archive responses; empty in list responses. */
   hiddenTags?: Tag[];
   toc: TocEntry[];
 }
 
-export type Tag = S['Tag'];
-export type TocEntry = S['TocEntry'];
+export type Tag = GeneratedTag;
+export type TocEntry = GeneratedTocEntry;
 
-export interface SearchResponse extends Omit<S['ArchiveListOutputBody'], 'items'> {
+export interface SearchResponse extends Omit<ArchiveListOutputBody, 'items'> {
   items: Archive[];
 }
 
-export interface RandomResponse extends Omit<S['ArchiveRandomOutputBody'], 'items'> {
+export interface RandomResponse extends Omit<ArchiveRandomOutputBody, 'items'> {
   items: Archive[];
 }
 
-export type PageItem = S['PageItemDTO'];
+export type PageItem = PageItemDto;
 
-export interface FilesResponse extends Omit<S['PagesOutputBody'], 'pages'> {
+export interface FilesResponse extends Omit<PagesOutputBody, 'pages'> {
   pages: PageItem[];
 }
 
-export interface TagStat extends Omit<S['TagStatDTO'], 'hidden'> {
+export interface TagStat extends Omit<TagStatDto, 'hidden'> {
   hidden?: boolean;
 }
 
-export interface TagPreviewEntry extends Omit<S['TagPreviewEntryDTO'], 'archives'> {
+export interface TagPreviewEntry extends Omit<TagPreviewEntryDto, 'archives'> {
   archives: Archive[];
 }
 
-export interface TagPreviewsResponse extends Omit<S['TagPreviewsOutputBody'], 'previews'> {
+export interface TagPreviewsResponse extends Omit<TagPreviewsOutputBody, 'previews'> {
   previews: Record<string, TagPreviewEntry>;
 }
 
-export type ServerInfo = S['ServerInfoDTO'];
+export type ServerInfo = ServerInfoDto;
 
-export type MetadataExtractPreview = Omit<S['MetadataExtractDTO'], 'tags' | 'applied'> & {
+export type MetadataExtractPreview = Omit<MetadataExtractDto, 'tags' | 'applied'> & {
   tags: Tag[];
   applied?: boolean;
 };
 
-export type JobStatus = Omit<S['JobDTO'], 'failures'> & {
+export type JobStatus = Omit<JobDto, 'failures'> & {
   failures: JobFailureItem[];
 };
 export type JobTask = JobStatus['task'];
 export type JobState = JobStatus['state'];
 export type JobProgress = JobStatus['progress'];
-export type JobFailureItem = S['JobFailureDTO'];
+export type JobFailureItem = JobFailureDto;
 
-export interface JobsListResponse extends Omit<S['JobsListOutputBody'], 'items'> {
+export interface JobsListResponse extends Omit<JobsListOutputBody, 'items'> {
   items: JobStatus[];
 }
 
-export type SystemStatus = S['SystemStatusDTO'];
+export type SystemStatus = SystemStatusDto;
 
-export type MissingArchive = S['MissingArchiveDTO'];
+export type MissingArchive = MissingArchiveDto;
 
-export interface MissingArchivesResponse extends Omit<S['MissingListOutputBody'], 'items'> {
+export interface MissingArchivesResponse extends Omit<MissingListOutputBody, 'items'> {
   items: MissingArchive[];
 }
 
-export type CacheClearTarget = S['CacheClearInputBody']['target'];
-export type CacheClearResult = S['CacheClearResultDTO'];
+export type CacheClearTarget = CacheClearInputBody['target'];
+export type CacheClearResult = CacheClearResultDto;
 
-export type HomeShelfType = S['HomeShelfDTO']['type'];
+export type HomeShelfType = HomeShelfDto['type'];
 export type HomeShelfSort =
   | 'random'
   | 'dateAdded'
@@ -82,12 +100,12 @@ export type HomeShelfSort =
   | 'pageCount'
   | 'artist';
 
-export interface HomeShelf extends Omit<S['HomeShelfDTO'], 'sort' | 'order'> {
+export interface HomeShelf extends Omit<HomeShelfDto, 'sort' | 'order'> {
   sort?: HomeShelfSort;
   order?: 'asc' | 'desc';
 }
 
-export interface HomePreferences extends Omit<S['HomePreferencesDTO'], 'shelves'> {
+export interface HomePreferences extends Omit<HomePreferencesDto, 'shelves'> {
   shelves: HomeShelf[];
 }
 
